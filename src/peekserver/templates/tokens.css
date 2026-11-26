@@ -1,0 +1,268 @@
+/* ============================================================
+   peek · design tokens（来自设计文档，逐字）
+   ------------------------------------------------------------
+   源头文件。light 为默认，dark 通过 [data-theme="dark"] 覆盖。
+   规则：组件 CSS 只允许引用 --color-* / --text-* / --space-* /
+         --radius-* / --border-* / --shadow-* / --dur-* / --ease-*
+         禁止出现 #hex、rgb()、rgba()、裸 px 间距
+   ============================================================*/
+
+:root{
+  /* ---------- color · light ----------*/
+  /* Haze：底色按 accent 低彩度混色；前面的静态值为旧浏览器 fallback。*/
+  --color-canvas:         #f6f6f4;
+  --color-canvas:         color-mix(in srgb, var(--color-accent) 5%, #f7f7f5);
+  --color-surface:        #fdfdfb;
+  --color-surface:        color-mix(in srgb, var(--color-accent) 2%, #fdfdfb);
+  --color-surface-muted:  #efefec;
+  --color-surface-muted:  color-mix(in srgb, var(--color-accent) 10%, #eeeeec);
+  --color-border:         #dedfda;
+  --color-border:         color-mix(in srgb, var(--color-accent) 14%, #dcdcd8);
+  --color-border-subtle:  #eaebe6;
+  --color-border-subtle:  color-mix(in srgb, var(--color-accent) 8%, #e9e9e5);
+
+  --color-text:           #222321;
+  --color-text-secondary: #6d6f6b;
+  --color-text-tertiary:  #a3a5a1;
+
+  --color-accent:         #2d7d4f;
+  --color-accent-soft:    rgba(45,125,79,.07);
+  --color-on-accent:      #ffffff;
+  /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
+  --color-qr-bg:          #ffffff;
+
+  --color-warning:        #a8690a;
+  --color-info:           #2f6fb0;
+  --color-violet:         #7b4bb8;
+  --color-orange:         #b5601f;
+  --color-danger:         #c0392b;
+
+  --color-traffic-red:    #e06c75;
+  --color-traffic-yellow: #e5c07b;
+  --color-traffic-green:  #98c379;
+
+  /* 选中态：light 用反色*/
+  --color-selection-bg:   #2d7d4f;
+  --color-selection-fg:   #ffffff;
+
+  --color-overlay:        rgba(28,28,26,.38);
+
+  /* ---------- texture ----------*/
+  --texture-overlay: repeating-linear-gradient(
+    0deg, rgba(60,70,50,.022) 0 1px, transparent 1px 4px);
+  --texture-opacity: .9;
+
+  /* ---------- shadow ----------*/
+  --shadow-window:   0 0 0 1px rgba(0,0,0,.04), 0 20px 60px rgba(28,28,26,.10);
+  --shadow-drawer:   0 0 0 1px rgba(0,0,0,.04), 0 20px 60px rgba(28,28,26,.14);
+  --shadow-lightbox: 0 0 0 1px rgba(0,0,0,.06), 0 32px 80px rgba(28,28,26,.22);
+
+  /* ---------- type ----------*/
+  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New", monospace;
+  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
+
+  --text-xs:  10.5px;
+  --text-sm:  12px;
+  --text-md:  13px;
+  --text-lg:  15px;
+  --text-xl:  19px;
+  --text-2xl: 28px;
+
+  --leading-tight: 1.25;
+  --leading-base:  1.55;
+
+  /* ---------- space · 4 base ----------*/
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 28px;
+  --space-7: 40px;
+
+  /* ---------- radius ----------*/
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 8px;
+  --radius-full: 999px;
+
+  /* ---------- border ----------*/
+  --border-w: 1px;
+
+  /* ---------- motion ----------*/
+  --dur-fast: 90ms;
+  --dur-base: 140ms;
+  --ease-out: cubic-bezier(.2,.9,.3,1);
+
+  /* ---------- component contract ----------*/
+  --row-h: 30px;
+  --hdr-h: 26px;
+  --sidebar-w: 210px;
+  --topbar-h: 38px;
+  --cmdbar-h: 38px;
+
+  /* ---------- component sizes / layout  ----------*/
+  --control-xs: 18px;
+  --control-sm: 22px;
+  --icon-btn: 24px;
+  --pv-ctl: 30px;          /* 内嵌预览 dock 的无边框图标命中区*/
+  --icon-xs: 16px;
+  --icon-xxs: 16px;
+  --icon-sm: 16px;
+  --icon-lg: 44px;
+  --icon-stroke: 1.7;
+  --gap-icon: 12px;
+  --hit: 32px;
+  --row-h-mobile: 32px;
+  /* 分页条即使没有内容也保留与其他页面一致的高度（编辑/分享等特殊视图）*/
+  /* 所有底栏（dock / 列表分页 / 窗口 footer）统一 32px；按行盒推导退役*/
+  --foot-h: 32px;
+  /* 行号 gutter 宽度；页面按行数覆盖（组件局部变量，非设计令牌）*/
+  --ln-w: 5ch;
+  --dot-size: 9px;
+  --dot-sm: 7px;
+  --dot-w: 13px;
+  --dot-h: 32px;
+  --cbx-size: 14px;
+  --cbx-hit: 32px;
+  --cbx-mark: 10px;
+  --cbx-dash-w: 8px;
+  --cbx-dash-h: 1.5px;
+  --col-pick: 38px;
+  --col-icon: 22px;
+  --col-type: 60px;
+  --col-size: 76px;
+  --col-time: 92px;
+  --col-acts: 104px;
+  --align-name: left;
+  --align-num: center;
+  --align-acts: right;
+  --win-w: 1440px;
+  --win-h: 88vh;
+  --win-pad: 20px;
+  --sheet-max: 72vh;
+  --grid-min: 150px;
+  --grid-min-mobile: 120px;
+  --bp-mobile: 820px;
+  --bp-wide: 1920px;
+  --z-texture: 999;
+  --z-mask: 70;
+  --z-sheet: 76;
+  --z-modal: 85;
+  --z-toast: 1001;
+  --z-sticky: 2;
+  --focus-ring: 2px;
+  --focus-offset: 2px;
+}
+
+/* ============ dark ============*/
+[data-theme="dark"]{
+  /* Haze dark：同一条混色公式，比例更低；fallback 为中性黑。*/
+  --color-canvas:         #0b0c0b;
+  --color-canvas:         color-mix(in srgb, var(--color-accent) 6%, #0b0c0b);
+  --color-surface:        #101210;
+  --color-surface:        color-mix(in srgb, var(--color-accent) 5%, #111311);
+  --color-surface-muted:  #0b0d0b;
+  --color-surface-muted:  color-mix(in srgb, var(--color-accent) 8%, #0b0d0b);
+  --color-border:         #202520;
+  --color-border:         color-mix(in srgb, var(--color-accent) 12%, #1f241f);
+  --color-border-subtle:  #171a17;
+  --color-border-subtle:  color-mix(in srgb, var(--color-accent) 9%, #171a17);
+
+  --color-text:           #d4d4d4;
+  --color-text-secondary: #8f8f8f;
+  --color-text-tertiary:  #626262;
+
+  --color-accent:         #7ee787;
+  --color-accent-soft:    rgba(126,231,135,.10);
+  --color-on-accent:      #0a0c0a;
+  --color-qr-bg:          #ffffff;
+
+  --color-warning:        #ffb000;
+  --color-info:           #79c0ff;
+  --color-violet:         #d2a8ff;
+  --color-orange:         #ffa657;
+  --color-danger:         #ff7b72;
+
+  --color-traffic-red:    #e06c75;
+  --color-traffic-yellow: #e5c07b;
+  --color-traffic-green:  #98c379;
+
+  /* 选中态：dark 用软底彩字*/
+  --color-selection-bg:   rgba(126,231,135,.10);
+  --color-selection-fg:   #7ee787;
+
+  --color-overlay:        rgba(0,0,0,.62);
+
+  --texture-overlay: repeating-linear-gradient(
+    0deg, rgba(0,0,0,.16) 0 1px, transparent 1px 3px);
+  --texture-opacity: .35;
+
+  --shadow-window:   0 0 0 1px #000, 0 24px 80px rgba(0,0,0,.6);
+  --shadow-drawer:   0 0 0 1px #000, 0 24px 80px rgba(0,0,0,.65);
+  --shadow-lightbox: 0 0 0 1px #000, 0 40px 100px rgba(0,0,0,.75);
+}
+
+/* ============ accent ============
+   green 为默认（上面的 :root / dark）；blue/violet/teal/rose 只覆盖 5 个 accent
+   token。底色由 base 的 color-mix 从 --color-accent 推导，不再逐色写 base。
+   浅色用墨色（降饱和），深色提亮；对底与 on-accent 都要 ≥4.5。*/
+[data-theme="light"][data-accent="blue"]{
+  --color-accent:         #3a5bc7;
+  --color-accent-soft:    rgba(58,91,199,.07);
+  --color-on-accent:      #ffffff;
+  --color-selection-bg:   #3a5bc7;
+  --color-selection-fg:   #ffffff;
+}
+[data-theme="dark"][data-accent="blue"]{
+  --color-accent:         #8fa8ff;
+  --color-accent-soft:    rgba(143,168,255,.10);
+  --color-on-accent:      #0a0c0a;
+  --color-selection-bg:   rgba(143,168,255,.10);
+  --color-selection-fg:   #8fa8ff;
+}
+
+[data-theme="light"][data-accent="violet"]{
+  --color-accent:         #7a4bc4;
+  --color-accent-soft:    rgba(122,75,196,.07);
+  --color-on-accent:      #ffffff;
+  --color-selection-bg:   #7a4bc4;
+  --color-selection-fg:   #ffffff;
+}
+[data-theme="dark"][data-accent="violet"]{
+  --color-accent:         #c9a6f0;
+  --color-accent-soft:    rgba(201,166,240,.10);
+  --color-on-accent:      #0a0c0a;
+  --color-selection-bg:   rgba(201,166,240,.10);
+  --color-selection-fg:   #c9a6f0;
+}
+
+[data-theme="light"][data-accent="teal"]{
+  --color-accent:         #0e7490;
+  --color-accent-soft:    rgba(14,116,144,.07);
+  --color-on-accent:      #ffffff;
+  --color-selection-bg:   #0e7490;
+  --color-selection-fg:   #ffffff;
+}
+[data-theme="dark"][data-accent="teal"]{
+  --color-accent:         #5fd3c4;
+  --color-accent-soft:    rgba(95,211,196,.10);
+  --color-on-accent:      #0a0c0a;
+  --color-selection-bg:   rgba(95,211,196,.10);
+  --color-selection-fg:   #5fd3c4;
+}
+
+[data-theme="light"][data-accent="rose"]{
+  --color-accent:         #a63d63;
+  --color-accent-soft:    rgba(166,61,99,.07);
+  --color-on-accent:      #ffffff;
+  --color-selection-bg:   #a63d63;
+  --color-selection-fg:   #ffffff;
+}
+[data-theme="dark"][data-accent="rose"]{
+  --color-accent:         #f08fa8;
+  --color-accent-soft:    rgba(240,143,168,.10);
+  --color-on-accent:      #0a0c0a;
+  --color-selection-bg:   rgba(240,143,168,.10);
+  --color-selection-fg:   #f08fa8;
+}

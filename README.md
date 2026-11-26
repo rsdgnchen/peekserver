@@ -1,0 +1,360 @@
+# PeekServer
+
+**自托管轻量文件服务**：一个或多个允许根目录 + 登录 + 上传/删除 + 浏览器预览/下载。
+从 peek fork 而来，保留其终端风格页面与零第三方运行时依赖，把“临时只读预览”改成
+“常驻的可写文件服务”。
+
+> 状态：内测期，版本 **0.65.1**；全量 **397 个用例**。
+> 定位是单管理员私人文件服务：不做多用户/开放注册/WebDAV/PDF 内嵌预览，
+> 也不扩成 Filebrowser/网盘替代品。
+
+## 快速开始
+
+**运行环境**：Python 3.8+。`run` 服务模式需要 Linux/POSIX（文件锁用 `fcntl`）；Windows
+请用 WSL，或只用 `serve` 预览与 CLI 维护命令。
+
+### 安装
+
+**A. 单文件（推荐）**——交付物就是 `peekserver.py`：
+
+```bash
+git clone <你的仓库地址> ~/peekserver && cd ~/peekserver
+./build.sh
+sudo cp peekserver.py /usr/local/bin/peekserver && sudo chmod +x /usr/local/bin/peekserver
+```
+
+没有仓库地址时可直接取已提交的 `peekserver.py`；也可用
+`PEEK_BIN=~/peekserver/peekserver.py` 指给 ds。
+
+**B. 包安装**（需要 `pip`）：
+
+```bash
+cd ~/peekserver && pip install -e .    # 提供 peekserver 命令；python -m peekserver 等价
+```
+
+### 首次运行
+
+首次设置管理员密码（交互输入，至少 12 位，不写进命令行历史）：
+
+```bash
+peekserver user set-password --data-dir ~/.local/share/peekserver
+```
+
+修改密码会注销该管理员的**全部已登录会话**；服务对每个连接有 60 秒读超时。
+
+启动常驻服务；`--allow` 可重复，也可写在 `config.json` 的 `roots`：
+
+```bash
+peekserver run --allow /srv/files --allow /mnt/media --name home --port 8080
+# 登录        http://127.0.0.1:8080/login
+# 文件列表    http://127.0.0.1:8080/
+# healthz     http://127.0.0.1:8080/healthz（回环带 version；公网/他机只回 ok）
+```
+
+局域网设备直连（HTTP 明文，仅限可信局域网/VPN）：
+
+```bash
+peekserver run --allow /srv/files --host 0.0.0.0 --port 8080
+```
+
+### 临时预览与收发箱
+
+```bash
+peekserver                 # 当前目录，上传 + 下载，默认 15 分钟（--ttl 60 改时长）
+peekserver serve <目录或文件>          # 只读预览，不提供登录/写操作
+peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 409，--overwrite 才覆盖）
+```
+
+## 能做什么
+
+- **一个管理员、多个允许根**：登录后浏览/上传；浏览器不能传路径，所有操作限制在允许根内。
+- **文件管理**：新建、重命名、复制/剪切/粘贴、删除；删除进每根 `.trash/`，可恢复/清空。
+  PC 侧栏 DIR 树显示父子引导线，右缘可拖宽并记忆；移动端保持原样。
+- **预览与编辑**：列表/网格、图片、文本/Markdown、音视频；`.txt` reflow、全屏、行号、
+  Markdown 任务勾选。文本与 HTML/SVG 源码可编辑（2 MiB、UTF-8、原子替换、mtime 冲突）；
+  HTML/SVG 在沙箱里渲染。
+- **链接**：选文件生成 `send` 下载链接，选目录生成 `receive` 上传链接；**链接即凭据**
+  （无提取码），TTL 1h/6h/24h/7d；接收方可结束，主人可 revoke/regenerate；
+  **服务重启会释放全部链接**。
+- **公开托管（hosting）**：登录后勾选文件/文件夹 → 发布为 `/h/<token>` 公开链接；
+  **任何人拿到 URL 即可访问**，无 TTL。
+- **app 插件**：static 插件由主站托管 `/apps/<id>/<launch-token>/`，不启动插件进程/端口；
+  iframe sandbox + storage bridge，插件数据落自己的 `data/storage.sqlite3`。
+- **命令与主题**：顶栏命令行可执行 `peekserver set/unset/accent`；强调色五套、Haze 底色，
+  登录/分享/hosting/插件一起跟随。
+
+界面左侧是导航：**DIR** 是允许根的目录树（进入根/目录）；**SYSTEM** 下常驻
+`trash`、`links`、`hosting`（有编辑归档时 `links` 下出现 `edited`）。已安装的 app 插件
+按清单 `group` 出现在 `PLUGINS` 或 `SYSTEM`，点击在右侧 iframe 打开。
+
+## 常用操作
+
+### 上传与同名冲突
+
+页面底部 dock 的 `upload` 上传到当前目录；默认上限 **10 GiB**（`upload.max_bytes` 可调），
+多选按顺序逐个上传，任一失败即停。同名默认 **409**，可在弹层选 `rename`
+（`名称 (1).ext`）/ `overwrite`（旧文件进该根回收站）/ `skip`，并可「应用到全部」；拖文件
+到页面等效于选择文件。`run` 还支持拖入文件夹（保留多级结构与空目录）；多允许根时先在
+DIR 根树进入具体根。
+
+### 链接 send / receive
+
+选文件 → 底部 `link` → `send`；选一个可写目录（或不选、停在可写目录）→ `receive`。
+创建弹层里 `--ttl` 循环 1h/6h/24h/7d；send 可设 `--edit N`（0-9，仅 txt/md），receive
+可设 `--size 8/16 G` 与 `--speed off/30/50/100`。**链接就是凭据**：`/s/<token>` 直接
+打开，转发即授权，没有提取码/解锁页。
+
+本机也可以直接建链接（读 `run` 的配置与数据目录，不需要登录 HTTP）：
+
+```bash
+peekserver link send --title "周末照片" --ttl 24h --edit 0 files/2026/a.zip
+peekserver link receive --title "收件箱" --ttl 24h --size 8 --speed off files/inbox
+```
+
+路径写 `<根名>/<根内相对路径>`；根名是 `--allow` 的目录名或配置 `roots[].name`。
+`--json` 给脚本；接收方可用 `peekserver link info <url>`、`link pull <url>`、
+`link push <url> <file>`（`pull` 支持 `--resume`/`--zip`，`push` 只收文件）。
+
+接收页红点=结束分享；主人可在 `system > links` 里 `copy`/`revoke`/`clean`，或对单条
+`regenerate` 换 token（旧链接立即失效）。**服务重启会释放所有链接**，`edited` 归档保留。
+receive 上传一律改名、不覆盖；累计容量 8/16 GiB、1000 文件硬顶；目标目录每次重新校验。
+
+### 公开托管 hosting
+
+在文件列表勾选文件/文件夹（或打开预览）→ `hosting` → 选 `--traffic off/8/16` 后
+`publish`；发布为 `/h/<token>`，链接自动复制，同一路径重复发布复用同一 URL。文件按类型
+内联（图片/音视频）或下载（HTML/SVG/PDF/Office/归档/ISO）；文件夹返回公开列表页。
+**URL 即凭据，任何拿到链接的人都能访问**；源移动/删除后链接失效。
+
+本机 CLI 与 Web 弹层是同一条命令（读 `run` 的配置/数据目录）：
+
+```bash
+peekserver link hosting --traffic 8 files/public/readme.pdf
+peekserver link hosting files/public/notes      # 文件夹 → 公开列表页
+```
+
+公开访问：文件直接用 `/h/<token>`；文件夹列表页里的单文件是
+`/h/<token>/f/<根内相对路径>`。拿到 URL 即可 `curl -fL -OJ "<url>"`，不需要登录/cookie。
+
+管理在 `system > hosting`：traffic 可点切换；底栏 `cap off/8/16G`，dock `copy url`/
+`rotate`/`reset`/`unpublish`。**总开关仍不做**。
+
+### app 插件
+
+插件是安装进 PeekServer 的静态 app：**没有插件进程、没有额外端口**，由主站在
+`/apps/<id>/<launch-token>/` 托管，在 sandbox iframe 里运行。安装：
+
+```text
+<plugins.dir>/<id>/
+  plugin.json          # 至少 api=1、id（=目录名）、title
+  assets/index.html    # 入口；路径可用清单 entry/assets 覆盖
+```
+
+`plugins.dir` 默认 `<数据目录>/plugins`，可用配置或 `PEEKSERVER_PLUGINS_DIR` 覆盖。
+放入后**重启服务**（没有热插拔），侧栏出现插件入口，点击在右侧打开。插件通过宿主
+登录态读写自己的服务端存储 `data/storage.sqlite3`（默认 1 GiB/插件、单条 16 MiB），
+拿不到允许根、主站 cookie 或其它插件的数据。清单字段、CSP、存储 API 与边缘情况见
+[`docs/plugins.md`](docs/plugins.md)。
+
+### 回收站
+
+左侧 `system > trash`；勾选后 `restore` 批量恢复，`empty` 永久清空（确认层）。页脚点击
+循环保留期 `off / 30 / 180 / 365 days`，点挡位立即生效；页脚标出来源
+（`ui`/`config`/`default`），来自 UI 时可用 `reset` 回落到配置值。脚本用
+`peekserver trash list|restore|empty`；根已移除时用 `--root-path DIR`。
+
+### 筛选集与强调色
+
+```bash
+peekserver set gameboy = .gba .gbc .nes    # 同名覆盖即编辑
+peekserver unset gameboy
+peekserver sets                            # --json 给脚本
+peekserver accent                          # 当前颜色 + 可选值
+peekserver accent green                    # green/blue/violet/teal/rose
+```
+
+登录后也可在顶部命令行输入同样的 `peekserver set/unset/accent`：以 `peekserver ` 开头
+即切命令态，`↵` 执行、Esc 恢复搜索。名称含空格时 CLI 用引号。自定义筛选集全部可删，
+内置 TYPE 不可删；上限 8 组 / 每组 30 后缀 / 全库 120。强调色写入 `settings.json`，Web 命令即时生效、CLI 改完
+下次刷新生效；底色按当前 accent 低彩度混色（Haze）。
+
+### CLI 速查
+
+| 命令 | 用途 |
+|---|---|
+| `peekserver` | 当前目录临时收发箱（15 分钟，可上传） |
+| `peekserver serve [路径...]` | 只读预览；`--upload` 开上传、`--overwrite` 允许覆盖 |
+| `peekserver run --allow DIR ...` | 常驻服务（登录/上传/文件管理） |
+| `peekserver user set-password` / `user unlock` | 设置管理员密码 / 解除登录锁定 |
+| `peekserver config path/init/show/validate` | 配置定位/生成/查看/校验 |
+| `peekserver trash list/restore/empty` | 回收站维护（`--root`/`--root-path`/`--yes`/`--json`） |
+| `peekserver set/unset/sets` | 自定义筛选集 |
+| `peekserver accent [name]` | 强调色：green/blue/violet/teal/rose |
+| `peekserver link send/receive/hosting` | 本机创建链接 / 发布公开托管 |
+| `peekserver link info/pull/push <url>` | 接收方查看 / 下载 / 上传 |
+| `peekserver status` / `close` / `sweep` | 预览状态 / 关闭 / 清扫残留 |
+
+`--json` 在支持的子命令上给脚本输出；`--config`/`--data-dir` 可覆盖配置文件与数据目录。
+
+### curl 与 CLI
+
+创建结果态的 `copy curl` 复制**给对方执行**的命令；接收方分享页的 `curl` 复制给自己的
+命令。地址是 `127.0.0.1` 时提示「仅本机可用」；Windows PowerShell 若 `curl` 被别名接管，
+用 `curl.exe`。
+
+- send 整包：`curl -fL -o share.zip "<url>/zip"`
+- receive 上传：`curl -fL -F "file=@x.bin" "<url>/u"`
+- 单文件：`curl -OJ "<url>/f/0"`（中文名回退 `download.<ext>`，要原名用 `-o "名字"`）
+- hosting 文件：`curl -fL -OJ "<url>"`
+- hosting 文件夹单文件：`curl -fL -OJ "<url>/f/<rel>"`
+- 清单：`curl -s "<url>?format=json"`
+
+已装 `peekserver` 时，`link info/pull/push` 支持 `--resume`、`--zip` 与 `--json`。
+
+## 配置
+
+配置：`~/.config/peekserver/config.json`（尊重 `XDG_CONFIG_HOME`；`--config`/
+`PEEKSERVER_CONFIG` 可覆盖）；数据：`~/.local/share/peekserver/`
+（`peekserver.sqlite3` / `service.lock` / `audit.log`，`PEEKSERVER_DATA_DIR` 可覆盖）。
+
+```json
+{
+  "server": {"name": "", "host": "127.0.0.1", "port": 8080,
+             "trusted_proxies": []},
+  "roots": [{"path": "/srv/files", "name": "files", "read_only": false}],
+  "auth": {"username": "admin", "session_hours": 12,
+           "max_failures": 5, "lockout_steps": [900, 3600, 86400],
+           "cookie_secure": "auto"},
+  "upload": {"max_bytes": 10737418240},
+  "trash": {"retention_days": 0},
+  "hosting": {"public_base": ""},
+  "plugins": {"dir": "", "quota_bytes": 1073741824}
+}
+```
+
+- 优先级：命令行 > 环境变量 > 配置文件 > 默认值；`--allow` 非空时**整体替换**配置
+  `roots`。配置只在启动时读取，改完需重启。
+- `server.name`（或 `run --name`）是顶栏实例名；`hosting.public_base` 是复制公开链接时
+  使用的绝对 origin（留空回退请求 Host，只支持 origin，不支持子路径）。
+- `plugins.dir` 是 app 插件根目录（默认数据目录下的 `plugins/`；
+  `PEEKSERVER_PLUGINS_DIR` 优先）。`plugins.quota_bytes` 是每插件服务端存储配额
+  （默认 1 GiB、单条 16 MiB）。插件数据 `data/storage.sqlite3` 为明文 0700/0600；
+  A1 的浏览器 IndexedDB 数据不自动迁移。
+- Web UI 的回收站保留期、筛选集、强调色写数据目录 `settings.json`（UI > config），
+  `config show` 会标出来源。
+
+```bash
+peekserver config init --allow /srv/files   # 生成模板；默认不覆盖（--force）
+peekserver config path                      # 实际路径
+peekserver config show                      # 生效值 + 来源（config/env/default/ui）
+peekserver config validate                  # 校验类型/范围/roots；未知键只警告
+```
+
+## 部署
+
+默认只监听 `127.0.0.1`；公网必须由反代终止 TLS。`--host 0.0.0.0` 是明文 HTTP，仅限
+可信局域网/VPN，不要把登录页直接暴露到公网。
+
+### 公网（Caddy）
+
+应用只绑 `127.0.0.1:8080`，Caddy 负责 TLS 与反代：
+
+```caddyfile
+peek.example.com {
+    encode zstd gzip
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    header -Server
+    reverse_proxy 127.0.0.1:8080 {
+        header_up Host {host}
+    }
+}
+```
+
+把 `server.trusted_proxies` 设为 Caddy 的地址（同机通常是 `["127.0.0.1/32", "::1/128"]`），
+公网可设 `"cookie_secure": "always"`。HSTS 只在反代层配置；子路径部署暂不支持。Caddy 的
+`log` 会记录完整 URI，而 `/s/`、`/h/`、`/pv/`、`/apps/` 里是 bearer token；默认不要开启
+访问日志，或在日志层对 token 脱敏。应用自己的 `[http]` 日志已脱敏。
+
+### 内网 HTTPS（Caddy 内部 CA）
+
+没有公网域名时，让 Caddy 用本地 CA 终止 TLS：
+
+```caddyfile
+{
+    skip_install_trust   # 根证书已装进系统信任库时加这一行
+}
+peek.local, localhost {
+    tls internal
+    encode gzip
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Caddy 按名字签发短期证书（默认 12 小时）并自动续签；根 CA 在
+`/var/lib/caddy/.local/share/caddy/pki/authorities/local/`。服务端信任：
+
+```bash
+sudo cp /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
+  /usr/local/share/ca-certificates/caddy-local-root.crt
+sudo update-ca-certificates
+# 或者：sudo XDG_DATA_HOME=/var/lib/caddy/.local/share caddy trust
+```
+
+客户端（手机/笔记本）也要把同一个 `root.crt` 装进系统信任库（Linux
+`update-ca-certificates`、macOS `security add-trusted-cert`、Windows `certutil`、
+iOS/Android 设置里安装并信任）。`tls internal` 只有装过根证书的设备才不警告；要让所有
+设备零警告，必须用公网域名 + 公共 CA。
+
+### systemd
+
+```bash
+sudo useradd --system --home /var/lib/peekserver --shell /usr/sbin/nologin peekserver
+```
+
+`/etc/systemd/system/peekserver.service`：
+
+```ini
+[Unit]
+Description=PeekServer file service
+After=network-online.target
+
+[Service]
+Type=simple
+User=peekserver
+WorkingDirectory=/var/lib/peekserver
+Environment=PEEKSERVER_CONFIG=/etc/peekserver/config.json
+Environment=PEEKSERVER_DATA_DIR=/var/lib/peekserver
+ExecStart=/usr/local/bin/peekserver run --host 127.0.0.1 --port 8080
+Restart=on-failure
+NoNewPrivileges=true
+LimitNOFILE=65536
+StateDirectory=peekserver
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- 允许根写在 `config.json` 的 `roots`，或在 `ExecStart` 重复 `--allow DIR`；没有配置时
+  至少要有 `--allow`。`PEEKSERVER_CONFIG` 指向的文件必须存在；根必须对 `peekserver`
+  用户可读写，只读根用 `read_only`。
+- 首次初始化密码与启用：
+
+  ```bash
+  sudo -u peekserver /usr/local/bin/peekserver user set-password --data-dir /var/lib/peekserver
+  sudo systemctl daemon-reload && sudo systemctl enable --now peekserver
+  sudo journalctl -u peekserver -f
+  ```
+
+- 8080 由 systemd 托管后，`python3 tools/restart_service.py --port 8080` 会委托
+  `systemctl restart`；不要再杀进程后手动另起，否则可能双实例。
+
+**安全提示**：链接是 bearer 凭据，转发即授权；不要发到不可信渠道，用完 `revoke`。
+## 文档
+
+- [`docs/plugins.md`](docs/plugins.md)：app 插件的清单、托管、存储桥与安全边界。
+- [`LICENSE`](LICENSE)：MIT。
+
+## 状态
+
+内测期 **0.65.1**；全量 **397 个用例**。
+API/CLI 与安全模型仍可能调整，尚未承诺稳定。

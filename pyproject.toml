@@ -1,0 +1,39 @@
+[project]
+name = "peekserver"
+version = "0.65.1"
+description = "PeekServer：自托管轻量文件服务（多允许根 + 登录 + 上传/删除 + 预览）"
+requires-python = ">=3.8"
+dependencies = []          # 零第三方运行时依赖（仅标准库）
+
+[project.scripts]
+peekserver = "peekserver.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["peekserver"]
+
+[tool.ruff]
+line-length = 120
+# peekserver.py 是 build.sh 的合并产物，不参与 lint
+extend-exclude = ["peekserver.py", "src/peekserver/_page.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# cli.py 调用 server.py 的符号；**合并产物里同处一个全局命名空间**（build.sh 顺序），
+# 包模式下经 cli.py 顶部的显式 try-import 解析（此前只写了注释
+# 没有导入，包安装整体 NameError）；静态分析看不到合并那层，故豁免 F821。
+"src/peekserver/cli.py" = ["F821"]
+# server.py 与 template.py 都有**有意长行**（模板/注释），故豁免 E501；server.py 另需
+# 跨模块引用豁免 F821（合并产物同处全局空间，见上）。
+"src/peekserver/server.py" = ["E501", "F821"]
+# template.py 持有内联模板（_INDEX_TEMPLATE：HTML/CSS/JS 单行压缩写死，防外部依赖）。
+# 模板长行是**有意为之**（拆分反而伤可读性与"固定壳"的审计性），从 server.py 拆出。
+"src/peekserver/template.py" = ["E501"]
+# test_server.py 含内联 JS 断言与 mock 链：长行是 JS 片段/长 assertEqual，非真实逻辑
+"tests/test_server.py" = ["E501"]

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-cn" data-theme="light" data-accent="__ACCENT__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230a0c0a'/%3E%3Cpath d='M16 22l11 10-11 10' fill='none' stroke='%237ee787' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M34 42h14' stroke='%237ee787' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>PeekServer · __MODE__</title>
+<script nonce="__CSP_NONCE__">
+(function(){
+  "use strict";
+  try{
+    var t=localStorage.getItem("peek-theme");
+    if(t!=="light"&&t!=="dark"){
+      t=(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light";
+    }
+    document.documentElement.dataset.theme=t;
+  }catch(e){}
+})();
+</script>
+<style>
+/* ===== tokens:begin =====*/
+/* ===== tokens:end =====*/
+/* ===== login:begin =====*/
+/* ===== login:end =====*/
+</style>
+</head>
+<body>
+<div class="login-wrap">
+  <main class="login-win" aria-label="登录">
+    <header class="login-tb">
+      <span class="login-dots" aria-hidden="true">
+        <span class="login-dot red"></span>
+        <span class="login-dot yellow"></span>
+        <span class="login-dot green"></span>
+      </span>
+      <span class="login-path">peekserver@local:~/$ <b>__MODE__</b></span>
+      <button type="button" class="login-theme" id="loginTheme" title="切换深浅色" aria-label="切换深浅色"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></button>
+    </header>
+    <form class="login-form__FORM_CLASS__" id="loginForm" action="__FORM_ACTION__" method="post">
+      <input type="hidden" name="csrf" value="__CSRF__">
+      <input type="hidden" name="next" value="__NEXT__">
+      <div class="login-cmd">
+        <span class="login-p" aria-hidden="true">$ __FIELD__:</span>
+        <input class="login-input" id="authInput" name="__INPUT_NAME__" __INPUT_ATTRS__ autofocus>
+        <button class="login-key" type="submit"><b>↵</b> __SUBMIT__</button>
+        <span class="login-ended" id="loginEnded">__ENDED__</span>
+      </div>
+      <div class="login-bd">
+        <aside class="login-sd" aria-hidden="true">
+          <h4>type</h4>
+          <div class="login-sdrow on"><span>#</span> all <span class="n">7</span></div>
+          <div class="login-sdrow"><span>+</span> folders <span class="n">2</span></div>
+          <div class="login-sdrow"><span>·</span> text <span class="n">3</span></div>
+          <div class="login-sdrow"><span>·</span> image <span class="n">1</span></div>
+          <div class="login-sdrow"><span>·</span> other <span class="n">1</span></div>
+          <hr class="login-sep">
+          <h4>dir</h4>
+          <div class="login-sdrow"><span>▸</span> icons <span class="n">3</span></div>
+          <div class="login-sdrow"><span>▸</span> notes <span class="n">2</span></div>
+        </aside>
+        <div class="login-mn" aria-hidden="true">
+          <div class="login-stat">
+            <span>total <b>7</b></span>
+            <span>type <b>all</b></span>
+            <span class="r">ready</span>
+          </div>
+          <div class="login-hdr">
+            <span>#</span><span>type</span><span>name</span><span>size</span><span>time</span>
+          </div>
+          <div class="login-list">
+            <div class="login-row on"><span class="cur"></span><span>+</span><span>icons/</span><span>—</span><span>now</span></div>
+            <div class="login-row"><span class="cur"></span><span>·</span><span>hero.png</span><span>184K</span><span>2m</span></div>
+            <div class="login-row"><span class="cur"></span><span>·</span><span>index.html</span><span>8.2K</span><span>1h</span></div>
+            <div class="login-row"><span class="cur"></span><span>·</span><span>notes.md</span><span>2.1K</span><span>1d</span></div>
+            <div class="login-row"><span class="cur"></span><span>·</span><span>backup.zip</span><span>1.4M</span><span>3d</span></div>
+          </div>
+        </div>
+        <div class="login-ovl">
+          <p class="login-hint__HINT_CLASS__" id="loginHint" role="status" aria-live="polite" data-wait="__WAIT__">__HINT__</p>
+        </div>
+      </div>
+    </form>
+    <footer class="login-ft">
+      <span>__FOOTER__</span>
+      <span>v__VERSION__</span>
+    </footer>
+  </main>
+</div>
+<script nonce="__CSP_NONCE__">
+(function(){
+  "use strict";
+  var theme=document.getElementById("loginTheme");
+  function apply(t){
+    document.documentElement.dataset.theme=t;
+  }
+  function current(){
+    return document.documentElement.dataset.theme==="dark"?"dark":"light";
+  }
+  apply(current());
+  if(theme){
+    theme.addEventListener("click",function(){
+      var next=current()==="dark"?"light":"dark";
+      apply(next);
+      try{localStorage.setItem("peek-theme",next);}catch(e){}
+    });
+  }
+  var hint=document.getElementById("loginHint");
+  var wait=hint?parseInt(hint.getAttribute("data-wait"),10):0;
+  if(hint&&wait>0){
+    var text=hint.textContent;
+    var timer=setInterval(function(){
+      wait-=1;
+      if(wait<=0){hint.textContent="可以重试了";clearInterval(timer);return;}
+      hint.textContent=text.replace(/\d+ 秒/,wait+" 秒");
+    },1000);
+  }
+
+})();
+</script>
+</body>
+</html>
