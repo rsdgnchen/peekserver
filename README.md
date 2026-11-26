@@ -18,12 +18,12 @@
 **A. 单文件（推荐）**——交付物就是 `peekserver.py`：
 
 ```bash
-git clone <你的仓库地址> ~/peekserver && cd ~/peekserver
+git clone https://github.com/rsdgnchen/peekserver ~/peekserver && cd ~/peekserver
 ./build.sh
 sudo cp peekserver.py /usr/local/bin/peekserver && sudo chmod +x /usr/local/bin/peekserver
 ```
 
-没有仓库地址时可直接取已提交的 `peekserver.py`；也可用
+也可直接取仓库里已提交的 `peekserver.py`，跳过 clone/build；或用
 `PEEK_BIN=~/peekserver/peekserver.py` 指给 ds。
 
 **B. 包安装**（需要 `pip`）：
