@@ -1410,8 +1410,10 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                                                 "Cross-Origin-Resource-Policy": "cross-origin"})
                         return True
                     if req_alias == alias and _pv_request_allowed(signed_rel, req_rel):
-                        key = _raw_lookup(st.get("raw_map"), sub,
-                                          st.get("raw_aliases") or ())
+                        # 只认精确键。`_raw_lookup` 的 basename 兜底会让根直属
+                        # 页面的 token 命中子目录里的同名唯一资产，突破“单文件 +
+                        # 同目录资源”的 capability 边界；合法请求本来就有精确键。
+                        key = (st.get("raw_map") or {}).get(sub)
                         target = st["files"].get(key) if key else None
                         if target is not None and _cached_target_ok(st, target):
                             _root, _rel, target_alias = _raw_parts(
@@ -1512,7 +1514,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             if length > max(0, free - _SERVE_UPLOAD_RESERVE):
                 raise _UploadError(507, "磁盘空间不足")
             tmp, original, size = _upload_receive(
-                self.rfile, boundary, target, max_bytes=length)
+                _ContentLengthReader(self.rfile, length), boundary, target,
+                max_bytes=length)
             if rel is None:
                 dest = _serve_upload_unique(tmp, target, original)
                 tmp = None
@@ -3159,6 +3162,49 @@ def _upload_part_name(headers):
     raise _UploadError(400, "缺少文件名")
 
 
+class _ContentLengthReader:
+    """把请求体读取限制在声明的 Content-Length 内。
+
+    `_upload_receive` 读到 multipart boundary 为止；若不套这层，客户端声明
+    `Content-Length: 1` 却继续灌数 GiB，会绕过磁盘余量预检。超过声明长度后
+    返回空，让解析器按“请求体不完整”拒绝；合法请求一个字节都不会少。
+    """
+
+    def __init__(self, raw, length):
+        self.raw = raw
+        self.remaining = max(0, int(length))
+
+    def _limit(self, size):
+        if size is None or size < 0:
+            return self.remaining
+        return min(int(size), self.remaining)
+
+    def read(self, size=-1):
+        n = self._limit(size)
+        if n <= 0:
+            return b""
+        data = self.raw.read(n)
+        self.remaining -= len(data)
+        return data
+
+    def read1(self, size=-1):
+        n = self._limit(size)
+        if n <= 0:
+            return b""
+        reader = getattr(self.raw, "read1", None)
+        data = reader(n) if reader else self.raw.read(n)
+        self.remaining -= len(data)
+        return data
+
+    def readline(self, limit=-1):
+        n = self._limit(limit)
+        if n <= 0:
+            return b""
+        data = self.raw.readline(n)
+        self.remaining -= len(data)
+        return data
+
+
 def _upload_receive(rfile, boundary, dest_dir, max_bytes, deadline=None, limiter=None):
     """把 multipart 的**单个文件部件**流式写进 dest_dir 的临时文件。
 
@@ -4202,12 +4248,12 @@ def _fs_job_start(st, kind, files, dirs, to_dir_id, plan, data_dir=None):
 
 def _fs_rename(st, key, dir_id, name):
     sources = _fs_sources(st, [key] if key else [], [dir_id] if dir_id else [])
-    src, _is_dir = sources[0]
+    src, is_dir = sources[0]
     _fs_write_guard(st, src)
     final = _fs_target(os.path.dirname(src), name)
     if final == src:
         return src
-    _fs_publish_noreplace(src, final, False)
+    _fs_publish_noreplace(src, final, is_dir)
     return final
 
 
@@ -4648,7 +4694,13 @@ def _trash_purge_expired(roots, days, data_dir=None):
     cutoff = time.time() - days * 86400
     removed = 0
     for entry in roots or []:
-        root = entry.get("path") if isinstance(entry, dict) else entry
+        # dict 形式可带 read_only；只读根不自动硬删（trash empty 也 403）。
+        if isinstance(entry, dict):
+            root = entry.get("path")
+            if entry.get("read_only"):
+                continue
+        else:
+            root = entry
         if not root:
             continue
         for batch in _trash_batches(root):
@@ -5204,20 +5256,27 @@ def _load_settings(data_dir):
 
 
 def _save_settings(data_dir, data):
-    """原子写 settings.json（0600）；成功返回 True，失败返回 False（调用方决定报错）。"""
+    """原子写 settings.json（0600）；成功返回 True，失败返回 False（调用方决定报错）。
+
+    临时名必须唯一（mkstemp），否则两个并发写者共用 `settings.json.tmp`
+    时可能把对方半写的 JSON 换上去。
+    """
     path = _settings_path(data_dir)
-    tmp = path + ".tmp"
+    tmp = None
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".json",
+                                   dir=os.path.dirname(path) or ".")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False)
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
         return True
     except OSError:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
         return False
 
 
@@ -8129,10 +8188,12 @@ def _hosting_reset(data_dir, ids):
 def _hosting_set_cap(data_dir, mode):
     if mode not in _HOSTING_CAP_CHOICES:
         raise _HostingError(400, "cap 只能是 off/8G/16G")
-    settings = _load_settings(data_dir)
-    settings["hosting_cap"] = int(mode)
-    if not _save_settings(data_dir, settings):
-        raise _HostingError(500, "失败：设置未保存")
+    # 与 accent/filter_sets/retention 共用 settings.lock，避免读改写互相覆盖。
+    with _STATE_LOCK, _settings_write_lock(data_dir):
+        settings = _load_settings(data_dir)
+        settings["hosting_cap"] = int(mode)
+        if not _save_settings(data_dir, settings):
+            raise _HostingError(500, "失败：设置未保存")
     if not _hosting_cap_update(data_dir, mode):
         raise _HostingError(500, "更新 cap 失败")
     return int(mode)
@@ -9051,30 +9112,36 @@ class _ServiceHandler(_PreviewHandler):
         def run(st):
             data = self._read_json()
             data_dir = st["data_dir"]
-            settings = _load_settings(data_dir)
             reset = bool(data.get("reset"))
-            if reset:
-                settings.pop("trash_retention_days", None)
-                if not _save_settings(data_dir, settings):
-                    raise _FsError(500, "失败：设置未保存")
-                days = int(st.get("trash_cfg_days") or 0)
-                st["trash_src"] = st.get("trash_cfg_src") or "default"
-            else:
-                try:
-                    days = int(data.get("days"))
-                except (TypeError, ValueError):
-                    raise _FsError(400, "保留期必须是 0-365 的整数")
-                if days < 0 or days > 365:
-                    raise _FsError(400, "保留期必须是 0-365 的整数")
-                settings["trash_retention_days"] = days
-                if not _save_settings(data_dir, settings):
-                    raise _FsError(500, "失败：设置未保存")
-                st["trash_src"] = "ui"
-            st.setdefault("trash", {})["retention_days"] = days
+            days = 0
+            # 与 accent/filter_sets/hosting_cap 共用 settings.lock，先落盘再改内存。
+            with _STATE_LOCK, _settings_write_lock(data_dir):
+                settings = _load_settings(data_dir)
+                if reset:
+                    settings.pop("trash_retention_days", None)
+                    if not _save_settings(data_dir, settings):
+                        raise _FsError(500, "失败：设置未保存")
+                    days = int(st.get("trash_cfg_days") or 0)
+                    st["trash_src"] = st.get("trash_cfg_src") or "default"
+                else:
+                    try:
+                        days = int(data.get("days"))
+                    except (TypeError, ValueError):
+                        raise _FsError(400, "保留期必须是 0-365 的整数")
+                    if days < 0 or days > 365:
+                        raise _FsError(400, "保留期必须是 0-365 的整数")
+                    settings["trash_retention_days"] = days
+                    if not _save_settings(data_dir, settings):
+                        raise _FsError(500, "失败：设置未保存")
+                    st["trash_src"] = "ui"
+                st.setdefault("trash", {})["retention_days"] = days
             purged = 0
             if days > 0:
-                purged = _trash_purge_expired(st.get("roots_real") or [], days,
-                                              data_dir)
+                # 只读根跳过保留期清理，与 trash empty 的 403 口径一致。
+                roots = [{"path": path,
+                          "read_only": bool((st.get("root_read_only") or {}).get(path))}
+                         for path in (st.get("roots_real") or [])]
+                purged = _trash_purge_expired(roots, days, data_dir)
                 if purged:
                     _trash_count_invalidate(st)     # purge 按批次删，直接失效
             _auth_audit(data_dir, "trash_retention", days=days, purged=purged,
@@ -9592,7 +9659,7 @@ class _ServiceHandler(_PreviewHandler):
                 old_timeout = None
             try:
                 tmp, original, size = _upload_receive(
-                    self.rfile, boundary, target, budget,
+                    _ContentLengthReader(self.rfile, _length), boundary, target, budget,
                     deadline=time.monotonic() + _SHARE_RECV_MAX_SECONDS,
                     limiter=_share_recv_limiter(fresh["id"],
                                                 fresh.get("recv_speed") or 0))
@@ -10520,9 +10587,14 @@ class _ServiceHandler(_PreviewHandler):
         rel = "/".join(parts) if parts else ""
         parent = _upload_parent(dirpath, parts[:-1], create=True) if parts else dirpath
         free = _upload_free_bytes(parent)
-        if free is not None and free < length + _UPLOAD_FREE_MARGIN:
-            raise _UploadError(507, "磁盘剩余空间不足")
-        tmp, filename, size = _upload_receive(self.rfile, boundary, parent, max_bytes)
+        budget = max_bytes
+        if free is not None:
+            if free < length + _UPLOAD_FREE_MARGIN:
+                raise _UploadError(507, "磁盘剩余空间不足")
+            # 硬上限按实际余量收紧；声明长度再小，也只能写到这里。
+            budget = min(max_bytes, max(0, free - _UPLOAD_FREE_MARGIN))
+        tmp, filename, size = _upload_receive(
+            _ContentLengthReader(self.rfile, length), boundary, parent, budget)
         original_name = filename
         if parts:
             filename = parts[-1]
@@ -11414,13 +11486,7 @@ def run_service(allow, host=None, port=None, data_dir=None, allow_root_user=Fals
               file=sys.stderr, flush=True)
         print("  清理：peekserver trash empty --root-path '<目录>' --yes",
               file=sys.stderr, flush=True)
-    _save_seen_roots(data_dir, [{"path": root["path"], "name": root["name"]}
-                               for root in roots])
     _auth_init(data_dir)
-    released = _share_reset_on_start(data_dir)
-    if released:
-        print("[run] 已释放 %d 条链接（重启即失效）" % released,
-              file=sys.stderr, flush=True)
     if not _auth_has_user(data_dir, auth["username"]):
         raise ValueError("未初始化管理员：先运行 `peekserver user set-password "
                          "--data-dir %s`" % data_dir)
@@ -11433,6 +11499,14 @@ def run_service(allow, host=None, port=None, data_dir=None, allow_root_user=Fals
 
     old_term = old_int = None
     try:
+        # 清分享/覆盖 roots.json 必须在单实例锁之后，避免误启第二个实例
+        # 或启动失败路径清掉运行中实例的链接。
+        _save_seen_roots(data_dir, [{"path": root["path"], "name": root["name"]}
+                                   for root in roots])
+        released = _share_reset_on_start(data_dir)
+        if released:
+            print("[run] 已释放 %d 条链接（重启即失效）" % released,
+                  file=sys.stderr, flush=True)
         service = _ServiceServer(roots, bind_host, bind_port, data_dir, auth,
                                  upload, trash, name=name, hosting=hosting,
                                  plugins_dir=plugins_dir, plugin_quota=plugin_quota)
@@ -11461,7 +11535,7 @@ def run_service(allow, host=None, port=None, data_dir=None, allow_root_user=Fals
             else "%d 天" % trash["retention_days"], trash_src), flush=True)
         print("  按 Ctrl+C 或 SIGTERM 停止", flush=True)
         threading.Thread(target=_trash_sweeper,
-                         args=([root["path"] for root in roots], trash, data_dir, stop),
+                         args=(roots, trash, data_dir, stop),
                          daemon=True).start()
         threading.Thread(target=_share_sweeper,
                          args=(data_dir, stop),

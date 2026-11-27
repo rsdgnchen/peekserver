@@ -2241,6 +2241,9 @@ var PLUGIN_BRIDGE=(function(){
   }
   function accept(ev,pluginId){
     if(!ev.data||ev.data.peek!==1||ev.data.kind!=="hello")return false;
+    /* 每个插件视图只接受一次 hello。插件页导航到第三方后，新文档再发
+       hello 也不得拿到第二个 MessagePort；关闭/重开插件会 reset 后重新允许。*/
+    if(port)return false;
     reset();
     pid=pluginId;
     var ch=new MessageChannel();
@@ -3492,6 +3495,7 @@ function _hasFiles(e){
 }
 function _dropOK(){if(RECV_VIEW||SERVE_UPLOAD)return true;
   return !!(SERVICE&&!TRASH_VIEW&&!SHARES_VIEW&&!PV_VIEW
+  &&!HOSTING_VIEW&&!EDITED_VIEW&&!PLUGIN_VIEW
   &&!(ROOTS.length>1&&!state.filters.dir));}
 function _serveDrop(dt,cb){
   var items=dt&&dt.items;
@@ -3618,6 +3622,7 @@ document.addEventListener("drop",function(e){
   if(!SERVICE)return;
   if(TRASH_VIEW){toast("回收站视图不能上传");return;}
   if(SHARES_VIEW){toast("分享视图不能上传");return;}
+  if(HOSTING_VIEW||EDITED_VIEW||PLUGIN_VIEW){toast("该视图不能上传");return;}
   if(PV_VIEW){toast("请先关闭预览再拖入");return;}
   if(ROOTS.length>1&&!state.filters.dir){toast("请先在 DIR 选择根目录");return;}
   if(UP.busy){toast("正在上传，请稍候");return;}
@@ -3708,6 +3713,8 @@ function _mdDecode(s){
 }
 function _mdUrl(raw,base){
   var u=String(raw==null?"":raw).trim();
+  /* 浏览器 URL 解析会剥掉 tab/换行；先剔控制字符，防止 java\tscript: 绕过白名单。*/
+  u=u.replace(/[\u0000-\u001F\u007F]/g,"");
   if(!u)return null;
   if(u.slice(0,2)==="//")return null;
   if(/^[a-z][a-z0-9+.-]*:/i.test(u))return /^(https?|mailto):/i.test(u)?u:null;
@@ -4945,6 +4952,7 @@ $("refresh").addEventListener("click",function(){rescan();});
    连筛选/排序/勾选都不用丢。*/
 var RESCAN_PENDING=null;
 var SERVICE_WATCH_SIG=null;
+var SERVICE_WATCH_WARNED=false;
 function _rescanDrain(){
   if(!RESCAN_PENDING)return;
   var p=RESCAN_PENDING;RESCAN_PENDING=null;
@@ -4969,6 +4977,7 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged){
       throw new Error((j&&j.error)||"索引已过期，请刷新页面");});
     if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}).then(function(j){
     b.disabled=false;
+    SERVICE_WATCH_WARNED=false;
     if(!j||!j.success){
       if(!silent)toast((j&&j.error)||"重新扫描失败");
       _rescanDrain();return;
@@ -5021,7 +5030,16 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged){
     if(!silent)toast(j.added?("已重新扫描：新增 "+j.added+" 个文件"):"已重新扫描：没有新文件");
     _rescanDrain();
   }).catch(function(err){b.disabled=false;
-    toast("重新扫描失败："+((err&&err.message)||"无法连接预览服务"));_rescanDrain();});
+    var msg=(err&&err.message)||"无法连接预览服务";
+    if(!silent){
+      SERVICE_WATCH_WARNED=false;
+      toast("重新扫描失败："+msg);
+    }else if(!SERVICE_WATCH_WARNED&&/(401|索引已过期)/.test(msg)){
+      /* 静默轮询遇到会话过期/索引代数变化只提示一次，避免每 5s 刷屏。*/
+      SERVICE_WATCH_WARNED=true;
+      toast("页面已过期，请刷新："+msg);
+    }
+    _rescanDrain();});
 }
 function syncSidebarBtn(){
   var b=$("filterBtn");if(!b)return;

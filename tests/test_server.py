@@ -842,7 +842,7 @@ class TestPreviewServer(PreviewTestBase):
         self.assertIsNotNone(m)
         node = shutil.which("node")
         if not node:
-            return  # 无 node 环境：转义钉住已保证本回归
+            self.skipTest("需要 node 解析页面脚本；转义断言仍覆盖 JSON 注入")
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
             f.write(m.group(1))
             js_path = f.name
@@ -2654,6 +2654,19 @@ class TestPreviewPageContract(PreviewTestBase):
         self.assertNotIn('="http', page)
         self.assertNotIn("href=\"//", page)
         self.assertNotIn("cdn", page.lower())
+
+    def test_frontend_p2_guards_contract(self):
+        """视图拖放守卫 / 插件单次握手 / 轮询降噪 / Markdown 控制字符。"""
+        tpl = ds._INDEX_TEMPLATE
+        drop = re.search(r"function _dropOK\(\)\{(.*?)\}", tpl, re.S)
+        self.assertIsNotNone(drop)
+        for view in ("HOSTING_VIEW", "EDITED_VIEW", "PLUGIN_VIEW"):
+            self.assertIn("!" + view, drop.group(1))
+        accept = re.search(r"function accept\(ev,pluginId\)\{(.*?)reset\(\);", tpl, re.S)
+        self.assertIsNotNone(accept)
+        self.assertIn("if(port)return false", accept.group(1))
+        self.assertIn("SERVICE_WATCH_WARNED", tpl)
+        self.assertIn(r"[\u0000-\u001F\u007F]", tpl)
 
     def test_server_pagination_removed(self):
         """/服务端分页与 `/p/<n>` 路由一并移除（改客户端分页）。"""
@@ -8164,7 +8177,14 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
         self.assertIn("服务已停止", proc.stdout.read())
 
     def test_single_instance_lock(self):
+        with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write("a")
         first, _port = self._start()
+        base = "http://127.0.0.1:%d" % _port
+        opener = self._login(_port)
+        csrf = self._csrf(opener, base)
+        share = self._create_share(opener, base, csrf,
+                                   [self._share_keys(opener, base)["a.txt"]])
         second_port = self._free_port()
         second = subprocess.run(
             [sys.executable, "peekserver.py", "run",
@@ -8174,6 +8194,9 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
             capture_output=True, text=True, timeout=10)
         self.assertNotEqual(second.returncode, 0)
         self.assertIn("另一个 PeekServer 实例", second.stderr + second.stdout)
+        # 第二个实例在拿锁失败前不得清空运行中实例的分享。
+        with self._opener().open(base + share["path"], timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
         first.terminate()
         first.wait(timeout=5)
 
@@ -8720,6 +8743,31 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
             sock.close()
         self.assertIn(b" 411 ", status_line)
 
+    def test_upload_rejects_body_larger_than_content_length(self):
+        """声明 Content-Length 小于实际 body 时，不得把整段 multipart 写盘。"""
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        page = self._page(opener, base)
+        csrf = re.search(r"window\.DS_CSRF='([^']*)'", page).group(1)
+        rid = self._root_ids(page)[os.path.realpath(self.root1)]
+        boundary = b"----PeekShort"
+        body = self._mp_body("short.bin", b"x" * 1024, boundary)
+        head = ("POST /upload?dir=%s HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: %s\r\n"
+                "X-CSRF-Token: %s\r\nContent-Type: multipart/form-data; boundary=%s\r\n"
+                "Content-Length: 1\r\n\r\n"
+                % (urllib.parse.quote(rid), self._cookie_header(opener),
+                   csrf, boundary.decode("ascii")))
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        try:
+            sock.sendall(head.encode("latin-1") + body)
+            status_line = sock.recv(128)
+        finally:
+            sock.close()
+        self.assertIn(b" 400 ", status_line)
+        self.assertFalse(os.path.exists(os.path.join(self.root1, "short.bin")))
+        self.assertEqual(glob.glob(os.path.join(self.root1, ".peek-upload-*")), [])
+
     def test_upload_expect_100_continue(self):
         """curl 等客户端大文件会先发 `Expect: 100-continue`；HTTP/1.0 默认回 417。"""
         _proc, port = self._start()
@@ -9161,6 +9209,37 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
         status, _body = self._api(opener, base, "/fs/rename",
                                   {"file": key2, "name": "renamed.txt"}, csrf)
         self.assertEqual(status, 409)
+
+    def test_fs_rename_directory(self):
+        """目录 rename 走目录发布分支；成功迁移内容，同名目录仍 409。"""
+        old = os.path.join(self.root1, "olddir")
+        taken = os.path.join(self.root1, "taken")
+        os.makedirs(old)
+        os.makedirs(taken)
+        with open(os.path.join(old, "inner.txt"), "w", encoding="utf-8") as fh:
+            fh.write("inner")
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        page = self._page(opener, base)
+        csrf = re.search(r"window\.DS_CSRF='([^']*)'", page).group(1)
+        dirs = self._dir_ids(page)
+        old_id = dirs[os.path.realpath(old)]
+        status, body = self._api(opener, base, "/fs/rename",
+                                 {"dir": old_id, "name": "newdir"}, csrf)
+        self.assertEqual(status, 200, body)
+        new = os.path.join(self.root1, "newdir")
+        self.assertTrue(os.path.isdir(new))
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.isfile(os.path.join(new, "inner.txt")))
+        self._refresh(opener, base, csrf)
+        dirs = self._dir_ids(self._page(opener, base))
+        new_id = dirs[os.path.realpath(new)]
+        status, _body = self._api(opener, base, "/fs/rename",
+                                  {"dir": new_id, "name": "taken"}, csrf)
+        self.assertEqual(status, 409)
+        self.assertTrue(os.path.isdir(new))
+        self.assertTrue(os.path.isdir(taken))
 
     def test_fs_copy_move_and_cross_root(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -9743,6 +9822,21 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.exists(new))
         self.assertEqual(ds._trash_purge_expired([root], 0), 0)
+
+    def test_trash_retention_skips_read_only_root(self):
+        """保留期清理不得删除只读根的 .trash。"""
+        root = os.path.join(self._tmp.name, "retention-ro")
+        batch = os.path.join(root, ".trash", "old-batch")
+        os.makedirs(batch)
+        with open(os.path.join(batch, "x.txt"), "w", encoding="utf-8") as fh:
+            fh.write("x")
+        os.utime(batch, (time.time() - 40 * 86400,) * 2)
+        roots = [{"path": root, "read_only": True}]
+        self.assertEqual(ds._trash_purge_expired(roots, 30, None), 0)
+        self.assertTrue(os.path.isdir(batch))
+        self.assertEqual(ds._trash_purge_expired(
+            [{"path": root, "read_only": False}], 30, None), 1)
+        self.assertFalse(os.path.exists(batch))
 
     def test_trash_config_default_and_validation(self):
         self.assertEqual(ds._config_trash({})["retention_days"], 0)
@@ -11744,6 +11838,30 @@ const puppeteer = require(CORE);
         for ok in ("pic.png", "__peek.css"):
             with anon.open(base + prefix + ok, timeout=3) as resp:
                 self.assertEqual(resp.status, 200, ok)
+
+    def test_pv_token_rejects_basename_fallback_across_dirs(self):
+        """根直属页面的 token 不得靠 basename 兜底读子目录里的唯一资产。"""
+        with open(os.path.join(self.root1, "page.html"), "w", encoding="utf-8") as fh:
+            fh.write("<html><body>x</body></html>")
+        os.makedirs(os.path.join(self.root1, "sub"))
+        with open(os.path.join(self.root1, "sub", "only.png"), "w", encoding="utf-8") as fh:
+            fh.write("sub-only")
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        page = self._page(opener, base)
+        pv = self._files(page)["page.html"]["pv"]
+        token = pv.split("/")[2]
+        # 先展开子目录，确保 sub/only.png 已发布；否则 404 不能证明是 token 拦的。
+        sub_id = [rec["id"] for rec in json.loads(
+            re.search(r"window\.DS_DIRS=(\[.*?\]);", page).group(1))
+            if rec["name"] == "sub"][0]
+        with opener.open(base + "/ls/" + sub_id, timeout=3):
+            pass
+        anon = self._opener()
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            anon.open(base + "/pv/%s/r1/only.png" % token, timeout=3)
+        self.assertEqual(ctx.exception.code, 404)
 
     def test_pv_type_allowlist_rejects_pdf(self):
         """0.41.1：/pv 只放行 html/htm/svg 与同目录静态资源，PDF 不再 inline。"""
