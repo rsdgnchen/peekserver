@@ -25,50 +25,54 @@ import zipfile
 # ImportError，故与 server.py 对 `.config` 的同款写法吞掉。静态分析看不到这层，故
 # pyproject 对 cli.py 豁免 F821（跨模块引用）+ 这里的 E402/F401。
 try:
-    from .config import _PEEK_VERSION, _peekserver_data_dir  # noqa: E402, F401
-    from .server import (  # noqa: E402, F401
-        _ACCENT_NAMES,
-        _FILTER_SETS_MAX,
-        _accent_current,
-        _accent_set,
-        _auth_init,
-        _config_hosting,
-        _config_roots,
-        _filter_sets_list,
-        _filter_sets_set,
-        _filter_sets_unset,
-        _fs_empty_trash,
-        _fs_restore,
-        _FsError,
+    from .auth import _auth_init, auth_set_password, auth_unlock  # noqa: E402, F401
+    from .config import (  # noqa: E402, F401
+        _PEEK_VERSION,
+        _peekserver_data_dir,
+        _validate_allow_roots,
+    )
+    from .core import _read_state  # noqa: E402, F401
+    from .fs import _fs_empty_trash, _fs_restore, _FsError  # noqa: E402, F401
+    from .hosting import (  # noqa: E402, F401
         _hosting_cap_mode,
         _hosting_publish_paths,
         _hosting_set_cap,
         _HostingError,
-        _load_seen_roots,
-        _load_service_config,
-        _read_state,
-        _retired_root,
-        _share_create,
-        _ShareError,
-        _trash_scan,
-        _validate_allow_roots,
-        auth_set_password,
-        auth_unlock,
+    )
+    from .preview_daemon import (  # noqa: E402, F401
         close_preview_tool,
         preview_active,
         preview_run_daemon,
         preview_sweep,
-        run_service,
         serve_preview_files,
+        shutdown_preview,
+    )
+    from .service_config import (  # noqa: E402, F401
+        _config_hosting,
+        _config_roots,
+        _load_service_config,
         service_auth_username,
         service_config_init,
         service_config_path,
         service_config_show,
         service_config_validate,
-        shutdown_preview,
     )
+    from .service_core import run_service  # noqa: E402, F401
+    from .settings import (  # noqa: E402, F401
+        _ACCENT_NAMES,
+        _FILTER_SETS_MAX,
+        _accent_current,
+        _accent_set,
+        _filter_sets_list,
+        _filter_sets_set,
+        _filter_sets_unset,
+        _load_seen_roots,
+        _retired_root,
+    )
+    from .shares import _share_create, _ShareError  # noqa: E402, F401
+    from .trash import _trash_scan  # noqa: E402, F401
 except ImportError:
-    pass  # 合并模式：名字由先拼接的 config.py / server.py 提供
+    pass  # 合并模式：名字由先拼接的模块提供（build.sh ORDER）
 
 
 def _emit(payload, as_json, human_fn):

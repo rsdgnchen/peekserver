@@ -4,7 +4,7 @@
 从 peek fork 而来，保留其终端风格页面与零第三方运行时依赖，把“临时只读预览”改成
 “常驻的可写文件服务”。
 
-> 状态：内测期，版本 **0.67.0**；全量 **425 个用例**。
+> 状态：内测期，版本 **0.68.1**；全量 **431 个用例**。
 > 定位是单管理员私人文件服务：不做多用户/开放注册/WebDAV/PDF 内嵌预览，
 > 也不扩成 Filebrowser/网盘替代品。
 
@@ -79,7 +79,8 @@ peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 
 - **公开托管（hosting）**：登录后勾选文件/文件夹 → 发布为 `/h/<token>` 公开链接；
   **任何人拿到 URL 即可访问**，无 TTL。
 - **app 插件**：static 插件由主站托管 `/apps/<id>/<launch-token>/`，不启动插件进程/端口；
-  iframe sandbox + storage bridge，插件数据落自己的 `data/storage.sqlite3`。
+  iframe sandbox + storage bridge，插件数据落自己的 `data/storage.sqlite3`；大附件自动
+  分片续传，首次打开可一次性导入 v1 浏览器旧数据。
 - **命令与主题**：顶栏命令行可执行 `peekserver set/unset/accent`；强调色五套、Haze 底色，
   登录/分享/hosting/插件一起跟随。
 
@@ -153,8 +154,9 @@ peekserver link hosting files/public/notes      # 文件夹 → 公开列表页
 `plugins.dir` 默认 `<数据目录>/plugins`，可用配置或 `PEEKSERVER_PLUGINS_DIR` 覆盖。
 放入后**重启服务**（没有热插拔），侧栏出现插件入口，点击在右侧打开。插件通过宿主
 登录态读写自己的服务端存储 `data/storage.sqlite3`（默认 1 GiB/插件、单条 16 MiB），
-拿不到允许根、主站 cookie 或其它插件的数据。清单字段、CSP、存储 API 与边缘情况见
-[`docs/plugins.md`](docs/plugins.md)。
+拿不到允许根、主站 cookie 或其它插件的数据。大附件由 bridge 自动分片/续传（8 MiB/块）；
+首次打开插件时若检测到 v1 浏览器旧数据，会询问一次是否导入服务端存储（旧库保留）。
+清单字段、CSP、存储 API 与边缘情况见 [`docs/plugins.md`](docs/plugins.md)。
 
 ### 回收站
 
@@ -358,5 +360,5 @@ WantedBy=multi-user.target
 
 ## 状态
 
-内测期 **0.67.0**；全量 **425 个用例**。
+内测期 **0.68.1**；全量 **431 个用例**。
 API/CLI 与安全模型仍可能调整，尚未承诺稳定。

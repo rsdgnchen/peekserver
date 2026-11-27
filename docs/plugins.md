@@ -376,6 +376,12 @@ Content-Type: application/json; X-CSRF-Token: <主壳 CSRF>; Origin: <主站>
 POST /api/plugins/<id>/blob          # 原始 body，Content-Length 必需
   -> {success:true, id, size, type}
 GET  /api/plugins/<id>/blob/<blob_id>  # 登录态；流式返回，attachment
+
+POST /api/plugins/<id>/blob/session          # {size,type} -> {upload_id,chunk,offset}
+POST /api/plugins/<id>/blob/session/<uid>    # Content-Range: bytes a-b/total -> {offset}
+GET  /api/plugins/<id>/blob/session/<uid>    # 续传查询 -> {offset,size,type}
+POST /api/plugins/<id>/blob/session/<uid>/complete -> {id,size,type}
+POST /api/plugins/<id>/blob/session/<uid>/cancel
 ```
 
 - **鉴权**：登录 session + CSRF + Origin；`<id>` 必须是已加载、`origin=path` 且
@@ -389,8 +395,14 @@ GET  /api/plugins/<id>/blob/<blob_id>  # 登录态；流式返回，attachment
   成为可下载资产，加载时拒绝）。
 - **Blob（A2.1a）**：父页把 `Blob` 直传 `POST /api/plugins/<id>/blob`，值里只存
   `{"__peek_blob_ref__":{"id","type","size"}}`；读取时按需 `GET .../blob/<id>` 还原为
-  `Blob`。单请求流式，绕开 16 MiB 单条/24 MiB 请求限制；没有分片/续传。
+  `Blob`。单请求流式，绕开 16 MiB 单条/24 MiB 请求限制。
   旧 `{"__peek_blob__":{...b64...}}` 仍可读但不自动迁移；值必须是 JSON 可序列化对象。
+- **分片/续传（A2.1b/）**：默认 8 MiB/块（服务端上限 64 MiB），元数据落
+  `blob_uploads`、块落 `data/uploads/<uid>.part`（0700/0600）；只接受与 `received`
+  严格衔接的 `Content-Range`，偏移不符 409 `offset`，总大小不符 400 `range`；未完成
+  会话按 `size` 预留配额（普通写入不能吃掉预留），每插件最多 2 个在途会话（429
+  `busy`）；启动 + 每小时清理超过 24h 的会话与孤儿块。bridge 只在 Blob 大于块大小时
+  走分片，插件侧接口不变（chat-demo 零改动）。
 - **限制**：`plugins.quota_bytes` 默认 1 GiB/插件；单条 value 16 MiB；请求体 24 MiB；
   `batch` ≤1000 ops；配额按 `key+value` 字节 + blob `size` 计；无 `limit` 的
   `getAll` 单次响应 ≤32 MiB（超限 413 `code=too_large`）。超限返回 413 +
@@ -446,6 +458,12 @@ A2 已把 settings/sessions/files 落到
 `<plugins_root>/<id>/data/storage.sqlite3`，通过 PeekServer 登录态跨窗口/设备读取；
 API key 仍以明文落盘（0700/0600 + 磁盘加密），插件本身仍需拿到明文才能调 API。
 配额/审计见 §5.3；A1 旧数据留在原浏览器，不自动迁移。
+
+A2.1b提供**同源 A1 导入**：打开插件时若检测到旧 `peek-plugin-storage` 里该插件的
+行，询问一次 `import/later`；导入把 key 按 `<pid>\0<store>\0<key>` 拆回，值里的 Blob
+先走 blob 端点、再以引用入 `batch`；旧库默认保留，只在 `localStorage` 记“已处理”，
+同一浏览器不再打扰。导入是通用迁移（不依赖 chat-demo 业务表）。旧 `:8081` origin 是
+另一个源、服务已不在，**不能跨源读取**，仍不迁移。
 
 ### 5.7 失败与配额
 
@@ -594,7 +612,7 @@ frame-ancestors 'self';
 | Blob 结构化克隆失败/过大 | 拒绝并给上限；不静默丢附件 |
 | 导入中断/关闭页面 | 暂存清理；正式数据不变（chat-demo 现有事务语义） |
 | 导出大文件 | 流式/分片；避免一次性内存 |
-| v1→v2 数据迁移 | 旧 origin 数据不会自动出现；导出 ZIP/导入；API key 重填 |
+| v1→v2 数据迁移 | 旧 origin 数据不会自动出现；同源 A1 在打开插件时可一次性导入；`:8081` 旧 origin 仍不可读；API key 重填 |
 | 插件升级数据格式 | 版本字段/迁移脚本；失败保留旧数据 |
 | 卸载/重装 | data 默认保留；重装读旧 data；purge 清空 |
 | 多个 PeekServer 实例 | 数据目录独立；插件根独立；不共享 |
@@ -649,15 +667,16 @@ frame-ancestors 'self';
 
 ## 11. 开放问题
 
-1. **A2.1**：A2.1a blob 已做；A2.1b 分片/续传、静态加密、A1→A2 导出导入。
-2. bridge API 的大文件/分片；当前单条 16 MiB、请求 24 MiB，大附件会 413。
+1. **A2.1**：A2.1a blob 与 A2.1b 分片/续传、同源 A1 导入已做；
+   静态加密待定。
+2. bridge API 的大文件：已由 8 MiB 分片覆盖；KV 单条 16 MiB、请求 24 MiB 上限不变。
 3. 直接 token URL 的复制风险/TTL 调整；当前 1h。
 4. `origin=port` 已移除；如未来要本地开发模式，另做设计。
 5. 子域模式是否作为“未改 app”的后续支持；需要 DNS/TLS/SSO。
 6. service 插件的运行模型/健康检查/日志/`exec` 安全；terminal 独立评估。
 7. 插件更新/签名/市场是否做；当前不做。
 8. 浏览器最低版本（CSP sandbox/MessageChannel/IndexedDB/Blob）。
-9. v1 数据迁移体验（导出/导入/API key）。
+9. v1 数据迁移体验：同源导入已做；跨 origin 仍靠插件自己的导出/导入与 API key 重填。
 10. 插件安装 UI/热插拔。
 
 ---
@@ -675,6 +694,8 @@ frame-ancestors 'self';
 
 - 存储 API：鉴权/CSRF/Origin、配额/单条/批次、batch 回滚、Blob 往返、重启持久化、
   插件隔离、坏输入；bridge 浏览器冒烟。
+- 分片/导入：会话续传、偏移 409、配额预留、取消/超龄清理；A1 同源导入
+  （契约 + 真浏览器，Blob 往返与旧库保留）。
 - 部署：Caddy 80/443、无 8081、HTTPS 无 mixed content、LAN/WG、子路径（若支持）。
 - 迁移：v1 origin 数据导出→v2 导入；卸载/重装数据保留；purge。
 - 浏览器：Chrome/Firefox/Safari（能力缺失给明确错误）。

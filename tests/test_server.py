@@ -3936,6 +3936,180 @@ const puppeteer = require(CORE);
     case.assertEqual(proc.returncode, 0, "bridge 探针失败: %s" % (proc.stderr or "")[-500:])
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
+def _run_plugin_blob_chunk_probe(case, base, cookie, size=3 * 1024 * 1024,
+                                 chunk=1024 * 1024):
+    """bridge 对大于块大小的 Blob 走分片会话（缺 node/puppeteer 时 skip）。"""
+    node, exe = shutil.which("node"), _chrome_exe()
+    core = "/tmp/node_modules/puppeteer-core"
+    if not (node and exe and os.path.isdir(core)):
+        case.skipTest("缺 node / puppeteer-core / chrome-headless-shell（装在 /tmp）")
+    js = r"""
+const puppeteer = require(CORE);
+(async () => {
+  const b = await puppeteer.launch({ executablePath: EXE,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const p = await b.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push(String(e).slice(0, 200)));
+  await p.setCookie({ name: 'peekserver_session', value: COOKIE, url: BASE });
+  await p.goto(BASE, { waitUntil: 'networkidle0' });
+  await p.evaluate(function (chunk) {
+    window.PEEK_BLOB_CHUNK = chunk;
+    window.__chunkCalls = 0;
+    const f = window.fetch;
+    window.fetch = function (u, o) {
+      if (String(u).indexOf('/blob/session/') >= 0) window.__chunkCalls++;
+      return f(u, o);
+    };
+  }, CHUNKVALUE);
+  await p.waitForSelector('[data-plugin="chunk-probe"]', { timeout: 5000 });
+  await p.evaluate(() => document.querySelector('[data-plugin="chunk-probe"]').click());
+  let frame = null;
+  for (let i = 0; i < 80 && !frame; i++) {
+    frame = p.frames().find(f => f.url().includes('/apps/chunk-probe/'));
+    if (!frame) await new Promise(r => setTimeout(r, 100));
+  }
+  if (!frame) throw new Error('plugin frame not found');
+  let text = '';
+  for (let i = 0; i < 300; i++) {
+    text = await frame.evaluate(() => {
+      const n = document.getElementById('out');
+      return n ? n.textContent : '';
+    });
+    if (text === SIZETEXT) break;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  const chunkCalls = await p.evaluate(() => window.__chunkCalls);
+  const stored = await p.evaluate(async () => {
+    const r = await fetch('/api/plugins/chunk-probe/storage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 'X-CSRF-Token': window.DS_CSRF },
+      body: JSON.stringify({ op: 'get', store: 's', key: 'big' })
+    });
+    return await r.json();
+  });
+  console.log(JSON.stringify({ text, chunkCalls, stored, errs }));
+  await b.close();
+})().catch(e => { console.error(String(e)); process.exit(1); });
+"""
+    js = (js.replace("CORE", json.dumps(core)).replace("EXE", json.dumps(exe))
+          .replace("BASE", json.dumps(base)).replace("COOKIE", json.dumps(cookie))
+          .replace("CHUNKVALUE", str(int(chunk)))
+          .replace("SIZETEXT", json.dumps(str(int(size)))))
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+        f.write(js)
+        path = f.name
+    try:
+        proc = subprocess.run([node, path], capture_output=True, text=True,
+                              timeout=180)
+    finally:
+        os.unlink(path)
+    case.assertEqual(proc.returncode, 0,
+                     "分片探针失败: %s" % (proc.stderr or "")[-500:])
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def _run_legacy_import_probe(case, base, cookie):
+    """A1 IndexedDB 旧数据在打开插件时提示并导入 A2（缺依赖时 skip）。"""
+    node, exe = shutil.which("node"), _chrome_exe()
+    core = "/tmp/node_modules/puppeteer-core"
+    if not (node and exe and os.path.isdir(core)):
+        case.skipTest("缺 node / puppeteer-core / chrome-headless-shell（装在 /tmp）")
+    js = r"""
+const puppeteer = require(CORE);
+(async () => {
+  const b = await puppeteer.launch({ executablePath: EXE,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const p = await b.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push(String(e).slice(0, 200)));
+  await p.setCookie({ name: 'peekserver_session', value: COOKIE, url: BASE });
+  await p.goto(BASE, { waitUntil: 'networkidle0' });
+  await p.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open('peek-plugin-storage', 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('kv', { keyPath: 'k' });
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('kv', 'readwrite');
+      const os = tx.objectStore('kv');
+      os.put({ k: 'chat-demo\u0000sessions\u0000s1', v: { id: 's1', title: 'old' } });
+      os.put({ k: 'chat-demo\u0000files\u0000f1',
+               v: { id: 'f1', blob: new Blob(['legacy-blob'], { type: 'text/plain' }) } });
+      os.put({ k: 'other\u0000sessions\u0000s9', v: { id: 's9' } });
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onerror = () => reject(tx.error);
+    };
+    req.onerror = () => reject(req.error);
+  }));
+  await p.waitForSelector('[data-plugin="chat-demo"]', { timeout: 5000 });
+  await p.evaluate(() => document.querySelector('[data-plugin="chat-demo"]').click());
+  await p.waitForSelector('#pluginImportOv.open', { timeout: 8000 });
+  const count = await p.evaluate(() => document.getElementById('pluginImportN').textContent);
+  await p.evaluate(() => document.getElementById('pluginImportOk').click());
+  let bodyText = '';
+  for (let i = 0; i < 300; i++) {
+    bodyText = await p.evaluate(() => {
+      const o = document.getElementById('pluginImportOv');
+      const m = o && o.querySelector('.mbd');
+      return m ? m.textContent : '';
+    });
+    if (bodyText.indexOf('已导入') === 0) break;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  const stored = await p.evaluate(async () => {
+    async function get(store, key) {
+      const r = await fetch('/api/plugins/chat-demo/storage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json',
+                   'X-CSRF-Token': window.DS_CSRF },
+        body: JSON.stringify({ op: 'get', store: store, key: key })
+      });
+      return await r.json();
+    }
+    return { s: await get('sessions', 's1'), f: await get('files', 'f1') };
+  });
+  const legacyCount = await p.evaluate(() => new Promise((resolve) => {
+    const req = indexedDB.open('peek-plugin-storage');
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('kv', 'readonly');
+      const rq = tx.objectStore('kv').count();
+      rq.onsuccess = () => { const n = rq.result; db.close(); resolve(n); };
+    };
+  }));
+  await p.evaluate(() => {
+    const o = document.getElementById('pluginImportOv');
+    if (o) o.classList.remove('open');
+  });
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await new Promise(r => setTimeout(r, 1500));
+  const promptAgain = await p.evaluate(() => {
+    const o = document.getElementById('pluginImportOv');
+    return !!(o && o.classList.contains('open'));
+  });
+  console.log(JSON.stringify({ count, bodyText, stored, legacyCount,
+                               promptAgain, errs }));
+  await b.close();
+})().catch(e => { console.error(String(e)); process.exit(1); });
+"""
+    js = (js.replace("CORE", json.dumps(core)).replace("EXE", json.dumps(exe))
+          .replace("BASE", json.dumps(base)).replace("COOKIE", json.dumps(cookie)))
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+        f.write(js)
+        path = f.name
+    try:
+        proc = subprocess.run([node, path], capture_output=True, text=True,
+                              timeout=180)
+    finally:
+        os.unlink(path)
+    case.assertEqual(proc.returncode, 0,
+                     "导入探针失败: %s" % (proc.stderr or "")[-500:])
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
 _JS_SINGLE_PROBE = r"""
 const puppeteer = require(CORE);
 (async () => {
@@ -6857,6 +7031,31 @@ class TestServiceRun(unittest.TestCase):
             except ValueError:
                 return exc.code, {"raw": body}
 
+    def _plugin_post(self, opener, base, path, csrf, payload=None, data=None,
+                     headers=None):
+        """插件 API 的通用 POST（JSON 或原始块），返回 (status, json)。"""
+        hdrs = {"X-CSRF-Token": csrf}
+        body = b""
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            hdrs["Content-Type"] = "application/json"
+        elif data is not None:
+            body = data
+            hdrs["Content-Type"] = "application/octet-stream"
+        hdrs.update(headers or {})
+        req = urllib.request.Request(base + path, data=body, method="POST",
+                                     headers=hdrs)
+        try:
+            with opener.open(req, timeout=20) as resp:
+                raw = resp.read().decode("utf-8")
+                return resp.status, (json.loads(raw) if raw else {})
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", "replace")
+            try:
+                return exc.code, json.loads(raw)
+            except ValueError:
+                return exc.code, {"raw": raw}
+
     def test_plugin_storage_roundtrip_and_restart(self):
         """put/get/getAll/delete/clear/batch；重启后仍在；插件数据独立。"""
         self._write_plugin()
@@ -7156,6 +7355,184 @@ class TestServiceRun(unittest.TestCase):
                         timeout=5)
         self.assertEqual(ctx.exception.code, 404)
 
+    def test_plugin_blob_session_resume_and_complete(self):
+        """分片会话按 Content-Range 续传；完成后转正式 blob 且可读回。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        chunk = 1024 * 1024
+        data = bytes(range(256)) * (3 * 4096)          # 3 MiB
+        size = len(data)
+        status, body = self._plugin_post(
+            opener, base, "/api/plugins/chat-demo/blob/session", csrf,
+            {"size": size, "type": "text/plain"})
+        self.assertEqual(status, 200, body)
+        uid = body["upload_id"]
+        self.assertEqual((body["offset"], body["chunk"]), (0, 8 * 1024 * 1024))
+        path = "/api/plugins/chat-demo/blob/session/" + uid
+        # 跳过第一块直接写第二块 → 409 offset
+        status, body = self._plugin_post(
+            opener, base, path, csrf, data=data[chunk:2 * chunk],
+            headers={"Content-Range": "bytes %d-%d/%d"
+                     % (chunk, 2 * chunk - 1, size)})
+        self.assertEqual((status, body.get("code")), (409, "offset"))
+        for start in (0, chunk, 2 * chunk):
+            end = min(size, start + chunk) - 1
+            status, body = self._plugin_post(
+                opener, base, path, csrf, data=data[start:end + 1],
+                headers={"Content-Range": "bytes %d-%d/%d" % (start, end, size)})
+            self.assertEqual(status, 200, body)
+            self.assertEqual(body["offset"], end + 1)
+        with opener.open(base + path, timeout=5) as resp:
+            resumed = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(resumed["offset"], size)
+        status, body = self._plugin_post(
+            opener, base, path + "/complete", csrf, payload={})
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body["id"], body["size"]), (uid, size))
+        with opener.open(base + "/api/plugins/chat-demo/blob/" + uid,
+                         timeout=30) as resp:
+            self.assertEqual(resp.read(), data)
+        db = os.path.join(self.data, "plugins", "chat-demo", "data",
+                          "storage.sqlite3")
+        conn = sqlite3.connect(db)
+        try:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM blob_uploads").fetchone()[0], 0)
+            self.assertEqual(conn.execute(
+                "SELECT size FROM blobs WHERE id=?", (uid,)).fetchone()[0], size)
+        finally:
+            conn.close()
+
+    def test_plugin_blob_session_validation_and_auth(self):
+        """分片同样要登录 + CSRF；缺/错 Content-Range 显式 400。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        anon = self._opener()
+        status, _body = self._plugin_post(
+            anon, base, "/api/plugins/chat-demo/blob/session", "",
+            {"size": 1024})
+        self.assertEqual(status, 401)
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        status, _body = self._plugin_post(
+            opener, base, "/api/plugins/chat-demo/blob/session", "",
+            {"size": 1024})
+        self.assertEqual(status, 403)
+        status, body = self._plugin_post(
+            opener, base, "/api/plugins/chat-demo/blob/session", csrf,
+            {"size": 4096, "type": "application/octet-stream"})
+        self.assertEqual(status, 200, body)
+        path = "/api/plugins/chat-demo/blob/session/" + body["upload_id"]
+        status, body = self._plugin_post(
+            opener, base, path, csrf, data=b"x" * 1024)
+        self.assertEqual((status, body.get("code")), (400, "range"))
+        status, body = self._plugin_post(
+            opener, base, path, csrf, data=b"x" * 1024,
+            headers={"Content-Range": "bytes 0-1023/9999"})
+        self.assertEqual((status, body.get("code")), (400, "range"))
+        # 未完成的会话不能 complete
+        status, body = self._plugin_post(
+            opener, base, path + "/complete", csrf, payload={})
+        self.assertEqual((status, body.get("code")), (409, "incomplete"))
+
+    def test_plugin_blob_session_reserves_quota(self):
+        """在途会话按 size 预留配额，普通写入不能吃掉预留空间。"""
+        self._write_plugin()
+        cfg = os.path.join(self._tmp.name, "session-quota.json")
+        with open(cfg, "w", encoding="utf-8") as fh:
+            json.dump({"plugins": {"quota_bytes": 2 * 1024 * 1024}}, fh)
+        _proc, port = self._start("--config", cfg)
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        status, body = self._plugin_post(
+            opener, base, "/api/plugins/chat-demo/blob/session", csrf,
+            {"size": 2 * 1024 * 1024})
+        self.assertEqual(status, 200, body)
+        path = "/api/plugins/chat-demo/blob/session/" + body["upload_id"]
+        status, body = self._plugin_storage(
+            opener, base, csrf, "chat-demo",
+            {"op": "put", "store": "s", "key": "k",
+             "value": "x" * (900 * 1024)})
+        self.assertEqual((status, body.get("code")), (413, "quota"))
+        status, body = self._plugin_post(opener, base, path + "/cancel", csrf,
+                                         payload={})
+        self.assertEqual(status, 200, body)
+        status, body = self._plugin_storage(
+            opener, base, csrf, "chat-demo",
+            {"op": "put", "store": "s", "key": "k",
+             "value": "x" * (900 * 1024)})
+        self.assertEqual(status, 200, body)
+
+    def test_plugin_blob_session_cancel_and_sweep(self):
+        """取消立即删块；超龄会话由 sweeper 清理并释放预留。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        data_dir = os.path.join(self.data, "plugins", "chat-demo", "data")
+        upload_dir = os.path.join(data_dir, "uploads")
+        chunk = 1024 * 1024
+        status, body = self._plugin_post(
+            opener, base, "/api/plugins/chat-demo/blob/session", csrf,
+            {"size": 2 * chunk})
+        self.assertEqual(status, 200, body)
+        uid = body["upload_id"]
+        path = "/api/plugins/chat-demo/blob/session/" + uid
+        status, body = self._plugin_post(
+            opener, base, path, csrf, data=b"a" * chunk,
+            headers={"Content-Range": "bytes 0-%d/%d" % (chunk - 1, 2 * chunk)})
+        self.assertEqual(status, 200, body)
+        self.assertTrue(os.path.isfile(os.path.join(upload_dir, uid + ".part")))
+        status, body = self._plugin_post(opener, base, path + "/cancel", csrf,
+                                         payload={})
+        self.assertEqual(status, 200, body)
+        self.assertFalse(os.path.exists(os.path.join(upload_dir, uid + ".part")))
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            opener.open(base + path, timeout=5)
+        self.assertEqual(ctx.exception.code, 404)
+        # 超龄会话：把 created_at/文件时间拨到过去，再跑一次 sweeper。
+        status, body = self._plugin_post(
+            opener, base, "/api/plugins/chat-demo/blob/session", csrf,
+            {"size": chunk})
+        self.assertEqual(status, 200, body)
+        stale = body["upload_id"]
+        stale_path = "/api/plugins/chat-demo/blob/session/" + stale
+        status, body = self._plugin_post(
+            opener, base, stale_path, csrf, data=b"b" * 1024,
+            headers={"Content-Range": "bytes 0-1023/%d" % chunk})
+        self.assertEqual(status, 200, body)
+        db = os.path.join(data_dir, "storage.sqlite3")
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("UPDATE blob_uploads SET created_at=0 WHERE id=?",
+                         (stale,))
+            conn.commit()
+        finally:
+            conn.close()
+        part = os.path.join(upload_dir, stale + ".part")
+        old = time.time() - 2 * 86400
+        os.utime(part, (old, old))
+        ds._plugin_upload_sweep(
+            [{"id": "chat-demo", "data_path": data_dir, "available": True}],
+            max_age=1)
+        self.assertFalse(os.path.exists(part))
+        conn = sqlite3.connect(db)
+        try:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM blob_uploads").fetchone()[0], 0)
+        finally:
+            conn.close()
+        status, body = self._plugin_post(
+            opener, base, "/api/plugins/chat-demo/blob/session", csrf,
+            {"size": chunk})
+        self.assertEqual(status, 200, body)
+
     def test_plugin_launch_endpoint_and_nonce(self):
         """launch 刷新 + HTML 注入 nonce 握手脚本 + 去掉 microphone。"""
         self._write_plugin()
@@ -7227,6 +7604,78 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
         self.assertIn("__peek_blob_ref__", blob, stored)
         self.assertEqual(blob["__peek_blob_ref__"].get("size"), 10, stored)
         self.assertTrue(blob["__peek_blob_ref__"].get("id"), stored)
+
+    def test_plugin_blob_chunked_bridge_roundtrip(self):
+        """>块大小的 Blob 经 bridge 分片上传，读回字节数一致。"""
+        size = 3 * 1024 * 1024
+        folder = self._write_plugin(name="chunk-probe",
+                                    manifest={"title": "Chunk probe"})
+        with open(os.path.join(folder, "assets", "index.html"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("<!doctype html><body><div id=\"out\">wait</div>"
+                     "<script src=\"probe.js\"></script></body>")
+        probe = """var port=null;
+function say(t){var n=document.getElementById('out');if(n)n.textContent=t;}
+window.addEventListener('message',function(e){
+  if(!e.data||e.data.peek!==1||e.data.kind!=='ready'||!e.ports[0])return;
+  port=e.ports[0];port.start();
+  port.onmessage=function(ev){
+    var m=ev.data||{};
+    if(m.id===1){
+      if(!m.ok){say('put-fail:'+(m.error||''));return;}
+      port.postMessage({t:'req',id:2,op:'get',args:{store:'s',key:'big'}});
+    }else if(m.id===2){
+      if(!m.ok){say('get-fail:'+(m.error||''));return;}
+      var b=(m.value||{}).blob;
+      if(b instanceof Blob){
+        b.arrayBuffer().then(function(buf){say(String(buf.byteLength));},
+                             function(){say('blob-error');});
+      }else say('not-blob');
+    }
+  };
+  var blob=new Blob([new Uint8Array(%d)],{type:'application/octet-stream'});
+  port.postMessage({t:'req',id:1,op:'put',args:{store:'s',key:'big',value:{blob:blob}}});
+});
+window.parent.postMessage({peek:1,kind:'hello'},'*');
+""" % size
+        with open(os.path.join(folder, "assets", "probe.js"), "w",
+                  encoding="utf-8") as fh:
+            fh.write(probe)
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        cookie = next(c.value for c in opener.jar
+                      if c.name == "peekserver_session")
+        report = _run_plugin_blob_chunk_probe(
+            self, base, cookie, size=size, chunk=1024 * 1024)
+        self.assertEqual(report["errs"], [], report)
+        self.assertEqual(report["text"], str(size), report)
+        self.assertGreaterEqual(report["chunkCalls"], 3, report)
+        ref = report["stored"]["value"]["blob"]
+        self.assertEqual(ref["__peek_blob_ref__"]["size"], size, report)
+
+    def test_plugin_legacy_import_from_a1_indexeddb(self):
+        """打开插件时发现 A1 旧数据，导入 A2（Blob 走 blob 端点）且旧库保留。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        cookie = next(c.value for c in opener.jar
+                      if c.name == "peekserver_session")
+        report = _run_legacy_import_probe(self, base, cookie)
+        self.assertEqual(report["errs"], [], report)
+        self.assertEqual(report["count"], "2", report)
+        self.assertTrue(report["bodyText"].startswith("已导入 2 条"), report)
+        self.assertEqual(report["stored"]["s"]["value"],
+                         {"id": "s1", "title": "old"})
+        ref = report["stored"]["f"]["value"]["blob"]
+        self.assertIn("__peek_blob_ref__", ref, report)
+        self.assertEqual(ref["__peek_blob_ref__"]["size"], len(b"legacy-blob"))
+        self.assertEqual(report["legacyCount"], 3, report)
+        self.assertFalse(report["promptAgain"], report)
+        with opener.open(base + "/api/plugins/chat-demo/blob/"
+                         + ref["__peek_blob_ref__"]["id"], timeout=10) as resp:
+            self.assertEqual(resp.read(), b"legacy-blob")
 
     def test_plugin_storage_rejects_bad_input(self):
         """未知 op/store/key/插件 400/404，不落盘。"""
@@ -11905,7 +12354,8 @@ const puppeteer = require(CORE);
         self.assertIn("fmtRel(it.created_at)", page)
         self.assertIn('var title=(it.title||"").trim();', page)
         # 所有弹窗用红点关闭；分享页任务勾选走受限路由
-        self.assertEqual(page.count('<div class="mhd"><span class="dots"'), 12)   # 移除 setsOv
+        # 移除 setsOv；新增 pluginImportOv（13）
+        self.assertEqual(page.count('<div class="mhd"><span class="dots"'), 13)
         self.assertIn('class="dot red" data-close="delOv"', page)
         self.assertIn('class="dot red" data-close="shareOv"', page)
         self.assertNotIn('class="x" data-close="shareOv"', page)

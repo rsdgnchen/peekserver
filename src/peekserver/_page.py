@@ -1884,6 +1884,15 @@ html.host-view #content .cbx{ display:none !important; }
   </div>
 </div>
 
+<!-- A1 旧浏览器数据（peek-plugin-storage）一次性导入；旧库保留不删-->
+<div class="modal" id="pluginImportOv">
+  <div class="mbox">
+    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="pluginImportOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>导入 v1 数据？</div>
+    <div class="mbd">发现 <b id="pluginImportN">0</b> 条旧版浏览器数据，导入当前插件的服务端存储。</div>
+    <div class="mft"><button type="button" class="b q" id="pluginImportLater">later</button><button type="button" class="b p" id="pluginImportOk">import</button></div>
+  </div>
+</div>
+
 <!-- 确认按钮用 form 属性直接提交顶栏隐藏的 logout 表单（CSRF 随表单提交，不新增监听器）-->
 <div class="modal" id="logoutOv">
   <div class="mbox">
@@ -2106,42 +2115,120 @@ var PLUGIN_BRIDGE=(function(){
     for(var i=0;i<len;i++)arr[i]=bin.charCodeAt(i);
     return new Blob([arr],{type:type||"application/octet-stream"});
   }
-  function uploadBlob(blob){
-    if(!pid)return Promise.reject(new Error("bridge not ready"));
-    return fetch("/api/plugins/"+encodeURIComponent(pid)+"/blob",{
-      method:"POST",credentials:"same-origin",
-      headers:{"X-CSRF-Token":window.DS_CSRF||"",
-               "Content-Type":blob.type||"application/octet-stream"},
-      body:blob
-    }).then(function(resp){
+  var BLOB_CHUNK=8*1024*1024;
+  function apiUrl(target,suffix){
+    return "/api/plugins/"+encodeURIComponent(target)+suffix;
+  }
+  function fetchJSON(url,opts){
+    return fetch(url,opts).then(function(resp){
       return resp.json().catch(function(){return {};}).then(function(j){
         if(!resp.ok||!j||j.success===false){
-          var err=new Error((j&&j.error)||("blob 上传失败 HTTP "+resp.status));
-          err.code=(j&&j.code)||"";throw err;
+          var err=new Error((j&&j.error)||("插件请求失败 HTTP "+resp.status));
+          err.code=(j&&j.code)||"";err.status=resp.status;throw err;
         }
         return j;
       });
     });
   }
-  function encode(v){
+  function uploadHeaders(extra){
+    var h={"X-CSRF-Token":window.DS_CSRF||""};
+    Object.keys(extra||{}).forEach(function(k){h[k]=extra[k];});
+    return h;
+  }
+  function postBlobOnce(target,blob,type){
+    return fetchJSON(apiUrl(target,"/blob"),{
+      method:"POST",credentials:"same-origin",
+      headers:uploadHeaders({"Content-Type":type}),body:blob
+    });
+  }
+  /* 超过 CHUNK 的 Blob 走分片会话；断线时用 queryOffset 续传。
+     测试可用 window.PEEK_BLOB_CHUNK 调小块大小（内部调试钩子，不写文档契约）。*/
+  function uploadBlobChunked(target,blob,type,chunk){
+    var uid="",off=0,size=blob.size,retries=0;
+    function sessionPath(suffix){
+      return "/blob/session/"+encodeURIComponent(uid)+(suffix||"");
+    }
+    function queryOffset(){
+      return fetchJSON(apiUrl(target,sessionPath("")),
+        {credentials:"same-origin",cache:"no-store"}
+      ).then(function(j){return j.offset;});
+    }
+    function cancel(){
+      return fetch(apiUrl(target,sessionPath("/cancel")),{
+        method:"POST",credentials:"same-origin",
+        headers:uploadHeaders({"Content-Type":"application/json"}),body:"{}"
+      }).catch(function(){});
+    }
+    function send(start){
+      var end=Math.min(size,start+chunk)-1;
+      return fetchJSON(apiUrl(target,sessionPath("")),{
+        method:"POST",credentials:"same-origin",
+        headers:uploadHeaders({
+          "Content-Type":"application/octet-stream",
+          "Content-Range":"bytes "+start+"-"+end+"/"+size
+        }),
+        body:blob.slice(start,end+1)
+      }).then(function(j){return j.offset;});
+    }
+    function loop(){
+      if(off>=size){
+        return fetchJSON(apiUrl(target,sessionPath("/complete")),{
+          method:"POST",credentials:"same-origin",
+          headers:uploadHeaders({"Content-Type":"application/json"}),body:"{}"
+        });
+      }
+      return send(off).then(function(next){
+        off=next;retries=0;return loop();
+      },function(err){
+        var retryable=!err.status||err.status>=500;
+        if(retryable&&retries++<2){
+          return queryOffset().then(function(n){off=n;return loop();});
+        }
+        if(err.status===409&&err.code==="offset"){
+          return queryOffset().then(function(n){off=n;return loop();});
+        }
+        return cancel().then(function(){throw err;},function(){throw err;});
+      });
+    }
+    return fetchJSON(apiUrl(target,"/blob/session"),{
+      method:"POST",credentials:"same-origin",
+      headers:uploadHeaders({"Content-Type":"application/json"}),
+      body:JSON.stringify({size:size,type:type})
+    }).then(function(j){
+      uid=j.upload_id;off=j.offset||0;return loop();
+    });
+  }
+  function uploadBlobAs(target,blob){
+    if(!target)return Promise.reject(new Error("bridge not ready"));
+    var type=blob.type||"application/octet-stream";
+    var chunk=parseInt(window.PEEK_BLOB_CHUNK||"0",10);
+    if(!(chunk>0))chunk=BLOB_CHUNK;
+    if(blob.size<=chunk)return postBlobOnce(target,blob,type);
+    return uploadBlobChunked(target,blob,type,chunk);
+  }
+  function uploadBlob(blob){return uploadBlobAs(pid,blob);}
+  function encodeFor(target,v){
     if(v instanceof Blob){
       /* 大附件不再 base64 内嵌；先上传 blob，值里只留引用。*/
-      return uploadBlob(v).then(function(j){
+      return uploadBlobAs(target,v).then(function(j){
         return {__peek_blob_ref__:{id:j.id,type:j.type||v.type||"application/octet-stream",
                                    size:j.size}};
       });
     }
     if(Array.isArray(v)){
-      return Promise.all(v.map(encode));
+      return Promise.all(v.map(function(x){return encodeFor(target,x);}));
     }
     if(v&&typeof v==="object"){
       var ks=Object.keys(v);
-      return Promise.all(ks.map(function(k){return encode(v[k]);})).then(function(vals){
+      return Promise.all(ks.map(function(k){
+        return encodeFor(target,v[k]);
+      })).then(function(vals){
         var out={};ks.forEach(function(k,i){out[k]=vals[i];});return out;
       });
     }
     return Promise.resolve(v);
   }
+  function encode(v){return encodeFor(pid,v);}
   function decodeAsync(v){
     if(v&&typeof v==="object"){
       if(v.__peek_blob_ref__&&typeof v.__peek_blob_ref__==="object"){
@@ -2168,25 +2255,18 @@ var PLUGIN_BRIDGE=(function(){
     }
     return Promise.resolve(v);
   }
-  function api(op,args){
-    if(!pid)return Promise.reject(new Error("bridge not ready"));
+  function apiFor(target,op,args){
+    if(!target)return Promise.reject(new Error("bridge not ready"));
     var body={op:op};
     Object.keys(args||{}).forEach(function(k){body[k]=args[k];});
-    return fetch("/api/plugins/"+encodeURIComponent(pid)+"/storage",{
+    return fetchJSON(apiUrl(target,"/storage"),{
       method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json",
                "X-CSRF-Token":window.DS_CSRF||""},
       body:JSON.stringify(body)
-    }).then(function(resp){
-      return resp.json().catch(function(){return {};}).then(function(j){
-        if(!resp.ok||!j||j.success===false){
-          var err=new Error((j&&j.error)||("插件存储失败 HTTP "+resp.status));
-          err.code=(j&&j.code)||"";throw err;
-        }
-        return j;
-      });
     });
   }
+  function api(op,args){return apiFor(pid,op,args);}
   function keyOf(a){
     return a.key!==undefined?a.key:(a.value&&a.value.id);
   }
@@ -2302,7 +2382,8 @@ var PLUGIN_BRIDGE=(function(){
     launch=nonce||"";
   }
   return {accept:accept,reset:reset,setTheme:setTheme,setAccent:pushAccent,
-          setLaunch:setLaunch};
+          setLaunch:setLaunch,apiFor:apiFor,uploadBlobAs:uploadBlobAs,
+          encodeFor:encodeFor};
 })();
 window.addEventListener("message",function(e){
   var p=pluginById(PLUGIN_VIEW),fr=$("pluginFrame");
@@ -2586,6 +2667,7 @@ function openPlugin(id){
       if(PLUGIN_VIEW===id)render();
     });
   }else{render();}
+  maybeOfferLegacyImport(id);
 }
 function refreshPluginLaunch(p){
   if(!p||!p.id)return Promise.resolve(p);
@@ -2610,6 +2692,148 @@ function _leavePluginDom(){
   var fr=$("pluginFrame");if(fr){fr.removeAttribute("data-src");fr.src="about:blank";}
   var host=$("pluginView");if(host)host.hidden=true;
   _pluginChrome(false);
+}
+/* A1 数据在 v2 之前由父页存进同源 IndexedDB（peek-plugin-storage/kv），
+   行形状 {k:"<pid>\\0<store>\\0<key>", v:value}。这里做一次性、通用导入：
+   只读旧库、默认不删除，写入走 A2 存储 API；Blob 先走 blob 端点。*/
+var LEGACY_DB="peek-plugin-storage",LEGACY_STORE="kv";
+var IMPORT_PID="",IMPORT_ROWS=[],IMPORT_BUSY=false,IMPORT_PHASE="";
+function _legacyDbList(){
+  return new Promise(function(resolve){
+    try{
+      if(!window.indexedDB)return resolve(null);
+      if(!indexedDB.databases)return resolve(null);
+      indexedDB.databases().then(function(list){
+        resolve((list||[]).map(function(d){return d&&d.name;}).filter(Boolean));
+      },function(){resolve(null);});
+    }catch(e){resolve(null);}
+  });
+}
+function _legacyOpen(){
+  return new Promise(function(resolve,reject){
+    var created=false,req;
+    try{req=indexedDB.open(LEGACY_DB);}catch(e){reject(e);return;}
+    req.onupgradeneeded=function(){created=true;};
+    req.onsuccess=function(){
+      var db=req.result;
+      if(!db.objectStoreNames.contains(LEGACY_STORE)){
+        db.close();
+        /* 仅探测时新建出来的空库删掉；原有库不动。*/
+        if(created){try{indexedDB.deleteDatabase(LEGACY_DB);}catch(e){}}
+        resolve(null);return;
+      }
+      resolve(db);
+    };
+    req.onerror=function(){reject(req.error||new Error("indexedDB open failed"));};
+    req.onblocked=function(){reject(new Error("indexedDB blocked"));};
+  });
+}
+function _legacyRows(pid){
+  return _legacyDbList().then(function(names){
+    if(names&&names.indexOf(LEGACY_DB)<0)return [];
+    return _legacyOpen();
+  }).then(function(db){
+    if(!db)return [];
+    return new Promise(function(resolve,reject){
+      var rows=[],prefix=pid+"\u0000";
+      var tx=db.transaction(LEGACY_STORE,"readonly");
+      var req=tx.objectStore(LEGACY_STORE).openCursor(
+        IDBKeyRange.bound(prefix,prefix+"\uffff"));
+      req.onsuccess=function(){
+        var cur=req.result;
+        if(!cur)return;
+        var row=cur.value;
+        if(row&&typeof row.k==="string"&&row.k.indexOf(prefix)===0){
+          var rest=row.k.slice(prefix.length),i=rest.indexOf("\u0000");
+          if(i>0&&i<rest.length-1){
+            rows.push({store:rest.slice(0,i),key:rest.slice(i+1),value:row.v});
+          }
+        }
+        cur.continue();
+      };
+      tx.oncomplete=function(){db.close();resolve(rows);};
+      tx.onerror=function(){db.close();reject(tx.error);};
+      tx.onabort=function(){db.close();reject(tx.error||new Error("transaction aborted"));};
+    });
+  });
+}
+function _legacySeenKey(pid){return "peek-legacy-import:"+pid;}
+function _legacyLaterKey(pid){return "peek-legacy-import-later:"+pid;}
+function maybeOfferLegacyImport(pid){
+  try{
+    if(localStorage.getItem(_legacySeenKey(pid)))return;
+    if(sessionStorage.getItem(_legacyLaterKey(pid)))return;
+  }catch(e){}
+  _legacyRows(pid).then(function(rows){
+    if(!rows.length||PLUGIN_VIEW!==pid)return;
+    IMPORT_PID=pid;IMPORT_ROWS=rows;
+    $("pluginImportN").textContent=String(rows.length);
+    $("pluginImportOk").textContent="import";
+    $("pluginImportOk").hidden=false;
+    $("pluginImportOk").disabled=false;
+    $("pluginImportLater").hidden=false;
+    $("pluginImportLater").disabled=false;
+    IMPORT_PHASE="";
+    openModal("pluginImportOv");
+  },function(){});
+}
+function _importBody(text){
+  var ov=$("pluginImportOv");
+  var body=ov&&ov.querySelector(".mbd");
+  if(body)body.textContent=text;
+}
+function pluginImportClick(){
+  if(IMPORT_BUSY)return;
+  if(IMPORT_PHASE==="done"||IMPORT_PHASE==="fail"){
+    closeModal("pluginImportOv");return;
+  }
+  runLegacyImport();
+}
+function pluginImportLater(){
+  if(IMPORT_PID){
+    try{sessionStorage.setItem(_legacyLaterKey(IMPORT_PID),"1");}catch(e){}
+  }
+  closeModal("pluginImportOv");
+}
+function runLegacyImport(){
+  if(IMPORT_BUSY||!IMPORT_PID)return;
+  IMPORT_BUSY=true;IMPORT_PHASE="busy";
+  var pid=IMPORT_PID,rows=IMPORT_ROWS,total=rows.length;
+  var i=0,ops=[],bytes=0;
+  $("pluginImportOk").disabled=true;
+  $("pluginImportLater").disabled=true;
+  function flush(batch){
+    if(!batch||!batch.length)return Promise.resolve();
+    return PLUGIN_BRIDGE.apiFor(pid,"batch",{ops:batch});
+  }
+  function step(){
+    if(i>=rows.length)return flush(ops);
+    var row=rows[i];
+    return PLUGIN_BRIDGE.encodeFor(pid,row.value).then(function(value){
+      ops.push({op:"put",store:row.store,key:row.key,value:value});
+      try{bytes+=JSON.stringify(value).length+64;}catch(e){bytes+=1024;}
+      i++;_importBody("正在导入 "+i+" / "+total);
+      if(ops.length>=100||bytes>=4*1024*1024){
+        var batch=ops;ops=[];bytes=0;
+        return flush(batch).then(step);
+      }
+      return step();
+    });
+  }
+  step().then(function(){
+    try{localStorage.setItem(_legacySeenKey(pid),String(Date.now()));}catch(e){}
+    IMPORT_BUSY=false;IMPORT_PHASE="done";
+    _importBody("已导入 "+total+" 条；旧数据保留在浏览器中。");
+    $("pluginImportLater").hidden=true;
+    $("pluginImportOk").textContent="close";
+    $("pluginImportOk").disabled=false;
+  },function(err){
+    IMPORT_BUSY=false;IMPORT_PHASE="fail";
+    _importBody("失败："+((err&&err.message)||"导入未完成"));
+    $("pluginImportLater").hidden=true;
+    $("pluginImportOk").textContent="close";
+    $("pluginImportOk").disabled=false;
+  });
 }
 function render(){
   /* filters 的 clear 只服务搜索词——类型用 TYPE 的 all 行重置。
@@ -5427,6 +5651,8 @@ document.addEventListener("click",function(e){
   if(t.id==="emptyOk"){emptyTrash();return;}
   if(t.id==="retTok"){cycleRetention();return;}
   if(t.id==="retReset"){applyReset();return;}
+  if(t.id==="pluginImportOk"){pluginImportClick();return;}
+  if(t.id==="pluginImportLater"){pluginImportLater();return;}
   if(t.id==="shareDelOk"){revokeShare();return;}
   if(t.id==="shareCleanOk"){cleanShares();return;}
   if(t.id==="shareRegenOk"){regenerateShare();return;}

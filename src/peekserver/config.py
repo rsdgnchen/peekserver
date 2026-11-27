@@ -38,7 +38,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.67.0"
+_PEEK_VERSION = "0.68.1"
 
 
 def _pid_alive(pid):
@@ -91,3 +91,86 @@ def _peekserver_db_path(data_dir):
 
 def _peekserver_audit_path(data_dir):
     return os.path.join(data_dir, "audit.log")
+
+
+# 插件服务端存储配额默认/边界（config 解析与 plugins 共用， 从 plugins 上移）
+_PLUGIN_STORAGE_QUOTA_DEFAULT = 1024 ** 3
+_PLUGIN_STORAGE_QUOTA_MIN = 1024 ** 2
+_PLUGIN_STORAGE_QUOTA_MAX = 100 * 1024 ** 3
+
+
+# ---- 从 server.py 下沉的服务配置解析/根校验 ----
+
+_SERVICE_DEFAULT_HOST = "127.0.0.1"
+_SERVICE_DEFAULT_PORT = 8080
+
+def _service_data_dir(explicit=None):
+    """服务数据目录（--data-dir > PEEKSERVER_DATA_DIR > XDG_DATA_HOME/peekserver）。"""
+    return _peekserver_data_dir(explicit)
+
+def _service_host(explicit=None):
+    host = (explicit if explicit is not None else _SERVICE_DEFAULT_HOST)
+    host = str(host).strip()
+    if not host:
+        raise ValueError("无效监听地址: %r" % (explicit,))
+    return host
+
+def _service_port(explicit=None):
+    raw = _SERVICE_DEFAULT_PORT if explicit is None else explicit
+    try:
+        port = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError("无效端口: %r（应为 0-65535 的整数）" % (raw,))
+    if port != 0 and not (1 <= port <= 65535):
+        raise ValueError("无效端口: %s（应为 1-65535，或 0=自动分配）" % port)
+    return port
+
+def _validate_allow_roots(paths):
+    """校验 --allow 允许根：至少一个、非 /、不重复、不嵌套、存在且可进入。"""
+    if not paths:
+        raise ValueError("至少需要一个 --allow 目录（可重复指定）")
+    roots, seen = [], set()
+    for raw in paths:
+        if isinstance(raw, dict):
+            name_hint = raw.get("name")
+            read_only = bool(raw.get("read_only", False))
+            raw = raw.get("path")
+        else:
+            name_hint = None
+            read_only = False
+        if raw is None or not str(raw).strip():
+            raise ValueError("--allow 目录不能为空")
+        path = os.path.realpath(os.path.abspath(os.path.expanduser(str(raw))))
+        if os.path.dirname(path) == path:
+            raise ValueError("不允许把文件系统根 %s 作为允许根" % path)
+        if not os.path.exists(path):
+            raise ValueError("允许根不存在: %s" % raw)
+        if not os.path.isdir(path):
+            raise ValueError("允许根不是目录: %s" % raw)
+        if not os.access(path, os.R_OK | os.X_OK):
+            raise ValueError("允许根不可读或不可进入: %s" % path)
+        if path in seen:
+            raise ValueError("重复的允许根: %s" % path)
+        seen.add(path)
+        roots.append({"path": path, "name": name_hint or os.path.basename(path) or path,
+                      "read_only": read_only})
+    for i, first in enumerate(roots):
+        for second in roots[i + 1:]:
+            try:
+                common = os.path.commonpath([first["path"], second["path"]])
+            except ValueError:
+                continue
+            if common in (first["path"], second["path"]):
+                raise ValueError("允许根不能嵌套: %s 与 %s"
+                                 % (first["path"], second["path"]))
+    names = set()
+    for root in roots:
+        base = root["name"]
+        name = base
+        suffix = 2
+        while name in names:
+            name = "%s-%d" % (base, suffix)
+            suffix += 1
+        root["name"] = name
+        names.add(name)
+    return roots
