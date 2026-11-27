@@ -108,7 +108,7 @@
           <div id="pvBody" tabindex="-1"></div>
         </div>
         <div class="pluginview" id="pluginView" hidden>
-          <iframe id="pluginFrame" title="plugin" referrerpolicy="no-referrer" allow="microphone" sandbox="allow-scripts allow-forms allow-downloads allow-popups"></iframe>
+          <iframe id="pluginFrame" title="plugin" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-downloads allow-popups"></iframe>
         </div>
         <div class="foot" id="pager"></div>
         <div class="ft" id="actionbar" role="region" aria-label="文件操作">
@@ -438,23 +438,35 @@ function pluginById(id){
    存储走主壳同源的 /api/plugins/<id>/storage（A2 服务端 SQLite），不再用浏览器 IndexedDB。
    插件仍只拿到 get/getAll/put/delete/clear/batch，不认识 HTTP/CSRF/session。*/
 var PLUGIN_BRIDGE=(function(){
-  var port=null,pid="",theme="light";
+  var port=null,pid="",theme="light",launch="";
   function b64ToBlob(b64,type){
     var bin=atob(b64||""),len=bin.length,arr=new Uint8Array(len);
     for(var i=0;i<len;i++)arr[i]=bin.charCodeAt(i);
     return new Blob([arr],{type:type||"application/octet-stream"});
   }
+  function uploadBlob(blob){
+    if(!pid)return Promise.reject(new Error("bridge not ready"));
+    return fetch("/api/plugins/"+encodeURIComponent(pid)+"/blob",{
+      method:"POST",credentials:"same-origin",
+      headers:{"X-CSRF-Token":window.DS_CSRF||"",
+               "Content-Type":blob.type||"application/octet-stream"},
+      body:blob
+    }).then(function(resp){
+      return resp.json().catch(function(){return {};}).then(function(j){
+        if(!resp.ok||!j||j.success===false){
+          var err=new Error((j&&j.error)||("blob 上传失败 HTTP "+resp.status));
+          err.code=(j&&j.code)||"";throw err;
+        }
+        return j;
+      });
+    });
+  }
   function encode(v){
     if(v instanceof Blob){
-      return new Promise(function(resolve,reject){
-        var r=new FileReader();
-        r.onload=function(){
-          var s=String(r.result||""),i=s.indexOf(",");
-          resolve({__peek_blob__:{type:v.type||"application/octet-stream",
-                                  b64:i>=0?s.slice(i+1):""}});
-        };
-        r.onerror=function(){reject(r.error||new Error("blob encode failed"));};
-        r.readAsDataURL(v);
+      /* 大附件不再 base64 内嵌；先上传 blob，值里只留引用。*/
+      return uploadBlob(v).then(function(j){
+        return {__peek_blob_ref__:{id:j.id,type:j.type||v.type||"application/octet-stream",
+                                   size:j.size}};
       });
     }
     if(Array.isArray(v)){
@@ -468,15 +480,31 @@ var PLUGIN_BRIDGE=(function(){
     }
     return Promise.resolve(v);
   }
-  function decode(v){
+  function decodeAsync(v){
     if(v&&typeof v==="object"){
-      if(v.__peek_blob__&&typeof v.__peek_blob__==="object"){
-        return b64ToBlob(v.__peek_blob__.b64,v.__peek_blob__.type);
+      if(v.__peek_blob_ref__&&typeof v.__peek_blob_ref__==="object"){
+        var ref=v.__peek_blob_ref__;
+        if(!ref.id)return Promise.reject(new Error("blob 引用无效"));
+        return fetch("/api/plugins/"+encodeURIComponent(pid)+"/blob/"
+                     +encodeURIComponent(ref.id),
+                     {credentials:"same-origin",cache:"no-store"}).then(function(resp){
+          if(!resp.ok)throw new Error("blob 读取失败 HTTP "+resp.status);
+          return resp.blob();
+        }).then(function(b){
+          return new Blob([b],{type:ref.type||b.type||"application/octet-stream"});
+        });
       }
-      if(Array.isArray(v))return v.map(decode);
-      var out={};Object.keys(v).forEach(function(k){out[k]=decode(v[k]);});return out;
+      if(v.__peek_blob__&&typeof v.__peek_blob__==="object"){
+        return Promise.resolve(b64ToBlob(v.__peek_blob__.b64,v.__peek_blob__.type));
+      }
+      if(Array.isArray(v))return Promise.all(v.map(decodeAsync));
+      var ks=Object.keys(v);
+      return Promise.all(ks.map(function(k){return decodeAsync(v[k]);}))
+        .then(function(vals){
+          var out={};ks.forEach(function(k,i){out[k]=vals[i];});return out;
+        });
     }
-    return v;
+    return Promise.resolve(v);
   }
   function api(op,args){
     if(!pid)return Promise.reject(new Error("bridge not ready"));
@@ -516,17 +544,29 @@ var PLUGIN_BRIDGE=(function(){
     if(op.op==="clear")return Promise.resolve({op:"clear",store:op.store});
     return Promise.reject(new Error("unknown op"));
   }
+  function getAllPages(store){
+    var out=[];
+    function page(cursor){
+      var args={store:store,limit:50};
+      if(cursor)args.cursor=cursor;
+      return api("getAll",args).then(function(j){
+        var vs=j.values||[];
+        for(var i=0;i<vs.length;i++)out.push(vs[i]);
+        return j.next?page(j.next):Promise.all(out.map(decodeAsync));
+      });
+    }
+    return page("");
+  }
   function handle(m){
     var a=m.args||{};
     switch(m.op){
       case "get":
         return api("get",{store:a.store,key:a.key}).then(function(j){
-          return j.found?decode(j.value):undefined;
+          return j.found?decodeAsync(j.value):undefined;
         });
       case "getAll":
-        return api("getAll",{store:a.store}).then(function(j){
-          return (j.values||[]).map(decode);
-        });
+        /* 服务端按 key 游标分页；插件侧 getAll 接口不变。*/
+        return getAllPages(a.store);
       case "put":{
         var key=keyOf(a);
         if(key===undefined||key===null)return Promise.reject(new Error("missing key"));
@@ -579,8 +619,10 @@ var PLUGIN_BRIDGE=(function(){
   }
   function accept(ev,pluginId){
     if(!ev.data||ev.data.peek!==1||ev.data.kind!=="hello")return false;
-    /* 每个插件视图只接受一次 hello。插件页导航到第三方后，新文档再发
-       hello 也不得拿到第二个 MessagePort；关闭/重开插件会 reset 后重新允许。*/
+    /* hello 必须带回本次 iframe URL 的 launch nonce；第三方文档被导航进来
+       后拿不到 nonce，不能接管 bridge。*/
+    if(!launch||ev.data.launch!==launch)return false;
+    /* 每个插件视图只接受一次 hello。*/
     if(port)return false;
     reset();
     pid=pluginId;
@@ -592,9 +634,13 @@ var PLUGIN_BRIDGE=(function(){
   }
   function reset(){
     if(port){try{port.close();}catch(e){}}
-    port=null;pid="";
+    port=null;pid="";launch="";
   }
-  return {accept:accept,reset:reset,setTheme:setTheme,setAccent:pushAccent};
+  function setLaunch(nonce){
+    launch=nonce||"";
+  }
+  return {accept:accept,reset:reset,setTheme:setTheme,setAccent:pushAccent,
+          setLaunch:setLaunch};
 })();
 window.addEventListener("message",function(e){
   var p=pluginById(PLUGIN_VIEW),fr=$("pluginFrame");
@@ -848,7 +894,17 @@ function renderPluginView(){
     if(fr.getAttribute("data-src")!==p.url){
       PLUGIN_BRIDGE.reset();
       var th=document.documentElement.dataset.theme==="dark"?"dark":"light";
-      var src=p.url+(p.url.indexOf("?")>=0?"&":"?")+"peek-theme="+encodeURIComponent(th);
+      var nonce="";
+      try{
+        var buf=new Uint8Array(16);
+        if(window.crypto&&crypto.getRandomValues)crypto.getRandomValues(buf);
+        else for(var i=0;i<buf.length;i++)buf[i]=Math.floor(Math.random()*256);
+        nonce=Array.prototype.map.call(buf,function(b){
+          return ("0"+b.toString(16)).slice(-2);}).join("");
+      }catch(e){nonce=String(Date.now())+Math.random().toString(16).slice(2);}
+      PLUGIN_BRIDGE.setLaunch(nonce);
+      var src=p.url+(p.url.indexOf("?")>=0?"&":"?")+"peek-theme="+encodeURIComponent(th)
+        +"&peek-launch="+encodeURIComponent(nonce);
       fr.setAttribute("data-src",p.url);fr.src=src;
     }
   }
@@ -859,7 +915,26 @@ function openPlugin(id){
   if(PV_VIEW){if(!_pvCanLeave())return;closeLb(true);}
   TRASH_VIEW=false;SHARES_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;
   PLUGIN_VIEW=id;_pluginViewRemember(id);clearSelection();
-  render();
+  /* launch token 1h，长开页面/重开插件前先换新鲜 URL；失败则用旧 URL。*/
+  var stale=!p.expires||(Date.now()/1000>(p.expires-120));
+  if(stale){
+    refreshPluginLaunch(p).then(function(){
+      if(PLUGIN_VIEW===id)render();
+    },function(){
+      if(PLUGIN_VIEW===id)render();
+    });
+  }else{render();}
+}
+function refreshPluginLaunch(p){
+  if(!p||!p.id)return Promise.resolve(p);
+  return fetch("/api/plugins/"+encodeURIComponent(p.id)+"/launch",
+               {credentials:"same-origin",cache:"no-store"})
+    .then(function(r){return r.json();})
+    .then(function(j){
+      if(j&&j.success&&j.url){p.url=j.url;p.expires=j.expires||0;}
+      return p;
+    })
+    .catch(function(){return p;});
 }
 function closePlugin(doRender){
   if(!PLUGIN_VIEW)return;

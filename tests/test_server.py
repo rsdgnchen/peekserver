@@ -11,6 +11,7 @@ import glob
 import hashlib
 import http.client
 import http.cookiejar
+import http.server
 import io
 import json
 import os
@@ -225,6 +226,21 @@ class TestPreviewServer(PreviewTestBase):
             dirs = json.loads(m.group(1))
             self.assertTrue(any(str(d.get("path", "")).endswith("/sub") for d in dirs),
                             dirs)
+        finally:
+            ds.close_preview_tool()
+
+    def test_serve_upload_query_is_decoded_once(self):
+        """?path= 只解码一次；`+`/`&`/字面 %XX 不改写落点。"""
+        box = os.path.join(self._tmp.name, "box-query")
+        os.makedirs(box)
+        res = ds.serve_preview_files([box], ttl_minutes=0, upload=True)
+        self.assertTrue(res["success"], res)
+        try:
+            for rel in ("a+b.txt", "R&D/x.txt", "x%2Fy.txt"):
+                status, payload = self._serve_upload(res, "f.txt", b"v", rel)
+                self.assertEqual(status, 200, (rel, payload))
+                self.assertEqual(payload.get("path"), rel, (rel, payload))
+                self.assertTrue(os.path.isfile(os.path.join(box, *rel.split("/"))), rel)
         finally:
             ds.close_preview_tool()
 
@@ -3928,7 +3944,13 @@ const puppeteer = require(CORE);
   const p = await b.newPage();
   const errs = [], failed = [];
   p.on('pageerror', e => errs.push(String(e).slice(0, 160)));
-  p.on('response', r => { if (r.status() >= 400) failed.push(r.status() + ' ' + r.url()); });
+  // 完整 Chromium（非 headless-shell）会主动取 /favicon.ico；这不是页面相对引用，
+  // 过滤掉以保持 断言只覆盖页面自身资源。
+  p.on('response', r => {
+    if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) {
+      failed.push(r.status() + ' ' + r.url());
+    }
+  });
   await p.goto(URLV, { waitUntil: 'networkidle0' });
   const out = await p.evaluate(() => {
     const im = document.images[0];
@@ -6600,6 +6622,7 @@ class TestServiceRun(unittest.TestCase):
                 ("badport", {"origin": "port", "port": 80}),
                 ("exec", {"capabilities": ["exec"]})):
             self._write_plugin(name=name, manifest=extra, entry=False)
+        self._write_plugin(name="overlap", manifest={"data": "assets"})
         plugins = ds._load_plugins(os.path.join(self.data, "plugins"))
         self.assertEqual([p["id"] for p in plugins], ["chat-demo"])
         p = plugins[0]
@@ -6681,7 +6704,13 @@ class TestServiceRun(unittest.TestCase):
             pcsp = resp.headers.get("Content-Security-Policy", "")
             self.assertIn("sandbox allow-scripts", pcsp)
             self.assertIn("frame-ancestors 'self'", pcsp)
+            self.assertIn("img-src 'self' data: blob: https://api.deepseek.com;", pcsp)
+            self.assertNotIn("img-src 'self' data: blob: https:;", pcsp)
             self.assertNotIn("X-Frame-Options", resp.headers)
+        # 无 network 的插件不能出现裸 https:，也不能拼出非法的 'none' 组合。
+        empty = ds._plugin_path_csp({"network": []}, html=True)
+        self.assertIn("img-src 'self' data: blob:;", empty)
+        self.assertIn("connect-src 'none';", empty)
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(base + "/apps/chat-demo/", timeout=3)
         self.assertEqual(ctx.exception.code, 401)
@@ -6956,6 +6985,197 @@ class TestServiceRun(unittest.TestCase):
         self.assertFalse(body.get("found"))
 
 
+    def test_plugin_getall_over_cap_returns_413(self):
+        """getAll 无分页，整店数据一次 JSON 化会顶爆内存；先硬顶 32 MiB。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        big = "x" * (15 * 1024 * 1024)
+        for key in ("a", "b", "c"):
+            status, body = self._plugin_storage(
+                opener, base, csrf, "chat-demo",
+                {"op": "put", "store": "s", "key": key, "value": big})
+            self.assertEqual(status, 200, body)
+        status, body = self._plugin_storage(
+            opener, base, csrf, "chat-demo", {"op": "getAll", "store": "s"})
+        self.assertEqual(status, 413, body)
+        self.assertEqual(body.get("code"), "too_large")
+
+    def test_plugin_getall_pagination(self):
+        """getAll limit/cursor 分页；bridge 用它避免整店一次序列化。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        for key, value in (("a", 1), ("b", 2), ("c", 3)):
+            status, body = self._plugin_storage(
+                opener, base, csrf, "chat-demo",
+                {"op": "put", "store": "s", "key": key, "value": value})
+            self.assertEqual(status, 200, body)
+        status, body = self._plugin_storage(
+            opener, base, csrf, "chat-demo",
+            {"op": "getAll", "store": "s", "limit": 2})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["values"], [1, 2])
+        self.assertTrue(body["next"])
+        status, body = self._plugin_storage(
+            opener, base, csrf, "chat-demo",
+            {"op": "getAll", "store": "s", "limit": 2, "cursor": body["next"]})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["values"], [3])
+        self.assertEqual(body["next"], "")
+
+    def test_plugin_quota_counts_key_bytes(self):
+        """配额按 key+value 计；512B key 不再免费。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = ds._plugin_storage_open({"data_path": tmp})
+            try:
+                key = "k" * 512
+                ds._plugin_storage_apply(
+                    conn, [{"op": "put", "store": "s", "key": key, "value": 0}],
+                    1024, 1 << 20)
+                with self.assertRaises(ds._PluginStorageError) as ctx:
+                    ds._plugin_storage_apply(
+                        conn, [{"op": "put", "store": "s", "key": "j" * 512,
+                                "value": 0}], 1024, 1 << 20)
+                self.assertEqual(ctx.exception.status, 413)
+                self.assertEqual(ctx.exception.code, "quota")
+            finally:
+                conn.close()
+
+    def test_plugin_quota_is_serialized(self):
+        """used 在 BEGIN IMMEDIATE 之后读，两个并发 put 不能同时越过配额。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            barrier = threading.Barrier(2)
+
+            def worker(key):
+                conn = ds._plugin_storage_open({"data_path": tmp})
+                try:
+                    barrier.wait(timeout=5)
+                    ds._plugin_storage_apply(
+                        conn, [{"op": "put", "store": "s", "key": key,
+                                "value": "x" * 10}], 20, 1 << 20)
+                    return "ok"
+                except ds._PluginStorageError as exc:
+                    return exc.status
+                finally:
+                    conn.close()
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(worker, ("a", "b")))
+            self.assertIn("ok", results)
+            self.assertIn(413, results)
+
+    def test_plugin_blob_upload_download_and_quota(self):
+        """独立 blob 端点支持 >16 MiB；引用值可读回；配额计入 blob。"""
+        self._write_plugin()
+        cfg = os.path.join(self._tmp.name, "blob-quota.json")
+        with open(cfg, "w", encoding="utf-8") as fh:
+            json.dump({"plugins": {"quota_bytes": 1024 * 1024}}, fh)
+        _proc, port = self._start("--config", cfg)
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        body = b"B" * (2 * 1024 * 1024)
+        req = urllib.request.Request(
+            base + "/api/plugins/chat-demo/blob", data=body, method="POST",
+            headers={"Content-Type": "application/octet-stream",
+                     "X-CSRF-Token": csrf})
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            opener.open(req, timeout=30)
+        self.assertEqual(ctx.exception.code, 413)
+
+    def test_plugin_blob_roundtrip(self):
+        """>16 MiB blob 可流式上传/读回，kv 只存引用。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        blob = b"Z" * (17 * 1024 * 1024)
+        req = urllib.request.Request(
+            base + "/api/plugins/chat-demo/blob", data=blob, method="POST",
+            headers={"Content-Type": "application/octet-stream",
+                     "X-CSRF-Token": csrf})
+        with opener.open(req, timeout=60) as resp:
+            uploaded = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(uploaded.get("success"), uploaded)
+        self.assertEqual(uploaded["size"], len(blob))
+        ref = {"__peek_blob_ref__": {"id": uploaded["id"],
+                                     "type": uploaded["type"],
+                                     "size": uploaded["size"]}}
+        status, payload = self._plugin_storage(
+            opener, base, csrf, "chat-demo",
+            {"op": "put", "store": "files", "key": "f1", "value": ref})
+        self.assertEqual(status, 200, payload)
+        status, payload = self._plugin_storage(
+            opener, base, csrf, "chat-demo",
+            {"op": "get", "store": "files", "key": "f1"})
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(payload["value"], ref)
+        with opener.open(base + "/api/plugins/chat-demo/blob/" + uploaded["id"],
+                         timeout=60) as resp:
+            self.assertEqual(resp.read(), blob)
+            self.assertEqual(resp.headers.get("Content-Type"),
+                             "application/octet-stream")
+
+    def test_plugin_blob_gc_drops_unreferenced(self):
+        """kv 删除引用后，超过宽限期的 blob 由 GC 删除并释放配额。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        blob = b"g" * 4096
+        req = urllib.request.Request(
+            base + "/api/plugins/chat-demo/blob", data=blob, method="POST",
+            headers={"Content-Type": "application/octet-stream",
+                     "X-CSRF-Token": csrf})
+        with opener.open(req, timeout=10) as resp:
+            uploaded = json.loads(resp.read().decode("utf-8"))
+        ref = {"__peek_blob_ref__": {"id": uploaded["id"],
+                                     "type": uploaded["type"],
+                                     "size": uploaded["size"]}}
+        self._plugin_storage(opener, base, csrf, "chat-demo",
+                             {"op": "put", "store": "s", "key": "k", "value": ref})
+        # 把 created_at 拨到宽限期之外，再删 kv 触发 GC。
+        db = os.path.join(self.data, "plugins", "chat-demo", "data", "storage.sqlite3")
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("UPDATE blobs SET created_at=0")
+            conn.commit()
+        finally:
+            conn.close()
+        self._plugin_storage(opener, base, csrf, "chat-demo",
+                             {"op": "delete", "store": "s", "key": "k"})
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            opener.open(base + "/api/plugins/chat-demo/blob/" + uploaded["id"],
+                        timeout=5)
+        self.assertEqual(ctx.exception.code, 404)
+
+    def test_plugin_launch_endpoint_and_nonce(self):
+        """launch 刷新 + HTML 注入 nonce 握手脚本 + 去掉 microphone。"""
+        self._write_plugin()
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        with opener.open(base + "/api/plugins/chat-demo/launch", timeout=5) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        self.assertTrue(body.get("success"), body)
+        self.assertGreater(int(body.get("expires") or 0), time.time())
+        self.assertTrue(body["url"].startswith("/apps/chat-demo/"), body)
+        with urllib.request.urlopen(base + body["url"], timeout=5) as resp:
+            html = resp.read().decode("utf-8")
+            csp = resp.headers.get("Content-Security-Policy", "")
+        self.assertIn("peek-launch", html)
+        self.assertIn("script nonce=", html)
+        self.assertIn("script-src 'self' 'nonce-", csp)
+        page = self._page(opener, base)
+        self.assertNotIn('allow="microphone"', page)
+
     def test_plugin_storage_bridge_roundtrip(self):
         """iframe 通过父页 bridge 写 Blob/对象，再从服务端读回 Blob。"""
         folder = self._write_plugin(name="bridge-probe",
@@ -7002,8 +7222,11 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
         stored = report["stored"]
         self.assertTrue(stored.get("found"), stored)
         blob = stored.get("value", {}).get("blob", {})
-        self.assertIn("__peek_blob__", blob, stored)
-        self.assertTrue(blob["__peek_blob__"].get("b64"), stored)
+        # 新写入走独立 blob，值里只留引用；读取还原 Blob 已由 probe 的
+        # text === "hello-blob" 覆盖。
+        self.assertIn("__peek_blob_ref__", blob, stored)
+        self.assertEqual(blob["__peek_blob_ref__"].get("size"), 10, stored)
+        self.assertTrue(blob["__peek_blob_ref__"].get("id"), stored)
 
     def test_plugin_storage_rejects_bad_input(self):
         """未知 op/store/key/插件 400/404，不落盘。"""
@@ -8047,6 +8270,101 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
             self.assertEqual(resp.status, 200)
             self.assertIn("window.DS_SERVICE=1", resp.read().decode("utf-8"))
 
+    def test_service_hides_protected_data_dir(self):
+        """服务自身数据目录即使 show_hidden 也不发布/不写。"""
+        root = os.path.realpath(self.root1)
+        inside = os.path.join(root, "svcdata")
+        os.makedirs(inside)
+        with open(os.path.join(inside, "peekserver.sqlite3"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("x")
+        st = ds._service_state([{"path": root, "name": "files"}], show_hidden=True,
+                               protected_paths=[inside])
+        names = [rec["name"] for rec in st["dirs"].get(root, [])]
+        self.assertNotIn("svcdata", names)
+        self.assertFalse(any(p.startswith(inside + os.sep)
+                             for p in st["files"].values()))
+        with self.assertRaises(ds._FsError) as ctx:
+            ds._fs_write_guard(st, os.path.join(inside, "peekserver.sqlite3"))
+        self.assertEqual(ctx.exception.status, 403)
+        st["dir_paths"]["dx"] = inside
+        with self.assertRaises(ds._UploadError) as ctx2:
+            ds._upload_target_dir(st, "dx")
+        self.assertEqual(ctx2.exception.status, 403)
+
+    def test_service_page_hides_protected_data_dir_after_show_hidden(self):
+        """登录后开 show_hidden 也看不到服务自身目录（页面级）。"""
+        inside = os.path.join(self.root1, "svcdata")
+        _proc, port = self._start(data=inside)
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        page = self._page(opener, base)
+        self.assertNotIn("svcdata", page)
+        csrf = self._csrf(opener, base)
+        status, body = self._api(opener, base, "/hidden", {"show": True}, csrf)
+        self.assertEqual(status, 200, body)
+        page = self._page(opener, base)
+        self.assertNotIn("svcdata", page)
+        self.assertNotIn("peekserver.sqlite3", page)
+
+    def test_bounded_http_server_rejects_over_limit(self):
+        """连接槽满时直接 503，不再无限起线程（匿名慢连接）。"""
+        srv = ds._BoundedThreadingHTTPServer(
+            ("127.0.0.1", 0), http.server.BaseHTTPRequestHandler, max_connections=2)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05},
+                                  daemon=True)
+        thread.start()
+        port = srv.server_address[1]
+        held = [socket.create_connection(("127.0.0.1", port), timeout=3) for _ in range(2)]
+        self.addCleanup(lambda: [s.close() for s in held])
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and srv._slots._value != 0:
+            time.sleep(0.01)
+        self.assertEqual(srv._slots._value, 0, "两个连接未占满槽位")
+        extra = socket.create_connection(("127.0.0.1", port), timeout=3)
+        try:
+            extra.settimeout(3)
+            data = extra.recv(1024)
+        finally:
+            extra.close()
+        self.assertIn(b"503 Service Unavailable", data)
+
+    def test_body_reader_rejects_nonpositive_and_oversize(self):
+        """读原始 body 的入口拒绝负/零/超限，避免 read(-1) 无上限累积。"""
+        for raw, status in (("-1", 400), ("0", 400), ("999999", 413)):
+            handler = object.__new__(ds._PreviewHandler)
+            handler.headers = {"Content-Length": raw}
+            handler.rfile = io.BytesIO(b"x" * 8)
+            with self.assertRaises(ds._BodyError) as ctx:
+                handler._read_body(1024)
+            self.assertEqual(ctx.exception.status, status, raw)
+        handler = object.__new__(ds._PreviewHandler)
+        handler.headers = {"Content-Length": "3"}
+        handler.rfile = io.BytesIO(b"abc")
+        self.assertEqual(handler._read_body(1024), b"abc")
+
+    def test_login_negative_content_length_is_rejected(self):
+        """缺陷态会读满 64 字节并回 303；修复后必须在读 body 前回 400。"""
+        _proc, port = self._start()
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        try:
+            sock.sendall(
+                b"POST /login HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Length: -1\r\nConnection: close\r\n\r\n" + b"x" * 64)
+            sock.shutdown(socket.SHUT_WR)
+            data = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        finally:
+            sock.close()
+        status_line = data.split(b"\r\n", 1)[0]
+        self.assertIn(b" 400 ", status_line, data[:120])
+
     def test_logout_requires_csrf_and_clears_session(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -8295,6 +8613,19 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
                 return exc.code, json.loads(raw)
             except ValueError:
                 return exc.code, {}
+
+    def test_upload_cleans_own_temp_marker(self):
+        """成功上传后不留临时文件/旁车标记。"""
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        page = self._page(opener, base)
+        csrf = re.search(r"window\.DS_CSRF='([^']*)'", page).group(1)
+        rid = self._root_ids(page)[os.path.realpath(self.root1)]
+        status, body = self._upload(opener, base, rid, csrf, "marker.txt", b"x")
+        self.assertEqual(status, 200, body)
+        leftovers = [n for n in os.listdir(self.root1) if n.startswith(".peek-")]
+        self.assertEqual(leftovers, [])
 
     def test_upload_requires_session_and_csrf(self):
         _proc, port = self._start()
@@ -8673,12 +9004,14 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
 
         path, name, size = ds._upload_receive(
             _OneByteReader(body), boundary, tmpdir, 1 << 20)
-        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        self.addCleanup(lambda: (os.path.exists(path) and os.unlink(path),
+                                 ds._temp_unmark(path)))
         self.assertEqual(name, "a.bin")
         self.assertEqual(size, len(b"x\r\n--not-the-end\r\ny"))
         with open(path, "rb") as fh:
             self.assertEqual(fh.read(), b"x\r\n--not-the-end\r\ny")
         os.unlink(path)   # 成功路径的临时文件由调用方 publish/清理
+        ds._temp_unmark(path)
         # 截断（无结束边界）→ 400，且不残留临时文件
         broken = body.rsplit(b"\r\n--" + boundary + b"--", 1)[0]
         with self.assertRaises(ds._UploadError) as ctx:
@@ -8695,7 +9028,8 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
                 b"filename*=UTF-8''%E4%B8%AD.txt\r\n\r\n"
                 b"z\r\n--" + boundary + b"--\r\n")
         path, name, _size = ds._upload_receive(io.BytesIO(star), boundary, tmpdir, 1 << 20)
-        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        self.addCleanup(lambda: (os.path.exists(path) and os.unlink(path),
+                                 ds._temp_unmark(path)))
         self.assertEqual(name, "中.txt")
 
     def test_upload_interrupted_cleans_temp(self):
@@ -9655,14 +9989,45 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
                           if n.startswith(".peek-copy-")], [])
 
     def test_service_cleans_stale_temps_on_start(self):
-        """上次进程留下的 .peek-* 临时文件/目录在启动时清理。"""
-        for name in (".peek-copy-stale", ".peek-upload-stale"):
-            with open(os.path.join(self.root1, name), "wb") as fh:
-                fh.write(b"x")
-        os.makedirs(os.path.join(self.root1, ".peek-move-staledir"))
+        """/只清带标记的旧临时文件；用户同名文件/无标记目录保留。"""
+        user_file = os.path.join(self.root1, ".peek-upload-notes.txt")
+        user_dir = os.path.join(self.root1, ".peek-move-userdir")
+        with open(user_file, "w", encoding="utf-8") as fh:
+            fh.write("user")
+        os.makedirs(user_dir)
+        old_run = ds._TEMP_RUN_ID
+        try:
+            ds._TEMP_RUN_ID = "old-run-for-test"
+            fd, stale_file = ds._temp_file(self.root1, "copy")
+            os.close(fd)
+            stale_dir = ds._temp_dir(self.root1, "move")
+        finally:
+            ds._TEMP_RUN_ID = old_run
         _proc, port = self._start()
-        for name in (".peek-copy-stale", ".peek-upload-stale", ".peek-move-staledir"):
-            self.assertFalse(os.path.exists(os.path.join(self.root1, name)), name)
+        self.assertTrue(os.path.exists(user_file), "用户同名文件被误删")
+        self.assertTrue(os.path.isdir(user_dir), "用户无标记目录被误删")
+        self.assertFalse(os.path.exists(stale_file), "带标记的旧临时文件未清理")
+        self.assertFalse(os.path.exists(stale_dir), "带标记的旧临时目录未清理")
+        self.assertFalse(os.path.exists(stale_file + ".owner"), "标记未清理")
+
+    def test_deep_cleanup_only_removes_marked_old_temps(self):
+        """子目录里的带标记旧临时文件也能被有界递归清理。"""
+        sub = os.path.join(self.root1, "sub", "deep")
+        os.makedirs(sub)
+        user = os.path.join(sub, ".peek-upload-notes.txt")
+        with open(user, "w", encoding="utf-8") as fh:
+            fh.write("user")
+        old_run = ds._TEMP_RUN_ID
+        try:
+            ds._TEMP_RUN_ID = "old-run-for-test"
+            fd, stale = ds._temp_file(sub, "upload")
+            os.close(fd)
+        finally:
+            ds._TEMP_RUN_ID = old_run
+        removed, _capped = ds._cleanup_stale_temps_deep([self.root1])
+        self.assertGreaterEqual(removed, 1)
+        self.assertFalse(os.path.exists(stale), "子目录旧临时文件未清理")
+        self.assertTrue(os.path.exists(user), "子目录用户同名文件被误删")
 
     def test_fs_delete_restore_and_empty(self):
         with open(os.path.join(self.root1, "del.txt"), "w", encoding="utf-8") as fh:
@@ -10418,6 +10783,149 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
         _status, edited = self._json_call(opener, base, "/share/edited", method="GET")
         self.assertEqual(edited["items"], [])
 
+    def test_share_edit_failure_keeps_history_clean(self):
+        """/mtime 409 / NaN 400 都不新增 revision，文件不变。"""
+        with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write("hello")
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        share = self._create_share(opener, base, csrf,
+                                   [self._share_keys(opener, base)["a.txt"]],
+                                   allow_edit=True)
+        anon = self._opener()
+        _page, action = self._share_unlock_view(anon, base, share)
+        status, res = self._json_call(
+            anon, base, share["path"] + "/w/0",
+            {"content": "stale", "mt": 0}, action)
+        self.assertEqual(status, 409, res)
+        _status, history = self._json_call(
+            opener, base, "/share/history?id=%d" % share["id"], method="GET")
+        self.assertEqual(history["items"], [])
+        with open(os.path.join(self.root1, "a.txt"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "hello")
+        status, res = self._json_call(
+            anon, base, share["path"] + "/w/0",
+            {"content": "nan", "mt": float("nan")}, action)
+        self.assertEqual(status, 400, res)
+        _status, history = self._json_call(
+            opener, base, "/share/history?id=%d" % share["id"], method="GET")
+        self.assertEqual(history["items"], [])
+
+    def test_share_restore_decode_failure_keeps_history_clean(self):
+        """/restore 非法 UTF-8 不产生 pre_restore。"""
+        with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write("hello")
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        share = self._create_share(opener, base, csrf,
+                                   [self._share_keys(opener, base)["a.txt"]],
+                                   allow_edit=True)
+        anon = self._opener()
+        page, action = self._share_unlock_view(anon, base, share)
+        item = self._share_files(page)[0]
+        status, _res = self._json_call(
+            anon, base, share["path"] + "/w/0",
+            {"content": "changed", "mt": item["mt"]}, action)
+        self.assertEqual(status, 200)
+        conn = sqlite3.connect(os.path.join(self.data, "peekserver.sqlite3"))
+        try:
+            rev_id, file_name = conn.execute(
+                "SELECT id,file FROM share_revisions WHERE share_id=?",
+                (share["id"],)).fetchone()
+        finally:
+            conn.close()
+        rev_path = ds._share_revision_file(self.data, share["id"], file_name)
+        self.assertTrue(rev_path)
+        with open(rev_path, "wb") as fh:
+            fh.write(b"\xff\xfe")
+        status, _res = self._json_call(opener, base, "/share/restore",
+                                       {"id": rev_id}, csrf)
+        self.assertEqual(status, 400)
+        _status, history = self._json_call(
+            opener, base, "/share/history?id=%d" % share["id"], method="GET")
+        self.assertEqual(len(history["items"]), 1)
+        with open(os.path.join(self.root1, "a.txt"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "changed")
+
+    def test_share_edit_rechecks_active_after_body(self):
+        """/B2：慢 body 期间撤销链接，读完 body 必须 410 且不写盘。"""
+        with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write("hello")
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        share = self._create_share(opener, base, csrf,
+                                   [self._share_keys(opener, base)["a.txt"]],
+                                   allow_edit=True)
+        anon = self._opener()
+        page, _action = self._share_unlock_view(anon, base, share)
+        item = self._share_files(page)[0]
+        payload = json.dumps({"content": "revoked", "mt": item["mt"]}).encode("utf-8")
+        token = share["path"].rsplit("/", 1)[-1]
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        try:
+            head = ("POST /s/%s/w/0 HTTP/1.0\r\nHost: 127.0.0.1\r\n"
+                    "Content-Type: application/json\r\nContent-Length: %d\r\n\r\n"
+                    % (token, len(payload))).encode("latin-1")
+            sock.sendall(head + payload[:len(payload) // 2])
+            time.sleep(0.3)
+            status, _res = self._json_call(opener, base, "/share/revoke",
+                                           {"ids": [share["id"]]}, csrf)
+            self.assertEqual(status, 200)
+            sock.sendall(payload[len(payload) // 2:])
+            sock.settimeout(5)
+            data = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        finally:
+            sock.close()
+        self.assertIn(b" 410 ", data.split(b"\r\n", 1)[0])
+        with open(os.path.join(self.root1, "a.txt"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "hello")
+        _status, history = self._json_call(
+            opener, base, "/share/history?id=%d" % share["id"], method="GET")
+        self.assertEqual(history["items"], [])
+
+    def test_share_edit_round_is_atomic(self):
+        """/B3：并发编辑同一轮只允许一个成功，历史只留一份。"""
+        with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write("hello")
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        share = self._create_share(opener, base, csrf,
+                                   [self._share_keys(opener, base)["a.txt"]],
+                                   edit_limit=1)
+        page, _action = self._share_unlock_view(self._opener(), base, share)
+        item = self._share_files(page)[0]
+        barrier = threading.Barrier(2)
+
+        def do_edit():
+            client = self._opener()
+            barrier.wait(timeout=5)
+            return self._json_call(
+                client, base, share["path"] + "/w/0",
+                {"content": "racer", "mt": item["mt"]})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _i: do_edit(), range(2)))
+        statuses = sorted(status for status, _body in results)
+        self.assertEqual(statuses, [200, 403], results)
+        with open(os.path.join(self.root1, "a.txt"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "racer")
+        _status, history = self._json_call(
+            opener, base, "/share/history?id=%d" % share["id"], method="GET")
+        self.assertEqual(len(history["items"]), 1)
+
     def test_share_edited_archive_survives_clean(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
             fh.write("hello")
@@ -10729,6 +11237,75 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
                 paths = ds._link_zip_extract(zf, tmp)
             self.assertEqual(len(paths), 1)
             self.assertTrue(os.path.isfile(os.path.join(tmp, "ok.txt")))
+
+    def test_link_zip_extract_rejects_symlink_targets(self):
+        """/预置目标/父目录软链都不跟随，正常解压不回归。"""
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as out:
+            secret = os.path.join(out, "secret.txt")
+            with open(secret, "w", encoding="utf-8") as fh:
+                fh.write("SAFE")
+            os.symlink(secret, os.path.join(tmp, "evil.txt"))
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("evil.txt", "PWN")
+            with zipfile.ZipFile(buf) as zf:
+                with self.assertRaises(ValueError):
+                    ds._link_zip_extract(zf, tmp)
+                with self.assertRaises(ValueError):
+                    ds._link_zip_extract(zf, tmp, overwrite=True)
+            with open(secret, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "SAFE")
+            os.symlink(out, os.path.join(tmp, "sub"))
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("sub/x.txt", "PWN")
+            with zipfile.ZipFile(buf) as zf:
+                with self.assertRaises(ValueError):
+                    ds._link_zip_extract(zf, tmp)
+            self.assertFalse(os.path.exists(os.path.join(out, "x.txt")))
+
+    def test_link_download_rejects_part_symlink(self):
+        """/预置 .part 软链不被跟随；正常下载仍可用。"""
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as out:
+            secret = os.path.join(out, "secret.txt")
+            with open(secret, "w", encoding="utf-8") as fh:
+                fh.write("SAFE")
+            dest = os.path.join(tmp, "file.txt")
+            os.symlink(secret, dest + ".part")
+            with self.assertRaises(ValueError):
+                ds._link_download("data:text/plain,hello", dest)
+            with open(secret, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "SAFE")
+            self.assertFalse(os.path.exists(dest))
+            os.unlink(dest + ".part")
+            ds._link_download("data:text/plain,hello", dest, expected=5)
+            with open(dest, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "hello")
+
+    def test_zip_write_rechecks_planned_paths(self):
+        """/plan 后文件被换成软链/FIFO，打包跳过且不读根外内容。"""
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
+            ok = os.path.join(root, "ok.txt")
+            with open(ok, "w", encoding="utf-8") as fh:
+                fh.write("OK")
+            secret = os.path.join(out, "secret.txt")
+            with open(secret, "w", encoding="utf-8") as fh:
+                fh.write("SECRET")
+            link = os.path.join(root, "link.txt")
+            os.symlink(secret, link)
+            fifo = os.path.join(root, "fifo")
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(fifo)
+            st = {"service": True, "roots_real": [os.path.realpath(root)],
+                  "files": {}}
+            handler = object.__new__(ds._PreviewHandler)
+            handler.wfile = io.BytesIO()
+            handler.command = "GET"
+            picked = [ok, link] + ([fifo] if os.path.exists(fifo) else [])
+            ds._PreviewHandler._write_zip(handler, st, picked, ())
+            with zipfile.ZipFile(io.BytesIO(handler.wfile.getvalue())) as zf:
+                self.assertEqual(zf.namelist(), ["ok.txt"])
+                self.assertEqual(zf.read("ok.txt"), b"OK")
 
     def test_download_unicode_filename_fallback(self):
         """中文名下载的 ASCII 回退是 download.<ext>，filename* 仍带原名。"""

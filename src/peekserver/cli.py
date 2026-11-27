@@ -11,6 +11,7 @@ import http.client
 import json as _json
 import os
 import shutil
+import stat
 import sys
 import time
 import urllib.error
@@ -546,10 +547,27 @@ def _link_basename(name):
 
 def _link_download(remote, dest, resume=False, expected=None, timeout=120):
     tmp = dest + ".part"
-    offset = os.path.getsize(tmp) if resume and os.path.isfile(tmp) else 0
-    if resume and expected is not None and offset == int(expected):
-        os.replace(tmp, dest)
-        return dest
+    offset = 0
+    try:
+        st = os.lstat(tmp)
+    except OSError:
+        st = None
+    if st is not None:
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError("下载临时文件是软链，拒绝写入：%s" % tmp)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("下载临时文件不是普通文件：%s" % tmp)
+    if resume:
+        offset = int(st.st_size) if st is not None else 0
+        if st is not None and expected is not None and offset == int(expected):
+            os.replace(tmp, dest)
+            return dest
+    elif st is not None:
+        # 不跟随预置 .part 软链；旧的普通 .part 可以覆盖。
+        try:
+            os.unlink(tmp)
+        except OSError as exc:
+            raise ValueError("无法清理旧 .part：%s" % exc)
     req = urllib.request.Request(remote)
     if offset:
         req.add_header("Range", "bytes=%d-" % offset)
@@ -557,7 +575,15 @@ def _link_download(remote, dest, resume=False, expected=None, timeout=120):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if offset and resp.getcode() == 200:
                 offset = 0
-            with open(tmp, "ab" if offset else "wb") as out:
+            if offset:
+                fd = os.open(tmp, os.O_WRONLY | os.O_APPEND
+                             | getattr(os, "O_NOFOLLOW", 0))
+                out = os.fdopen(fd, "ab")
+            else:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                             | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                out = os.fdopen(fd, "wb")
+            with out:
                 while True:
                     chunk = resp.read(256 * 1024)
                     if not chunk:
@@ -574,8 +600,31 @@ def _link_download(remote, dest, resume=False, expected=None, timeout=120):
     return dest
 
 
+def _link_zip_parent(into, parts):
+    """逐段创建/校验 zip 目标父目录；拒绝软链、非目录与越界。"""
+    cur = into
+    for part in parts:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            raise ValueError("zip 目标含符号链接：%s" % cur)
+        if os.path.lexists(cur):
+            if not os.path.isdir(cur):
+                raise ValueError("zip 目标含非目录：%s" % cur)
+        else:
+            os.mkdir(cur, 0o755)
+    real = os.path.realpath(cur)
+    try:
+        inside = os.path.commonpath([into, real]) == into
+    except ValueError:
+        inside = False
+    if not inside:
+        raise ValueError("zip 路径越界：%s" % cur)
+    return cur
+
+
 def _link_zip_extract(zf, into, overwrite=False, skip_existing=False):
     out, total = [], 0
+    into = os.path.realpath(into)
     for info in zf.infolist():
         name = info.filename.replace("\\", "/")
         parts = [p for p in name.split("/") if p not in ("", ".")]
@@ -583,7 +632,7 @@ def _link_zip_extract(zf, into, overwrite=False, skip_existing=False):
             raise ValueError("zip 路径不安全：%s" % name)
         if name.endswith("/"):
             if parts:
-                os.makedirs(os.path.join(into, *parts), exist_ok=True)
+                _link_zip_parent(into, parts)
             continue
         if not parts:
             continue
@@ -593,15 +642,32 @@ def _link_zip_extract(zf, into, overwrite=False, skip_existing=False):
         total += int(info.file_size or 0)
         if total > 10 * 1024 ** 3:
             raise ValueError("zip 解压后超过 10 GiB")
-        target = os.path.join(into, *parts)
-        os.makedirs(os.path.dirname(target) or into, exist_ok=True)
-        if os.path.exists(target):
+        parent = _link_zip_parent(into, parts[:-1])
+        target = os.path.join(parent, parts[-1])
+        if os.path.islink(target):
+            raise ValueError("zip 目标含符号链接：%s" % target)
+        if os.path.lexists(target):
             if skip_existing:
                 continue
             if not overwrite:
                 raise ValueError("目标已存在：%s" % target)
-        with zf.open(info) as src, open(target, "wb") as dst:
-            shutil.copyfileobj(src, dst, 256 * 1024)
+            if os.path.isdir(target):
+                raise ValueError("目标是目录：%s" % target)
+            try:
+                os.unlink(target)
+            except OSError as exc:
+                raise ValueError("无法覆盖目标：%s" % exc)
+        try:
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                         | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            with os.fdopen(fd, "wb") as dst, zf.open(info) as src:
+                shutil.copyfileobj(src, dst, 256 * 1024)
+        except BaseException:
+            try:
+                os.unlink(target)
+            except OSError:
+                pass
+            raise
         out.append(target)
     return out
 
@@ -611,15 +677,20 @@ def _link_target(into, name, size, used, overwrite, skip_existing):
     cand, i = name, 1
     while True:
         path = os.path.join(into, cand)
-        if cand not in used and not os.path.exists(path):
+        if os.path.islink(path):
+            raise ValueError("目标含符号链接，拒绝写入：%s" % path)
+        if os.path.isdir(path):
+            raise ValueError("目标是目录，拒绝写入：%s" % path)
+        if cand not in used and not os.path.lexists(path):
             used.add(cand)
             return path, False
-        if skip_existing and os.path.exists(path) and os.path.getsize(path) == int(size):
+        if (skip_existing and os.path.lexists(path)
+                and os.path.isfile(path) and os.path.getsize(path) == int(size)):
             return path, True
         if overwrite and cand not in used:
             used.add(cand)
             return path, False
-        if cand not in used and os.path.exists(path):
+        if cand not in used and os.path.lexists(path):
             raise ValueError("目标已存在：%s（用 --skip-existing/--overwrite）" % path)
         cand = "%s (%d)%s" % (base, i, ext)
         i += 1

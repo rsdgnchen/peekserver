@@ -39,6 +39,7 @@ import http.cookies  # noqa: E402, F401
 import http.server  # noqa: E402, F401
 import ipaddress  # noqa: E402, F401
 import json  # noqa: E402, F401
+import math  # noqa: E402, F401
 import mimetypes  # noqa: E402, F401
 import os  # noqa: E402, F401
 import re  # noqa: E402, F401
@@ -105,6 +106,9 @@ def _noscript_note(total):
 # 设 `httpd.timeout` 无效——`serve_forever` 明确忽略它（标准库文档）。只连不发的客户端
 # 最多占线程 60s；正常上传只要持续有数据就不受影响（`receive` 的 30s idle 另有覆盖）。
 _HTTP_TIMEOUT = 60
+# 每连接一线程，必须给并发连接设上限；满时直接 503，避免匿名慢连接
+# 把线程/fd 打满（`timeout` 只限制单连接空闲时长，不限制连接条数）。
+_SERVICE_MAX_CONNECTIONS = 128
 # peek 自身入口的可能文件名（daemon re-exec 身份判据，见 _script_path）。
 # **刻意不含 `__main__.py`**：`python -m peekserver` 下 argv[0] 正是它，但把它当
 # 脚本执行会因相对导入 `from .cli import main` 直接 ImportError——那种情形应返回 None，
@@ -245,6 +249,27 @@ def _within_roots(path, roots_real):
     """`path`（应为 realpath）是否落在某个服务根之内。"""
     for r in roots_real or []:
         if path == r or path.startswith(r + os.sep):
+            return True
+    return False
+
+
+def _is_protected(st, path):
+    """路径是否落在服务自身数据/配置/插件目录内。
+
+    允许根可以包含这些目录（尊重操作者的显式 `--allow`），但文件管理器永远不发布、
+    不提供写操作——避免把会话库/分享 token/配置当用户文件读取或覆盖。
+    """
+    if not path:
+        return False
+    protected_paths = (st or {}).get("protected_paths") or []
+    if not protected_paths:
+        return False
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        real = str(path)
+    for protected in protected_paths:
+        if real == protected or real.startswith(protected + os.sep):
             return True
     return False
 
@@ -1027,6 +1052,43 @@ def _zip_session_id(st):
     return hashlib.sha256((st.get("csrf") or "").encode("utf-8")).hexdigest()
 
 
+def _zip_open_checked(st, path):
+    """/打包前复查路径；软链/非普通文件/根外一律返回 None。
+
+    plan 只存 realpath，plan 有效期内路径可被替换成软链/FIFO；这里在 open 前
+    重新 lstat + realpath 归属校验，并用 O_NOFOLLOW|O_NONBLOCK 兜底，避免读根外
+    文件或阻塞全局 _ZIP_LOCK。
+    """
+    try:
+        if os.path.islink(path):
+            return None
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        real = os.path.realpath(path)
+        roots = st.get("roots_real") or []
+        if roots:
+            if not _within_roots(real, roots):
+                return None
+        elif path not in set((st.get("files") or {}).values()):
+            return None
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                return None
+            return os.fdopen(fd, "rb")
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        return None
+
+
 def _zip_plan_store(st, picked, dir_entries):
     """暂存 plan 结果（含服务端算好的路径），提交时直接流式发送，避免二次遍历。"""
     now = time.time()
@@ -1277,6 +1339,15 @@ def _json_for_script(obj):
             .replace("&", "\\u0026"))
 
 
+class _BodyError(Exception):
+    """请求体不可读/超限：带可直接回给客户端的 HTTP 状态码。"""
+
+    def __init__(self, status, message):
+        Exception.__init__(self, message)
+        self.status = status
+        self.message = message
+
+
 class _PreviewHandler(http.server.BaseHTTPRequestHandler):
     """预览请求处理器：仅 GET；路径必须带随机 token 前缀；只放行白名单文件。
 
@@ -1299,6 +1370,25 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
     def _send_json(self, payload, status=200, extra=None):
         self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json",
                          status=status, extra=extra)
+
+    def _read_body(self, limit, allow_empty=False):
+        """读原始请求体：拒绝负数/缺失/超限，避免 `read(-1)` 无上限累积。
+
+        `BufferedReader.read(-1)` 会一直读到连接 EOF；客户端持续发数据即可把内存吃满。
+        所有读原始 body 的入口都必须先走这里（登录/zip/logout）。
+        """
+        try:
+            length = int(self.headers.get("Content-Length", "") or 0)
+        except (TypeError, ValueError):
+            raise _BodyError(400, "Content-Length 无效")
+        if length < 0 or (length == 0 and not allow_empty):
+            raise _BodyError(400, "请求为空")
+        if length > limit:
+            raise _BodyError(413, "请求过大")
+        try:
+            return self.rfile.read(length) if length else b""
+        except OSError:
+            raise _BodyError(400, "请求读取失败")
 
     def _state(self):
         """请求级状态优先（服务模式注入了 session/csrf），否则用进程级预览状态。"""
@@ -1448,7 +1538,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         """预览模式写路由：refresh / zip / close（marks 已退役）。"""
-        self.path = _unquote(self.path)
+        # 不要预解码整条 path；query 由各 handler 的 _parse_qs 单次解码，
+        # 否则 ?path= 会被解码两次（`+`/`&`/字面 %XX 造成文件名错位）。
         st = self._state()
         prefix = _state_prefix(st) if st is not None else None
         if st is None or not prefix or not self.path.startswith(prefix):
@@ -1549,10 +1640,12 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 if not is_new and not st.get("overwrite"):
                     raise _UploadError(409, "同名文件已存在", code="exists")
                 if st.get("overwrite"):
+                    _temp_unmark(tmp)
                     os.replace(tmp, dest)
                     tmp = None
                 else:
                     _upload_publish(tmp, dest)
+                    _temp_unmark(tmp)
                     tmp = None
             st["upload_count"] = count + (1 if is_new else 0)
             self._register_files(st, [dest])
@@ -1566,6 +1659,7 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                     os.unlink(tmp)
                 except OSError:
                     pass
+                _temp_unmark(tmp)
             self._send_json({"success": False, "error": exc.message,
                              "code": exc.code} if exc.code else
                             {"success": False, "error": exc.message},
@@ -1576,6 +1670,7 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                     os.unlink(tmp)
                 except OSError:
                     pass
+                _temp_unmark(tmp)
             self._send_json({"success": False, "error": "上传失败：%s" % exc},
                             status=500)
 
@@ -1662,7 +1757,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             self.send_error(404)
             return
         if (os.path.islink(path) or real_dir != path
-                or not _within_roots(real_dir, roots_real)):
+                or not _within_roots(real_dir, roots_real)
+                or _is_protected(st, real_dir)):
             self.send_error(404)
             return
         with _STATE_LOCK:
@@ -1673,6 +1769,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             subdirs = []
             for rec in _subdirs_of(path, roots_real, no_symlink=bool(st.get("no_symlink")),
                                    show_hidden=bool(st.get("show_hidden"))):
+                if _is_protected(st, rec["path"]):
+                    continue
                 did = st["dir_ids"].get(rec["path"])
                 if did is None:
                     did = "d%d" % st["next_dir"]
@@ -1694,7 +1792,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                     return
                 entries, added = self._register_files(
                     st, [os.path.join(path, name) for name in names
-                         if st.get("show_hidden") or not name.startswith(".")])
+                         if (st.get("show_hidden") or not name.startswith("."))
+                         and not _is_protected(st, os.path.join(path, name))])
             if dir_sig is not None:
                 st.setdefault("dir_sig", {})[path] = dir_sig
         if added:
@@ -1742,15 +1841,11 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         **不给 Content-Length**。
         """
         try:
-            length = int(self.headers.get("Content-Length", 0) or 0)
             # 8MiB：`_HARD_MAX_FILES`(5000) 个 key 在长中文名下 urlencode 后可达 ~1.5MB，
-            # 1MiB 会把合法的"整棵树全选"挡成 413
-            if length > (8 << 20):
-                self.send_error(413)
-                return
-            raw = self.rfile.read(length) if length else b""
-        except (ValueError, OSError):
-            self.send_error(400)
+            # 1MiB 会把合法的"整棵树全选"挡成 413；空 body 仍保持原来的空表单语义。
+            raw = self._read_body(8 << 20, allow_empty=True)
+        except _BodyError as exc:
+            self.send_error(exc.status)
             return
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         form = None
@@ -1911,9 +2006,11 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                                     else _zip_compress_type(path))
                 zi.external_attr = 0o600 << 16
                 try:
-                    src = open(path, "rb")
+                    src = _zip_open_checked(st, path)
                 except OSError:
-                    continue          # 预扫描后被删/无权限：跳过，不让整包失败
+                    src = None
+                if src is None:
+                    continue          # 预扫描后被删/无权限/被换成软链：跳过，不让整包失败
                 try:
                     with src, z.open(zi, "w") as dst:
                         shutil.copyfileobj(src, dst, 65536)
@@ -2811,8 +2908,10 @@ def _service_publish_dirs(st, root):
         return []
     with _STATE_LOCK:
 
-        recs = _subdirs_of(root, st["roots_real"], no_symlink=True,
-                          show_hidden=bool(st.get("show_hidden")))
+        recs = [rec for rec in _subdirs_of(
+            root, st["roots_real"], no_symlink=True,
+            show_hidden=bool(st.get("show_hidden")))
+            if not _is_protected(st, rec["path"])]
         out = []
         for rec in recs:
             did = st["dir_ids"].get(rec["path"])
@@ -2838,13 +2937,14 @@ def _service_scan_dir(st, path):
         real = os.path.realpath(path)
     except OSError:
         return 0
-    if os.path.islink(path) or real != path or not _within_roots(real, roots):
+    if (os.path.islink(path) or real != path or not _within_roots(real, roots)
+            or _is_protected(st, real)):
         return 0
     paths = []
     try:
         with os.scandir(path) as it:
             for entry in sorted(it, key=lambda e: e.name):
-                if entry.name == _PV_DATA_DIRNAME:
+                if entry.name == _PV_DATA_DIRNAME or _is_protected(st, entry.path):
                     continue
                 if entry.name.startswith(".") and not st.get("show_hidden"):
                     continue
@@ -2863,15 +2963,34 @@ def _service_scan_dir(st, path):
 
 def _service_scan_top_files(st):
     """扫描每个允许根的直属普通文件（启动时用）。"""
-    return sum(_service_scan_dir(st, root)[1] for root in st["roots_real"])
+    total = 0
+    for root in st["roots_real"]:
+        result = _service_scan_dir(st, root)
+        if isinstance(result, tuple):
+            total += result[1]
+    return total
 
 
-def _service_state(roots, show_hidden=False):
+def _service_state(roots, show_hidden=False, protected_paths=()):
     """构建常驻服务的可浏览状态：每个允许根的直属文件/目录，按需再展开。"""
     roots_real = [root["path"] for root in roots]
+    protected = []
+    for raw in protected_paths or ():
+        if not raw:
+            continue
+        try:
+            path = os.path.realpath(str(raw))
+        except OSError:
+            continue
+        if not _within_roots(path, roots_real):
+            continue
+        if path not in protected:
+            protected.append(path)
     st = {
         "service": True,
         "show_hidden": bool(show_hidden),
+        # 服务自身数据/配置/插件目录；即使 show_hidden 也不发布/不写。
+        "protected_paths": protected,
         # 0.41.1：索引代数。每次重建（隐藏开关）或重启都换新值；页面随写请求回传，
         # 不匹配即 409「索引已过期」——防止旧标签页的 key/dir_id 落到重建后的另一份索引。
         "epoch": secrets.token_hex(8),
@@ -3015,11 +3134,12 @@ def _service_rebuild_index(st, show_hidden):
                   "name": (st.get("root_names") or {}).get(p, os.path.basename(p)),
                   "read_only": bool((st.get("root_read_only") or {}).get(p))}
                  for p in (st.get("roots_real") or [])]
-        fresh = _service_state(roots, show_hidden=bool(show_hidden))
+        fresh = _service_state(roots, show_hidden=bool(show_hidden),
+                               protected_paths=st.get("protected_paths") or [])
         for key in ("files", "names", "raw_map", "raw_aliases", "roots_real", "roots",
                     "root_names", "root_read_only", "root_ids", "dir_ids", "dir_paths",
                     "dirs", "next_dir", "next_key", "by_abspath", "loaded_dirs",
-                    "show_hidden", "epoch",
+                    "show_hidden", "epoch", "protected_paths",
                     "trash_count_cache", "trash_items_cache", "dir_sig",
                     "last_full_refresh", "file_meta"):
             st[key] = fresh[key]
@@ -3217,7 +3337,7 @@ def _upload_receive(rfile, boundary, dest_dir, max_bytes, deadline=None, limiter
         if first.strip() != b"--" + boundary:
             raise _UploadError(400, "multipart 边界不匹配")
         filename = _upload_part_name(headers)
-        fd, tmp = tempfile.mkstemp(prefix=".peek-upload-", dir=dest_dir)
+        fd, tmp = _temp_file(dest_dir, "upload")
         os.fchmod(fd, 0o644)
         delim = b"\r\n--" + boundary
         written = 0
@@ -3269,6 +3389,7 @@ def _upload_receive(rfile, boundary, dest_dir, max_bytes, deadline=None, limiter
                 os.unlink(tmp)
             except OSError:
                 pass
+            _temp_unmark(tmp)
         raise
 
 
@@ -3400,12 +3521,14 @@ def _upload_target_dir(st, dir_id):
         raise _UploadError(404, "目标目录不可用")
     if (st.get("root_read_only") or {}).get(root):
         raise _UploadError(403, "该目录是只读的")
+    if _is_protected(st, dirpath):
+        raise _UploadError(403, "服务自身目录是保留命名空间，只读")
     if _PV_DATA_DIRNAME in os.path.relpath(dirpath, root).split(os.sep):
         raise _UploadError(403, "工具数据目录是保留命名空间，只读")
     return dirpath, root
 
 
-def _upload_parent(target, parts, create=False):
+def _upload_parent(st, target, parts, create=False):
     """逐段校验/创建父目录；拒绝软链与非目录段，最后 realpath 归属校验。"""
     cur = target
     for seg in parts:
@@ -3432,6 +3555,8 @@ def _upload_parent(target, parts, create=False):
         inside = False
     if not inside:
         raise _UploadError(400, "路径越界")
+    if _is_protected(st, real):
+        raise _UploadError(403, "服务自身目录是保留命名空间，只读")
     return cur
 
 
@@ -3472,7 +3597,7 @@ def _upload_plan(st, data):
             raise _UploadError(400, "文件大小无效")
         total += size
         try:
-            parent = _upload_parent(target, parts[:-1], create=False)
+            parent = _upload_parent(st, target, parts[:-1], create=False)
         except _UploadError as exc:
             blocked.append({"rel": rel, "reason": exc.message})
             continue
@@ -3496,7 +3621,7 @@ def _upload_plan(st, data):
             continue
         seen_dirs.add(rel)
         try:
-            _upload_parent(target, parts, create=False)
+            _upload_parent(st, target, parts, create=False)
         except _UploadError as exc:
             blocked.append({"rel": rel, "reason": exc.message})
     free = _upload_free_bytes(target)
@@ -3527,7 +3652,7 @@ def _upload_make_dirs(st, data):
             continue
         seen.add(rel)
         # 先全量校验，避免建了一半才发现后面的路径非法
-        _upload_parent(target, parts, create=False)
+        _upload_parent(st, target, parts, create=False)
         parsed.append(parts)
     created = 0
     for parts in sorted(parsed, key=len):
@@ -3565,8 +3690,12 @@ _TRASH_PAGE_MAX = 500       # 回收站每页上限
 # 跨盘复制超过这个体量时串行，避免多次重试把磁盘带宽打满。
 _FS_BIG_COPY_BYTES = 64 * 1024 * 1024
 _FS_BIG_COPY_LOCK = threading.Lock()
-# 内部临时名（上传/复制/目录移动）；服务启动时清理各根顶层的遗留。
-_TEMP_PREFIXES = (".peek-upload-", ".peek-copy-", ".peek-move-")
+# 内部临时名（上传/复制/目录移动/编辑）；服务启动时只清理**带标记**的遗留。
+_TEMP_PREFIXES = (".peek-upload-", ".peek-copy-", ".peek-move-", ".peek-write-")
+_TEMP_MARK_SUFFIX = ".owner"
+_TEMP_MAGIC = "peek-temp"
+# 本次进程的 run id：临时名与标记都带它；启动时只清非当前 run 的标记条目。
+_TEMP_RUN_ID = secrets.token_hex(8)
 # 慢路径异步 job。阈值以下保持同步（同盘文件/小文件/小目录）。
 _FS_JOB_ASYNC_BYTES = 8 * 1024 * 1024
 _FS_JOB_ASYNC_FILES = 200
@@ -3600,6 +3729,8 @@ def _fs_dir_path(st, dir_id):
     path = os.path.realpath(path)
     if not _within_roots(path, st.get("roots_real") or []):
         raise _FsError(404, "目标目录不可用")
+    if _is_protected(st, path):
+        raise _FsError(404, "目标目录不可用")
     return path
 
 
@@ -3620,6 +3751,8 @@ def _fs_write_guard(st, path):
     root = _upload_root_of(real, st.get("roots_real") or [])
     if (st.get("root_read_only") or {}).get(root):
         raise _FsError(403, "该目录是只读的")
+    if _is_protected(st, real):
+        raise _FsError(403, "服务自身目录是保留命名空间，只读")
     if _PV_DATA_DIRNAME in os.path.relpath(real, root).split(os.sep):
         raise _FsError(403, "工具数据目录是保留命名空间，只读")
     return root
@@ -3745,7 +3878,7 @@ class _FsJobTracker:
 
 
 def _fs_copy_file(src, dst, should_stop=None, progress=None):
-    fd, tmp = tempfile.mkstemp(prefix=".peek-copy-", dir=os.path.dirname(dst))
+    fd, tmp = _temp_file(os.path.dirname(dst), "copy")
     try:
         with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
             while True:
@@ -3760,11 +3893,13 @@ def _fs_copy_file(src, dst, should_stop=None, progress=None):
                     progress.advance(len(chunk))
         shutil.copystat(src, tmp)
         _upload_publish(tmp, dst)
+        _temp_unmark(tmp)
     except BaseException:
         try:
             os.unlink(tmp)
         except OSError:
             pass
+        _temp_unmark(tmp)
         raise
 
 
@@ -3895,13 +4030,15 @@ def _fs_copy(st, files, dirs, to_dir_id, should_stop=None, tracker=None):
             if free is not None and free < need + _UPLOAD_FREE_MARGIN:
                 raise _FsError(507, "磁盘剩余空间不足")
             if is_dir:
-                tmp = tempfile.mkdtemp(prefix=".peek-copy-", dir=target)
+                tmp = _temp_dir(target, "copy")
                 try:
                     _fs_copy_tree(src, tmp, show_hidden, should_stop, tracker)
                     shutil.copystat(src, tmp)
                     _fs_publish_noreplace(tmp, final, True)
+                    _temp_unmark(tmp)
                 except BaseException:
                     _trash_remove_tree(tmp)
+                    _temp_unmark(tmp)
                     raise
             else:
                 _fs_copy_file(src, final, should_stop, tracker)
@@ -3979,11 +4116,92 @@ def _fs_move_file_same_device(st, src, final, data_dir=None, tracker=None):
     return True
 
 
-def _cleanup_stale_temps(roots):
-    """服务启动时清理各根**顶层**的 `.peek-*` 临时文件/目录，返回清理数。
+def _temp_marker_path(path):
+    return str(path) + _TEMP_MARK_SUFFIX
 
-    这些名字只由上传/复制/移动内部创建；服务每次启动都先清一遍，
-    避免进程被杀/重启后遗留大文件。
+
+def _temp_mark(path, kind):
+    """在临时体旁写旁车标记（magic + run id + pid + ts）；先标记后创建临时体。"""
+    marker = _temp_marker_path(path)
+    payload = json.dumps({"magic": _TEMP_MAGIC, "run": _TEMP_RUN_ID,
+                          "pid": os.getpid(), "kind": kind, "ts": time.time()})
+    fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+    except BaseException:
+        try:
+            os.unlink(marker)
+        except OSError:
+            pass
+        raise
+
+
+def _temp_unmark(path):
+    try:
+        os.unlink(_temp_marker_path(path))
+    except OSError:
+        pass
+
+
+def _temp_file(dest_dir, kind):
+    """创建同目录临时文件（不覆盖、0600），返回 `(fd, path)`。"""
+    name = ".peek-%s-%s-%s" % (kind, _TEMP_RUN_ID, secrets.token_hex(4))
+    path = os.path.join(dest_dir, name)
+    _temp_mark(path, kind)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except BaseException:
+        _temp_unmark(path)
+        raise
+    return fd, path
+
+
+def _temp_dir(dest_dir, kind):
+    """创建同目录临时目录（0700），返回 path。"""
+    name = ".peek-%s-%s-%s" % (kind, _TEMP_RUN_ID, secrets.token_hex(4))
+    path = os.path.join(dest_dir, name)
+    _temp_mark(path, kind)
+    try:
+        os.mkdir(path, 0o700)
+    except BaseException:
+        _temp_unmark(path)
+        raise
+    return path
+
+
+def _temp_marker_info(path):
+    try:
+        with open(_temp_marker_path(path), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("magic") != _TEMP_MAGIC:
+        return None
+    return data
+
+
+def _temp_discard_old(path):
+    """只删“标记有效 + run 非当前”的条目；无标记/当前 run 一律保留。"""
+    info = _temp_marker_info(path)
+    if not info or info.get("run") == _TEMP_RUN_ID:
+        return False
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            _trash_remove_tree(path)
+        else:
+            os.unlink(path)
+    except OSError:
+        return False
+    _temp_unmark(path)
+    return True
+
+
+def _cleanup_stale_temps(roots):
+    """服务启动时清理各根**顶层**带标记的 `.peek-*` 遗留，返回清理数。
+
+    只删有旁车标记且 run id 非当前的条目；用户自建同名文件（无标记）一律保留，
+    对应 “启动清理可能误删用户同名文件”。
     """
     removed = 0
     for root in roots:
@@ -3992,17 +4210,75 @@ def _cleanup_stale_temps(roots):
         except OSError:
             continue
         for entry in entries:
+            if entry.name.endswith(_TEMP_MARK_SUFFIX):
+                base = entry.path[:-len(_TEMP_MARK_SUFFIX)]
+                info = _temp_marker_info(base)
+                if (info and info.get("run") != _TEMP_RUN_ID
+                        and not os.path.lexists(base)):
+                    try:
+                        os.unlink(entry.path)
+                        removed += 1
+                    except OSError:
+                        pass
+                continue
             if not entry.name.startswith(_TEMP_PREFIXES):
                 continue
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    _trash_remove_tree(entry.path)
-                else:
-                    os.unlink(entry.path)
+            if _temp_discard_old(entry.path):
                 removed += 1
-            except OSError:
-                continue
     return removed
+
+
+def _cleanup_stale_temps_deep(roots, max_entries=50000, max_seconds=10.0):
+    """有界递归清理子目录里的带标记遗留；返回 `(removed, capped)`。
+
+    只删带标记且 run id 非当前的条目，用户文件不受影响；达到条目/时间上限即停，
+    避免在大根上长时间扫盘。
+    """
+    deadline = time.monotonic() + max_seconds
+    seen = 0
+    removed = 0
+    for root in roots:
+        try:
+            walker = os.walk(root, topdown=True, followlinks=False)
+            for dirpath, dirnames, filenames in walker:
+                if time.monotonic() > deadline or seen > max_entries:
+                    return removed, True
+                seen += 1
+                dirnames[:] = [
+                    name for name in dirnames
+                    if name not in (_TRASH_DIR, _PV_DATA_DIRNAME, ".git")
+                    and not os.path.islink(os.path.join(dirpath, name))]
+                for name in list(dirnames) + list(filenames):
+                    if name.endswith(_TEMP_MARK_SUFFIX):
+                        base = os.path.join(dirpath, name[:-len(_TEMP_MARK_SUFFIX)])
+                        info = _temp_marker_info(base)
+                        if (info and info.get("run") != _TEMP_RUN_ID
+                                and not os.path.lexists(base)):
+                            try:
+                                os.unlink(os.path.join(dirpath, name))
+                                removed += 1
+                            except OSError:
+                                pass
+                        continue
+                    if not name.startswith(_TEMP_PREFIXES):
+                        continue
+                    if _temp_discard_old(os.path.join(dirpath, name)):
+                        removed += 1
+        except OSError:
+            continue
+    return removed, False
+
+
+def _cleanup_stale_temps_bg(roots):
+    try:
+        removed, capped = _cleanup_stale_temps_deep(roots)
+    except Exception:
+        return
+    if removed:
+        print("[run] 深度清理遗留临时文件 %d 个" % removed, file=sys.stderr, flush=True)
+    if capped:
+        print("[run] 临时文件深度清理达到上限，剩余留待下次启动",
+              file=sys.stderr, flush=True)
 
 
 def _fs_move_across_roots(st, src, is_dir, final, data_dir=None, should_stop=None, tracker=None):
@@ -4029,16 +4305,18 @@ def _fs_move_across_roots(st, src, is_dir, final, data_dir=None, should_stop=Non
         raise _FsError(429, "已有大文件移动在进行，请稍后再试")
     try:
         if is_dir:
-            tmp = tempfile.mkdtemp(prefix=".peek-move-", dir=target_dir)
+            tmp = _temp_dir(target_dir, "move")
             try:
                 _fs_move_tree_copy(src, tmp, should_stop, tracker)
                 shutil.copystat(src, tmp)
                 _fs_publish_noreplace(tmp, final, True)
+                _temp_unmark(tmp)
             except BaseException:
                 try:
                     _trash_remove_tree(tmp)
                 except OSError:
                     pass
+                _temp_unmark(tmp)
                 raise
         else:
             _fs_copy_file(src, final, should_stop, tracker)
@@ -4329,17 +4607,19 @@ def _fs_edit(st, key, content, mt):
     data = text.encode("utf-8-sig" if bom else "utf-8")
     if len(data) > _EDIT_MAX_BYTES:
         raise _FsError(413, "文件超过编辑上限（2 MiB）")
-    fd, tmp = tempfile.mkstemp(prefix=".peek-write-", dir=os.path.dirname(real))
+    fd, tmp = _temp_file(os.path.dirname(real), "write")
     try:
         with os.fdopen(fd, "wb") as out:
             out.write(data)
         os.chmod(tmp, mode)
         os.replace(tmp, real)                 # 覆盖同一文件；临时文件已在同目录
+        _temp_unmark(tmp)
     except BaseException:
         try:
             os.unlink(tmp)
         except OSError:
             pass
+        _temp_unmark(tmp)
         raise
     return {"success": True, "s": len(data), "mt": os.path.getmtime(real), "_path": real}
 
@@ -6392,6 +6672,8 @@ _SHARE_RECV_MAX_SECONDS = 1800
 _SHARE_RECV_IDLE_TIMEOUT = 30
 _SHARE_RECV_RATE_LIMITERS = {}
 _SHARE_RECV_RATE_LOCK = threading.Lock()
+# 分享编辑/任务串行化（body 读完后才取锁）；避免轮次/历史预算并发竞争。
+_SHARE_EDIT_LOCK = threading.Lock()
 
 
 def _share_recv_lock(share_id):
@@ -6816,6 +7098,8 @@ def _share_create(st, keys, ttl, allow_edit=False,
                 raise _ShareError(400, "工具数据目录不能分享")
             if rel.split("/")[0] == ".trash":
                 raise _ShareError(404, "回收站内容不能分享")
+            if _is_protected(st, real):
+                raise _ShareError(403, "服务自身目录不能分享")
             ident = (alias, rel)
             if ident in seen:
                 continue
@@ -7339,6 +7623,8 @@ def _share_receive_target(st, share):
     owner = _upload_root_of(real, roots)
     if not owner or (st.get("root_read_only") or {}).get(owner):
         return None
+    if _is_protected(st, real):
+        return None
     rel_real = os.path.relpath(real, owner).split(os.sep)
     if rel_real and rel_real[0] == _TRASH_DIR:
         return None
@@ -7577,6 +7863,39 @@ def _share_revision_file(data_dir, share_id, file_name):
     if not real.startswith(base + os.sep):
         return None
     return real
+
+
+def _share_revision_drop(data_dir, revision_id, rev_path):
+    """/失败路径补删 revision 行 + 文件（尽力而为，不掩盖原错误）。"""
+    if revision_id:
+        try:
+            conn = _auth_connect(data_dir)
+            try:
+                conn.execute("DELETE FROM share_revisions WHERE id=?",
+                             (int(revision_id),))
+                conn.commit()
+            finally:
+                conn.close()
+        except (sqlite3.Error, TypeError, ValueError):
+            pass
+    if rev_path:
+        try:
+            os.unlink(rev_path)
+        except OSError:
+            pass
+
+
+def _share_mt(raw):
+    """分享写请求的 mtime；缺省 None，非有限数值返回错误串。"""
+    if raw is None:
+        return None, None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None, "mt 无效"
+    if not math.isfinite(value):
+        return None, "mt 无效"
+    return value, None
 
 
 def _share_edit_remaining(share, items):
@@ -8228,8 +8547,19 @@ def _hosting_is_local(base):
 _PLUGIN_STORAGE_ENTRY_MAX = 16 * 1024 * 1024
 _PLUGIN_STORAGE_REQUEST_MAX = 24 * 1024 * 1024
 _PLUGIN_STORAGE_BATCH_MAX = 1000
+# getAll 无分页，整店数据一次 JSON 化会把服务端内存顶爆；先设单次响应硬顶。
+# 完整分页（limit/cursor + bridge + chat-demo 补丁）归后续批次。
+_PLUGIN_GETALL_MAX = 32 * 1024 * 1024
+_PLUGIN_GETALL_PAGE_MAX = 8 * 1024 * 1024
+_PLUGIN_GETALL_PAGE_ROWS = 200
+_PLUGIN_INLINE_MAX = 4 * 1024 * 1024
 _PLUGIN_STORE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _PLUGIN_KEY_MAX = 512
+_PLUGIN_BLOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+_PLUGIN_BLOB_DIRNAME = "blobs"
+_PLUGIN_BLOB_GC_AGE = 600
+_PLUGIN_BLOB_TYPE_RE = re.compile(
+    r"^[A-Za-z0-9!#$&^_.+-]{1,64}/[A-Za-z0-9!#$&^_.+-]{1,64}$")
 
 
 class _PluginStorageError(Exception):
@@ -8278,6 +8608,10 @@ def _plugin_storage_open(plugin):
             "CREATE TABLE IF NOT EXISTS kv("
             " store TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL,"
             " updated_at REAL NOT NULL, PRIMARY KEY(store,key))")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS blobs("
+            " id TEXT PRIMARY KEY, size INTEGER NOT NULL, type TEXT NOT NULL,"
+            " created_at REAL NOT NULL)")
         conn.commit()
         try:
             os.chmod(db, 0o600)
@@ -8289,8 +8623,86 @@ def _plugin_storage_open(plugin):
 
 
 def _plugin_storage_used(conn):
-    row = conn.execute("SELECT COALESCE(SUM(LENGTH(value)), 0) AS n FROM kv").fetchone()
+    row = conn.execute(
+        "SELECT (SELECT COALESCE(SUM(LENGTH(CAST(key AS BLOB))+LENGTH(value)), 0)"
+        " FROM kv) + (SELECT COALESCE(SUM(size), 0) FROM blobs) AS n").fetchone()
     return int(row["n"] if row else 0)
+
+
+def _plugin_blob_dir(plugin):
+    data_path = str(plugin.get("data_path") or "")
+    if not data_path:
+        raise _PluginStorageError(500, "插件数据目录未就绪")
+    path = os.path.join(data_path, _PLUGIN_BLOB_DIRNAME)
+    real = os.path.realpath(path)
+    if os.path.islink(path) or real != path:
+        raise _PluginStorageError(500, "插件 blob 目录不可用")
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        os.chmod(path, 0o700)
+    except OSError:
+        raise _PluginStorageError(500, "插件 blob 目录不可写")
+    return path
+
+
+def _plugin_blob_type(raw):
+    text = str(raw or "").split(";", 1)[0].strip().lower()
+    return text if _PLUGIN_BLOB_TYPE_RE.match(text) else "application/octet-stream"
+
+
+def _plugin_blob_refs(conn):
+    refs = set()
+    try:
+        rows = conn.execute("SELECT value FROM kv").fetchall()
+    except sqlite3.Error:
+        return refs
+    for row in rows:
+        try:
+            value = json.loads(bytes(row["value"]).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        stack = [value]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, dict):
+                ref = item.get("__peek_blob_ref__")
+                if isinstance(ref, dict):
+                    bid = ref.get("id")
+                    if isinstance(bid, str):
+                        refs.add(bid)
+                stack.extend(item.values())
+            elif isinstance(item, list):
+                stack.extend(item)
+    return refs
+
+
+def _plugin_blob_gc(conn, plugin):
+    """删掉不再被 kv 引用且超过宽限期的 blob；失败静默（下次再清）。"""
+    try:
+        blob_dir = _plugin_blob_dir(plugin)
+    except _PluginStorageError:
+        return
+    try:
+        refs = _plugin_blob_refs(conn)
+        now = time.time()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            rows = conn.execute("SELECT id,created_at FROM blobs").fetchall()
+            for row in rows:
+                bid = str(row["id"])
+                if bid in refs or now - float(row["created_at"]) < _PLUGIN_BLOB_GC_AGE:
+                    continue
+                conn.execute("DELETE FROM blobs WHERE id=?", (bid,))
+                try:
+                    os.unlink(os.path.join(blob_dir, bid))
+                except OSError:
+                    pass
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+    except (sqlite3.Error, OSError, ValueError):
+        pass
 
 
 def _plugin_storage_apply(conn, ops, quota, entry_max):
@@ -8299,8 +8711,9 @@ def _plugin_storage_apply(conn, ops, quota, entry_max):
         raise _PluginStorageError(400, "ops 必须是非空数组", "bad_request")
     if len(ops) > _PLUGIN_STORAGE_BATCH_MAX:
         raise _PluginStorageError(413, "batch 条目过多", "batch_too_large")
-    used = _plugin_storage_used(conn)
     conn.execute("BEGIN IMMEDIATE")
+    # 先取写锁再读 used，避免并发写用旧快照越过配额。
+    used = _plugin_storage_used(conn)
     try:
         for op in ops:
             if not isinstance(op, dict):
@@ -8315,10 +8728,11 @@ def _plugin_storage_apply(conn, ops, quota, entry_max):
                 if len(raw) > entry_max:
                     raise _PluginStorageError(413, "单条数据过大", "too_large")
                 row = conn.execute(
-                    "SELECT LENGTH(value) AS n FROM kv WHERE store=? AND key=?",
+                    "SELECT LENGTH(CAST(key AS BLOB))+LENGTH(value) AS n FROM kv WHERE store=? AND key=?",
                     (store, key)).fetchone()
                 old = int(row["n"]) if row else 0
-                delta = len(raw) - old
+                new_len = len(key.encode("utf-8")) + len(raw)
+                delta = new_len - old
                 if delta > 0 and used + delta > quota:
                     raise _PluginStorageError(413, "插件存储配额已满", "quota")
                 conn.execute(
@@ -8328,7 +8742,7 @@ def _plugin_storage_apply(conn, ops, quota, entry_max):
             elif name == "delete":
                 key = _plugin_storage_text(op.get("key"), "key", _PLUGIN_KEY_MAX)
                 row = conn.execute(
-                    "SELECT LENGTH(value) AS n FROM kv WHERE store=? AND key=?",
+                    "SELECT LENGTH(CAST(key AS BLOB))+LENGTH(value) AS n FROM kv WHERE store=? AND key=?",
                     (store, key)).fetchone()
                 if row:
                     conn.execute("DELETE FROM kv WHERE store=? AND key=?",
@@ -8336,8 +8750,8 @@ def _plugin_storage_apply(conn, ops, quota, entry_max):
                     used -= int(row["n"])
             elif name == "clear":
                 row = conn.execute(
-                    "SELECT COALESCE(SUM(LENGTH(value)), 0) AS n FROM kv WHERE store=?",
-                    (store,)).fetchone()
+                    "SELECT COALESCE(SUM(LENGTH(CAST(key AS BLOB))+LENGTH(value)), 0) AS n "
+                    "FROM kv WHERE store=?", (store,)).fetchone()
                 conn.execute("DELETE FROM kv WHERE store=?", (store,))
                 used -= int(row["n"] if row else 0)
             else:
@@ -8357,6 +8771,189 @@ class _ServiceHandler(_PreviewHandler):
     def _session(self, base):
         token = _auth_cookie_value(self, _SERVICE_SESSION_COOKIE)
         return _auth_get_session(base.get("data_dir", ""), token)
+
+    def _handle_plugin_launch(self, path, st):
+        """登录态取插件的新鲜 launch URL（1h TTL，不延长会话）。"""
+        prefix, suffix = "/api/plugins/", "/launch"
+        pid = _unquote(path[len(prefix):-len(suffix)])
+        if not pid or "/" in pid:
+            self._send_json({"success": False, "error": "插件不存在"}, status=404)
+            return
+        plugin = next((p for p in (st.get("plugins") or [])
+                       if p.get("id") == pid), None)
+        if (not plugin or plugin.get("origin_kind") != "path"
+                or not plugin.get("available")):
+            self._send_json({"success": False, "error": "插件不存在"}, status=404)
+            return
+        token = _plugin_path_token(st.get("pv_secret"), pid)
+        try:
+            expires = int(token.split(".", 1)[0]) if token else 0
+        except ValueError:
+            expires = 0
+        if not token or not expires:
+            self._send_json({"success": False, "error": "启动凭据不可用"}, status=500)
+            return
+        self._send_json({"success": True, "url": "/apps/%s/%s/" % (pid, token),
+                         "expires": expires})
+
+    def _handle_plugin_blob_put(self, st):
+        """插件大附件流式上传；写入 data/blobs/<id>，计入配额。"""
+        path = self.path.split("?", 1)[0]
+        prefix, suffix = "/api/plugins/", "/blob"
+        pid = _unquote(path[len(prefix):-len(suffix)])
+        if not pid or "/" in pid:
+            self._send_json({"success": False, "error": "插件不存在"}, status=404)
+            return
+        plugin = next((p for p in (st.get("plugins") or [])
+                       if p.get("id") == pid), None)
+        if (not plugin or plugin.get("origin_kind") != "path"
+                or not plugin.get("available")):
+            self._send_json({"success": False, "error": "插件不存在"}, status=404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "") or 0)
+        except (TypeError, ValueError):
+            self._send_json({"success": False, "error": "Content-Length 无效"},
+                            status=400)
+            return
+        if length <= 0:
+            self._send_json({"success": False, "error": "缺少 Content-Length"},
+                            status=411)
+            return
+        quota = int(st.get("plugin_quota") or _PLUGIN_STORAGE_QUOTA_DEFAULT)
+        if length > quota:
+            self._send_json({"success": False, "error": "插件存储配额已满",
+                             "code": "quota"}, status=413)
+            return
+        tmp = final = marker = None
+        try:
+            blob_dir = _plugin_blob_dir(plugin)
+            free = _upload_free_bytes(blob_dir)
+            if free is not None and free < length + _UPLOAD_FREE_MARGIN:
+                raise _PluginStorageError(507, "磁盘空间不足", "no_space")
+            fd, tmp = _temp_file(blob_dir, "blob")
+            marker = tmp
+            remaining = length
+            read_chunk = getattr(self.rfile, "read1", None) or self.rfile.read
+            with os.fdopen(fd, "wb") as out:
+                while remaining > 0:
+                    chunk = read_chunk(min(64 * 1024, remaining))
+                    if not chunk:
+                        raise _PluginStorageError(400, "上传中断", "bad_request")
+                    out.write(chunk)
+                    remaining -= len(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            type_ = _plugin_blob_type(self.headers.get("Content-Type"))
+            conn = _plugin_storage_open(plugin)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                used = _plugin_storage_used(conn)
+                if used + length > quota:
+                    conn.rollback()
+                    raise _PluginStorageError(413, "插件存储配额已满", "quota")
+                blob_id = ""
+                for _attempt in range(5):
+                    candidate = secrets.token_urlsafe(18)
+                    if not os.path.lexists(os.path.join(blob_dir, candidate)):
+                        blob_id = candidate
+                        break
+                if not blob_id:
+                    conn.rollback()
+                    raise _PluginStorageError(500, "无法生成 blob id", "storage_error")
+                final = os.path.join(blob_dir, blob_id)
+                os.replace(tmp, final)
+                tmp = None
+                conn.execute(
+                    "INSERT INTO blobs(id,size,type,created_at) VALUES(?,?,?,?)",
+                    (blob_id, length, type_, time.time()))
+                conn.commit()
+            except BaseException:
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+                raise
+            finally:
+                conn.close()
+            final = None
+            _auth_audit(st.get("data_dir") or "", "plugin_storage_blob",
+                        plugin=pid, size=length)
+            self._send_json({"success": True, "id": blob_id, "size": length,
+                             "type": type_})
+        except _PluginStorageError as exc:
+            self._send_json({"success": False, "error": exc.message,
+                             "code": exc.code}, status=exc.status)
+        except OSError:
+            self._send_json({"success": False, "error": "写入失败，请检查磁盘空间",
+                             "code": "no_space"}, status=507)
+        finally:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            if final:
+                try:
+                    os.unlink(final)
+                except OSError:
+                    pass
+            if marker:
+                _temp_unmark(marker)
+
+    def _handle_plugin_blob_get(self, st, path):
+        """登录态读回插件 blob；只按 id 查表，不接受路径。"""
+        rest = path[len("/api/plugins/"):]
+        pid, sep, blob_id = rest.partition("/blob/")
+        pid = _unquote(pid)
+        blob_id = _unquote(blob_id)
+        if not sep or not pid or not _PLUGIN_ID_RE.match(pid) \
+                or not _PLUGIN_BLOB_ID_RE.match(blob_id):
+            self.send_error(404)
+            return
+        plugin = next((p for p in (st.get("plugins") or [])
+                       if p.get("id") == pid), None)
+        if (not plugin or plugin.get("origin_kind") != "path"
+                or not plugin.get("available")):
+            self.send_error(404)
+            return
+        try:
+            conn = _plugin_storage_open(plugin)
+            try:
+                row = conn.execute(
+                    "SELECT size,type FROM blobs WHERE id=?", (blob_id,)).fetchone()
+            finally:
+                conn.close()
+        except _PluginStorageError:
+            self.send_error(500)
+            return
+        if row is None:
+            self.send_error(404)
+            return
+        try:
+            blob_dir = _plugin_blob_dir(plugin)
+            target = os.path.join(blob_dir, blob_id)
+            if os.path.islink(target) or not os.path.isfile(target):
+                self.send_error(404)
+                return
+            fh = open(target, "rb")
+        except (OSError, _PluginStorageError):
+            self.send_error(404)
+            return
+        size = int(row["size"])
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", str(row["type"]))
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Disposition", "attachment; filename=\"blob\"")
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
+            self.end_headers()
+            if self.command != "HEAD":
+                shutil.copyfileobj(fh, self.wfile, 64 * 1024)
+        finally:
+            fh.close()
 
     def _handle_plugin_storage(self, st):
         """A2 插件服务端存储；只由主壳 bridge 以登录态同源调用。"""
@@ -8403,21 +9000,56 @@ class _ServiceHandler(_PreviewHandler):
             elif op == "getAll":
                 store = _plugin_storage_text(data.get("store"), "store", 64,
                                              _PLUGIN_STORE_RE)
-                rows = conn.execute(
-                    "SELECT value FROM kv WHERE store=? ORDER BY key",
-                    (store,)).fetchall()
-                payload = {"success": True,
-                           "values": [json.loads(bytes(r["value"]).decode("utf-8"))
-                                      for r in rows]}
+                limit_raw = data.get("limit")
+                if limit_raw is not None:
+                    try:
+                        limit = int(limit_raw)
+                    except (TypeError, ValueError):
+                        raise _PluginStorageError(400, "limit 无效", "bad_request")
+                    if limit < 1 or limit > _PLUGIN_GETALL_PAGE_ROWS:
+                        raise _PluginStorageError(400, "limit 超出范围", "bad_request")
+                    cursor = data.get("cursor") or ""
+                    if not isinstance(cursor, str) or len(cursor) > _PLUGIN_KEY_MAX:
+                        raise _PluginStorageError(400, "cursor 无效", "bad_request")
+                    rows = conn.execute(
+                        "SELECT key,value FROM kv WHERE store=? AND key>? "
+                        "ORDER BY key LIMIT ?", (store, cursor, limit + 1)).fetchall()
+                    values, used = [], 0
+                    for row in rows:
+                        raw = bytes(row["value"])
+                        if values and used + len(raw) > _PLUGIN_GETALL_PAGE_MAX:
+                            break
+                        values.append(json.loads(raw.decode("utf-8")))
+                        used += len(raw)
+                        if len(values) >= limit:
+                            break
+                    has_more = len(rows) > len(values)
+                    payload = {"success": True, "values": values,
+                               "next": rows[len(values) - 1]["key"] if has_more else ""}
+                else:
+                    total = conn.execute(
+                        "SELECT COALESCE(SUM(LENGTH(value)), 0) AS n FROM kv WHERE store=?",
+                        (store,)).fetchone()
+                    if int(total["n"] if total else 0) > _PLUGIN_GETALL_MAX:
+                        raise _PluginStorageError(
+                            413, "getAll 结果过大，请减少数据或改用分页接口", "too_large")
+                    rows = conn.execute(
+                        "SELECT value FROM kv WHERE store=? ORDER BY key",
+                        (store,)).fetchall()
+                    payload = {"success": True,
+                               "values": [json.loads(bytes(r["value"]).decode("utf-8"))
+                                          for r in rows]}
             elif op in ("put", "delete", "clear"):
                 _plugin_storage_apply(conn, [dict(data)], quota,
                                       _PLUGIN_STORAGE_ENTRY_MAX)
+                _plugin_blob_gc(conn, plugin)
                 payload = {"success": True}
                 _auth_audit(st.get("data_dir"), "plugin_storage",
                             plugin=pid, op=op)
             elif op == "batch":
                 count = _plugin_storage_apply(conn, data.get("ops"), quota,
                                               _PLUGIN_STORAGE_ENTRY_MAX)
+                _plugin_blob_gc(conn, plugin)
                 payload = {"success": True, "count": count}
                 _auth_audit(st.get("data_dir"), "plugin_storage",
                             plugin=pid, op="batch", count=count)
@@ -8743,14 +9375,10 @@ class _ServiceHandler(_PreviewHandler):
 
     def _handle_login_post(self, base):
         try:
-            length = int(self.headers.get("Content-Length", 0) or 0)
-            if length > 8192:
-                self.send_error(413)
-                return
-            raw = self.rfile.read(length) if length else b""
+            raw = self._read_body(8192, allow_empty=True)
             form = _parse_qs(raw.decode("utf-8", "replace"))
-        except (ValueError, OSError):
-            self.send_error(400)
+        except _BodyError as exc:
+            self.send_error(exc.status)
             return
         auth = base.get("auth") or {}
         ip = _client_ip(self, auth)
@@ -9674,6 +10302,7 @@ class _ServiceHandler(_PreviewHandler):
                 fail("链接已过期或已撤销", 410)
                 return
             name, final = _share_recv_publish(tmp, target, original)
+            _temp_unmark(tmp)
             tmp = None
             try:
                 recv_files, recv_bytes, recv_cap = _share_recv_add(
@@ -9708,6 +10337,7 @@ class _ServiceHandler(_PreviewHandler):
                     os.unlink(tmp)
                 except OSError:
                     pass
+                _temp_unmark(tmp)
             if final:
                 try:
                     os.unlink(final)
@@ -9735,9 +10365,25 @@ class _ServiceHandler(_PreviewHandler):
 
 
     def _handle_share_edit(self, base, share, ordv):
-        """接收方保存一次编辑；每文件每轮一次，覆盖前留 revision。"""
+        """分享编辑；读完 body 复查 active，锁内做轮次/预算/备份/写盘。"""
         if not self._share_action_ok():
             return
+        try:
+            data = self._read_json(limit=_EDIT_MAX_BYTES * 2 + 8192)
+        except _FsError as exc:
+            self._send_json({"success": False, "error": exc.message}, status=exc.status)
+            return
+        data_dir = base.get("data_dir") or ""
+        fresh = _share_lookup(data_dir, share["token"])
+        if not _share_active(fresh):
+            self._send_json({"success": False, "error": "链接已过期或已撤销"},
+                            status=410)
+            return
+        with _SHARE_EDIT_LOCK:
+            return self._share_edit_locked(base, fresh, ordv, data)
+
+    def _share_edit_locked(self, base, share, ordv, data):
+        """调用方持 _SHARE_EDIT_LOCK；share 必须是刚复查过的 fresh 行。"""
         data_dir = base.get("data_dir") or ""
         edit_limit = int(share.get("edit_limit") or 0)
         edit_round = int(share.get("edit_round") or 0)
@@ -9745,14 +10391,12 @@ class _ServiceHandler(_PreviewHandler):
                 and edit_limit > 0 and 0 < edit_round <= edit_limit):
             self._send_json({"success": False, "error": "该分享未开放编辑"}, status=403)
             return
-        try:
-            data = self._read_json(limit=_EDIT_MAX_BYTES * 2 + 8192)
-        except _FsError as exc:
-            self._send_json({"success": False, "error": exc.message}, status=exc.status)
-            return
         content = data.get("content")
         editor = "anonymous"
-        mt = data.get("mt")
+        mt, mt_error = _share_mt(data.get("mt"))
+        if mt_error:
+            self._send_json({"success": False, "error": mt_error}, status=400)
+            return
         if not isinstance(content, str):
             self._send_json({"success": False, "error": "content 必须是字符串"}, status=400)
             return
@@ -9777,7 +10421,7 @@ class _ServiceHandler(_PreviewHandler):
         if os.path.splitext(path)[1].lower() not in _SHARE_EDIT_EXTS:
             self._send_json({"success": False, "error": "该类型不支持编辑"}, status=400)
             return
-        if int(item.get("used_round") or 0) >= int(share.get("edit_round") or 0):
+        if int(item.get("used_round") or 0) >= edit_round:
             self._send_json({"success": False, "error": "本轮编辑已使用，等待分享者重新开放"},
                             status=403)
             return
@@ -9798,7 +10442,7 @@ class _ServiceHandler(_PreviewHandler):
         except OSError:
             self.send_error(404)
             return
-        if abs(cur_mt - float(mt if mt is not None else cur_mt)) > 0.001:
+        if mt is not None and abs(cur_mt - mt) > 0.001:
             self._send_json({"success": False, "error": "文件已被修改，请刷新后重试"},
                             status=409)
             return
@@ -9834,6 +10478,7 @@ class _ServiceHandler(_PreviewHandler):
         rev_dir = _share_revision_dir(data_dir, int(share["id"]))
         fname = "%d-%s" % (int(time.time() * 1000), secrets.token_hex(6))
         rev_path = os.path.join(rev_dir, fname)
+        revision_id = 0
         try:
             os.makedirs(rev_dir, mode=0o700, exist_ok=True)
             fd = os.open(rev_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -9843,14 +10488,15 @@ class _ServiceHandler(_PreviewHandler):
                 os.close(fd)
             conn = _auth_connect(data_dir)
             try:
-                conn.execute(
+                cur = conn.execute(
                     "INSERT INTO share_revisions(share_id,ord,name,share_label,"
                     "root_alias,root_hash,rel,editor,size,round,kind,file,created_at)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (int(share["id"]), ordv, item.get("name") or os.path.basename(path),
                      "share #%d" % int(share["id"]), item.get("root_alias") or "",
                      item.get("root_hash") or "", item.get("rel") or "", editor, len(raw),
-                     int(share.get("edit_round") or 0), "pre_save", fname, time.time()))
+                     edit_round, "pre_save", fname, time.time()))
+                revision_id = int(cur.lastrowid or 0)
                 conn.commit()
             finally:
                 conn.close()
@@ -9868,6 +10514,7 @@ class _ServiceHandler(_PreviewHandler):
             res = _fs_edit(edit_st, str(ordv), content,
                            mt if mt is not None else cur_mt)
         except _FsError as exc:
+            _share_revision_drop(data_dir, revision_id, rev_path)
             self._send_json({"success": False, "error": exc.message}, status=exc.status)
             return
         try:
@@ -9875,40 +10522,50 @@ class _ServiceHandler(_PreviewHandler):
             try:
                 conn.execute(
                     "UPDATE share_items SET used_round=?, size=? WHERE share_id=? AND ord=?",
-                    (int(share.get("edit_round") or 0), int(res["s"]),
-                     int(share["id"]), ordv))
+                    (edit_round, int(res["s"]), int(share["id"]), ordv))
                 conn.commit()
             finally:
                 conn.close()
         except sqlite3.Error:
             pass
         _auth_audit(data_dir, "share_edit", share_id=int(share["id"]), ord=ordv,
-                    editor=editor, bytes=int(res["s"]),
-                    round=int(share.get("edit_round") or 0),
+                    editor=editor, bytes=int(res["s"]), round=edit_round,
                     ip=_client_ip(self, base.get("auth") or {}))
         self._send_json({"success": True, "s": res["s"], "mt": res["mt"],
-                         "used_round": int(share.get("edit_round") or 0),
+                         "used_round": edit_round,
                          "history_bytes": _share_history_bytes(data_dir, share["id"])})
 
     def _handle_share_task(self, base, share, ordv):
-        """分享页 md 任务框勾选——只允许单标记翻转、不耗轮、不留 revision。"""
+        """分享页 md 任务勾选；body 后复查 active，锁内翻转。"""
         if not self._share_action_ok():
-            return
-        if not (share.get("allow_edit") and share.get("edit_open")
-                and int(share.get("edit_limit") or 0) > 0):
-            self._send_json({"success": False, "error": "该分享未开放编辑"}, status=403)
             return
         try:
             data = self._read_json(limit=_SHARE_TASK_MAX * 2 + 8192)
         except _FsError as exc:
-            self._send_json({"success": False, "error": exc.message},
-                            status=exc.status)
+            self._send_json({"success": False, "error": exc.message}, status=exc.status)
+            return
+        data_dir = base.get("data_dir") or ""
+        fresh = _share_lookup(data_dir, share["token"])
+        if not _share_active(fresh):
+            self._send_json({"success": False, "error": "链接已过期或已撤销"},
+                            status=410)
+            return
+        with _SHARE_EDIT_LOCK:
+            return self._share_task_locked(base, fresh, ordv, data)
+
+    def _share_task_locked(self, base, share, ordv, data):
+        if not (share.get("allow_edit") and share.get("edit_open")
+                and int(share.get("edit_limit") or 0) > 0):
+            self._send_json({"success": False, "error": "该分享未开放编辑"}, status=403)
             return
         content = data.get("content")
-        mt = data.get("mt")
         if not isinstance(content, str):
             self._send_json({"success": False, "error": "content 必须是字符串"},
                             status=400)
+            return
+        mt, mt_error = _share_mt(data.get("mt"))
+        if mt_error:
+            self._send_json({"success": False, "error": mt_error}, status=400)
             return
         data_dir = base.get("data_dir") or ""
         try:
@@ -9948,7 +10605,7 @@ class _ServiceHandler(_PreviewHandler):
         except OSError:
             self.send_error(404)
             return
-        if abs(cur_mt - float(mt if mt is not None else cur_mt)) > 0.001:
+        if mt is not None and abs(cur_mt - mt) > 0.001:
             self._send_json({"success": False, "error": "文件已被修改，请刷新后重试"},
                             status=409)
             return
@@ -10396,10 +11053,17 @@ class _ServiceHandler(_PreviewHandler):
             self._send_json({"success": False, "error": "编辑历史预算已满",
                              "code": "backup_full"}, status=409)
             return
+        # /先解码再备份；非法版本不产生 pre_restore。
+        try:
+            text = restore_raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            self._send_json({"success": False, "error": "版本不是 UTF-8"}, status=400)
+            return
         # 先备份当前内容，保证 restore 也可回滚。
         rev_dir = _share_revision_dir(data_dir, row["share_id"])
         fname = "%d-%s" % (int(time.time() * 1000), secrets.token_hex(6))
         backup_path = os.path.join(rev_dir, fname)
+        backup_id = 0
         try:
             os.makedirs(rev_dir, mode=0o700, exist_ok=True)
             fd = os.open(backup_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -10409,7 +11073,7 @@ class _ServiceHandler(_PreviewHandler):
                 os.close(fd)
             conn = _auth_connect(data_dir)
             try:
-                conn.execute(
+                cur = conn.execute(
                     "INSERT INTO share_revisions(share_id,ord,name,share_label,"
                     "root_alias,root_hash,rel,editor,size,round,kind,file,created_at)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -10417,6 +11081,7 @@ class _ServiceHandler(_PreviewHandler):
                      row.get("root_alias") or "", row.get("root_hash") or "",
                      row.get("rel") or "", "owner",
                      len(current_raw), 0, "pre_restore", fname, time.time()))
+                backup_id = int(cur.lastrowid or 0)
                 conn.commit()
             finally:
                 conn.close()
@@ -10427,17 +11092,13 @@ class _ServiceHandler(_PreviewHandler):
                 pass
             self._send_json({"success": False, "error": "备份失败，未恢复"}, status=500)
             return
-        try:
-            text = restore_raw.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            self._send_json({"success": False, "error": "版本不是 UTF-8"}, status=400)
-            return
         edit_st = {"files": {"restore": path},
                    "roots_real": st.get("roots_real") or [],
                    "root_read_only": st.get("root_read_only") or {}}
         try:
             res = _fs_edit(edit_st, "restore", text, cur_mt)
         except _FsError as exc:
+            _share_revision_drop(data_dir, backup_id, backup_path)
             self._send_json({"success": False, "error": exc.message}, status=exc.status)
             return
         try:
@@ -10585,7 +11246,7 @@ class _ServiceHandler(_PreviewHandler):
         rel_raw = (query.get("path") or [""])[0]
         parts = _upload_rel_parts(rel_raw) if rel_raw else None
         rel = "/".join(parts) if parts else ""
-        parent = _upload_parent(dirpath, parts[:-1], create=True) if parts else dirpath
+        parent = _upload_parent(st, dirpath, parts[:-1], create=True) if parts else dirpath
         free = _upload_free_bytes(parent)
         budget = max_bytes
         if free is not None:
@@ -10631,6 +11292,7 @@ class _ServiceHandler(_PreviewHandler):
                 os.unlink(tmp)
             except OSError:
                 pass
+            _temp_unmark(tmp)
         if skipped:
             _auth_audit(st.get("data_dir"), "upload_skip", username=st.get("username"),
                         name=original_name, size=size,
@@ -10658,15 +11320,11 @@ class _ServiceHandler(_PreviewHandler):
         csrf = self.headers.get("X-CSRF-Token", "")
         if not csrf:
             try:
-                length = int(self.headers.get("Content-Length", 0) or 0)
-                if length > 4096:
-                    self.send_error(413)
-                    return
-                raw = self.rfile.read(length) if length else b""
+                raw = self._read_body(4096, allow_empty=True)
                 form = _parse_qs(raw.decode("utf-8", "replace"))
                 csrf = (form.get("csrf") or [""])[0]
-            except (ValueError, OSError):
-                self.send_error(400)
+            except _BodyError as exc:
+                self.send_error(exc.status)
                 return
         expected = st.get("csrf") or ""
         if not csrf or not expected or not hmac.compare_digest(csrf, expected):
@@ -10779,6 +11437,32 @@ class _ServiceHandler(_PreviewHandler):
         is_doc = is_html or ctype.split(";", 1)[0].strip().lower() in (
             "image/svg+xml", "application/xhtml+xml",
             "application/xml", "text/xml")
+        # HTML 文档注入 launch 握手脚本（带 nonce，读 iframe URL 的
+        # peek-launch）。第三方文档被导航进 iframe 后拿不到该 nonce，不能接管 bridge；
+        # 插件磁盘资产不改，只改本次响应。超过 4 MiB 的 HTML 跳过注入。
+        body = None
+        inject_nonce = ""
+        if is_html and size <= _PLUGIN_INLINE_MAX:
+            try:
+                body = fh.read()
+            except OSError:
+                body = None
+            if body is not None:
+                inject_nonce = _csp_nonce()
+                script = (
+                    '<script nonce="%s">(function(){try{'
+                    'var m=location.search.match(/[?&]peek-launch=([^&]+)/);'
+                    'if(!m)return;window.addEventListener("load",function(){'
+                    'window.parent.postMessage({peek:1,kind:"hello",'
+                    'launch:decodeURIComponent(m[1])},"*");});}catch(e){}})();'
+                    '</script>' % inject_nonce)
+                marker = b"</head>"
+                idx = body.lower().find(marker)
+                if idx >= 0:
+                    body = body[:idx] + script.encode("utf-8") + body[idx:]
+                else:
+                    body = script.encode("utf-8") + body
+                size = len(body)
         try:
             self.send_response(200)
             self.send_header("Content-Type", ctype)
@@ -10794,10 +11478,14 @@ class _ServiceHandler(_PreviewHandler):
             self.send_header("Vary", "Origin")
             if is_doc:
                 self.send_header("Content-Security-Policy",
-                                 _plugin_path_csp(plugin, html=True))
+                                 _plugin_path_csp(plugin, html=True,
+                                                  nonce=inject_nonce or None))
             self.end_headers()
             if self.command != "HEAD":
-                shutil.copyfileobj(fh, self.wfile, 64 * 1024)
+                if body is not None:
+                    self.wfile.write(body)
+                else:
+                    shutil.copyfileobj(fh, self.wfile, 64 * 1024)
         finally:
             fh.close()
         return True
@@ -10844,6 +11532,13 @@ class _ServiceHandler(_PreviewHandler):
         st["csrf"] = session["csrf"]
         st["username"] = session["username"]
         self._request_state = st
+        # 插件 launch URL 短 TTL；长开标签页/重开插件前取新鲜 token。
+        if path.startswith("/api/plugins/") and path.endswith("/launch"):
+            self._handle_plugin_launch(path, st)
+            return
+        if path.startswith("/api/plugins/") and "/blob/" in path:
+            self._handle_plugin_blob_get(st, path)
+            return
         if path.startswith("/share/qr/"):
             # 链接二维码，按 share id 取；URL 里不带 token/码。
             try:
@@ -10925,6 +11620,9 @@ class _ServiceHandler(_PreviewHandler):
             return
         if path != "/zip" and not self._csrf_ok(st):
             self.send_error(403)
+            return
+        if path.startswith("/api/plugins/") and path.endswith("/blob"):
+            self._handle_plugin_blob_put(st)
             return
         if path.startswith("/api/plugins/") and path.endswith("/storage"):
             self._handle_plugin_storage(st)
@@ -11016,6 +11714,9 @@ class _ServiceHandler(_PreviewHandler):
         line = re.sub(r"/pv/\d+\.[^/\s\"']+", "/pv/<redacted>", line)
         line = re.sub(r"/apps/([^/\s\"']+)/\d+\.[A-Za-z0-9_-]+",
                       r"/apps/\1/<redacted>", line)
+        # blob id 也是插件私有数据的地址，日志里不落明文。
+        line = re.sub(r"/api/plugins/([^/\s\"']+)/blob/[A-Za-z0-9_-]+",
+                      r"/api/plugins/\1/blob/<redacted>", line)
         print("[http] %s" % line, file=sys.stderr, flush=True)
 
 
@@ -11209,6 +11910,13 @@ def _load_plugins(plugins_dir):
             print("[plugins] 跳过 %s：assets 目录不存在" % name,
                   file=sys.stderr, flush=True)
             continue
+        # data 与 assets 不能重叠，否则 storage.sqlite3 会经 /apps 变成可下载资产。
+        if (data_path == assets_path
+                or data_path.startswith(assets_path + os.sep)
+                or assets_path.startswith(data_path + os.sep)):
+            print("[plugins] 跳过 %s：data 与 assets 不能重叠" % name,
+                  file=sys.stderr, flush=True)
+            continue
         entry_path = os.path.join(assets_path, *entry.split("/"))
         if os.path.islink(entry_path) or not os.path.isfile(entry_path):
             print("[plugins] 跳过 %s：entry 文件不存在" % name,
@@ -11243,6 +11951,11 @@ def _resolve_plugins(plugins, secret=None):
     for p in plugins or []:
         if not p.get("available"):
             continue
+        token = _plugin_path_token(secret, p["id"])
+        try:
+            expires = int(token.split(".", 1)[0]) if token else 0
+        except ValueError:
+            expires = 0
         out.append({
             "id": p["id"],
             "title": p["title"],
@@ -11251,8 +11964,8 @@ def _resolve_plugins(plugins, secret=None):
             "group": p.get("group") or "plugins",
             "order": p.get("order") or 100,
             "capabilities": list(p.get("capabilities") or []),
-            "url": "/apps/%s/%s/" % (
-                p["id"], _plugin_path_token(secret, p["id"])),
+            "url": "/apps/%s/%s/" % (p["id"], token),
+            "expires": expires,
             "origin": "",
             "origin_kind": "path",
         })
@@ -11317,18 +12030,62 @@ def _plugin_401_csp(nonce):
             "form-action 'none'; base-uri 'none'" % nonce)
 
 
-def _plugin_path_csp(plugin, html=False):
-    """同源 path 插件响应 CSP；HTML 额外 sandbox，不能带 allow-same-origin。"""
-    network = " ".join(plugin.get("network") or []) or "'none'"
-    csp = ("default-src 'none'; script-src 'self'; "
+def _plugin_path_csp(plugin, html=False, nonce=None):
+    """同源 path 插件响应 CSP；HTML 额外 sandbox，不能带 allow-same-origin。
+
+    `img-src` 只放行 `'self' data: blob:` 与 manifest 的 `network` origins，
+    **不能**写裸 `https:`——否则 `<img>`/CSS 背景可绕过 network 白名单做信标外带。
+    `nonce` 只用于  注入的 launch 握手脚本。
+    """
+    origins = list(plugin.get("network") or [])
+    network = " ".join(origins) or "'none'"
+    img_src = "'self' data: blob:" + ((" " + " ".join(origins)) if origins else "")
+    script_src = "script-src 'self'" + ((" 'nonce-%s'" % nonce) if nonce else "")
+    csp = ("default-src 'none'; %s; "
            "style-src 'self' 'unsafe-inline'; "
-           "img-src 'self' data: blob: https:; font-src 'self' data:; "
+           "img-src %s; font-src 'self' data:; "
            "media-src 'self' blob:; connect-src %s; "
            "worker-src 'self' blob:; frame-src 'none'; object-src 'none'; "
-           "base-uri 'none'; form-action 'none'; frame-ancestors 'self'" % network)
+           "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+           % (script_src, img_src, network))
     if html:
         csp += "; sandbox allow-scripts allow-forms allow-downloads allow-popups"
     return csp
+
+
+class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """有界连接槽的 ThreadingHTTPServer。
+
+    `ThreadingMixIn` 每 accept 一个连接就起一个线程；`timeout` 只能让单连接在
+    60s 空闲后断开，挡不住“同时开 N 条连接保持慢发”的匿名耗尽。这里用
+    `BoundedSemaphore` 限制同时处理的连接数，满时直接 503 + close，不进入排队。
+    """
+
+    def __init__(self, addr, handler, max_connections=_SERVICE_MAX_CONNECTIONS):
+        self.max_connections = max(1, int(max_connections))
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(addr, handler)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
+                                b"Connection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 class _ServiceServer:
@@ -11336,7 +12093,8 @@ class _ServiceServer:
     """常驻 HTTP 服务：绑定、线程、关闭；状态只活在内存，重启后重建。"""
 
     def __init__(self, roots, host, port, data_dir, auth, upload=None, trash=None,
-                 name="", hosting=None, plugins_dir=None, plugin_quota=None):
+                 name="", hosting=None, plugins_dir=None, plugin_quota=None,
+                 protected_paths=None):
         self.roots = roots
         self.host = host
         self.port = port
@@ -11347,11 +12105,18 @@ class _ServiceServer:
         # 避免未显式传 config 的构造路径静默启用 30 天硬删。
         self.trash = trash or {"retention_days": 0}
         self.hosting = hosting or {"public_base": ""}
+        self.plugins_dir = plugins_dir or os.path.join(data_dir, "plugins")
+        # 服务自身数据/插件目录永远不发布、不写；config 目录由调用方补。
+        protected = list(protected_paths or [])
+        protected.extend([data_dir, self.plugins_dir])
         # 上次进程被杀/重启可能留下大临时文件；启动时先清顶层遗留。
         stale = _cleanup_stale_temps([root["path"] for root in roots])
         if stale:
             print("[run] 清理遗留临时文件 %d 个" % stale, file=sys.stderr, flush=True)
-        self.state = _service_state(roots)
+        # 子目录里的带标记遗留有界后台清理；不阻塞启动。
+        threading.Thread(target=_cleanup_stale_temps_bg,
+                         args=([root["path"] for root in roots],), daemon=True).start()
+        self.state = _service_state(roots, protected_paths=protected)
         self.state["name"] = name
         self.state["pv_secret"] = secrets.token_bytes(32)
         # 分享解锁签名密钥持久化；启动时顺手清掉超过保留期的旧分享。
@@ -11362,7 +12127,6 @@ class _ServiceServer:
         self.state["trash"] = self.trash
         self.state["hosting_public_base"] = (self.hosting or {}).get("public_base", "")
         # app 插件清单只在启动时读取；新增/修改后重启生效。
-        self.plugins_dir = plugins_dir or os.path.join(data_dir, "plugins")
         self.plugins = _load_plugins(self.plugins_dir)
         self.state["plugins"] = self.plugins
         self.state["plugin_quota"] = int(plugin_quota or _PLUGIN_STORAGE_QUOTA_DEFAULT)
@@ -11391,7 +12155,9 @@ class _ServiceServer:
 
     def start(self):
         try:
-            httpd = http.server.ThreadingHTTPServer((self.host, self.port), _ServiceHandler)
+            httpd = _BoundedThreadingHTTPServer(
+                (self.host, self.port), _ServiceHandler,
+                max_connections=_SERVICE_MAX_CONNECTIONS)
         except OSError as e:
             raise ValueError(_bind_error_detail(self.host, self.port, e))
         httpd.daemon_threads = True
@@ -11474,6 +12240,31 @@ def run_service(allow, host=None, port=None, data_dir=None, allow_root_user=Fals
         except (TypeError, ValueError):
             pass
     _ensure_dir_700(data_dir)
+    # 允许根可以包含服务自身目录（尊重显式 --allow），但这些目录永远不发布、
+    # 不写；启动时把重叠与 home 根的风险说清楚，而不是替操作者硬性拒绝。
+    protected_paths = [data_dir, cfg_file if cfg_file else "", plugins_dir]
+    root_paths = [root["path"] for root in roots]
+    overlap = []
+    for raw in protected_paths:
+        if not raw:
+            continue
+        try:
+            real = os.path.realpath(raw)
+        except OSError:
+            continue
+        if _within_roots(real, root_paths) and real not in overlap:
+            overlap.append(real)
+    if overlap:
+        print("[WARN] 允许根包含服务自身数据/配置/插件目录（已隐藏且只读）：",
+              file=sys.stderr, flush=True)
+        for path in overlap:
+            print("  %s" % path, file=sys.stderr, flush=True)
+        print("  建议把 --allow 指向专用目录；服务只保护自身目录，不替用户判断其它文件。",
+              file=sys.stderr, flush=True)
+    home = os.path.realpath(os.path.expanduser("~"))
+    if home in root_paths:
+        print("[WARN] 允许根包含用户 home；开启 show_hidden 会列出 .ssh/.config 等"
+              "隐藏目录，请自行确认风险", file=sys.stderr, flush=True)
     # 上次记录的根若已被移除，其 .trash 不再被扫描；提示一次后更新记录。
     removed = _removed_roots(_load_seen_roots(data_dir),
                              [root["path"] for root in roots])
@@ -11509,7 +12300,8 @@ def run_service(allow, host=None, port=None, data_dir=None, allow_root_user=Fals
                   file=sys.stderr, flush=True)
         service = _ServiceServer(roots, bind_host, bind_port, data_dir, auth,
                                  upload, trash, name=name, hosting=hosting,
-                                 plugins_dir=plugins_dir, plugin_quota=plugin_quota)
+                                 plugins_dir=plugins_dir, plugin_quota=plugin_quota,
+                                 protected_paths=protected_paths)
         # 来源与 config 回退值随 state 下发；在 start() 前写入，避免首个请求读不到。
         service.state["trash_src"] = trash_src
         service.state["trash_cfg_days"] = trash_cfg_days

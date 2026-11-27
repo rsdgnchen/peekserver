@@ -293,6 +293,12 @@ v2 实现前不要假装可用。
   OS 签发的启动凭据，复制后在 TTL 内可用；这是能力，不是身份。
 - 不在 `/apps/` 下暴露 OS API；主站 API 仍要求 CSRF/Origin；插件 `connect-src`
   不含 `'self'`，不能直接 fetch OS API。
+- **launch 刷新**：`GET /api/plugins/<id>/launch`（登录态）返回新的
+  `{url, expires}`；主壳在 token 临近/已过期时先刷新再渲染 iframe。
+- **握手 nonce**：HTML 响应注入一个带 per-response nonce 的启动脚本，
+  读取 iframe URL 的 `peek-launch` 并在 load 后发 hello；主壳校验 `hello.launch`，
+  第三方文档被导航进 iframe 后拿不到 nonce，不能接管 bridge。插件磁盘资产不改；
+  >4 MiB 的 HTML 跳过注入。iframe 不授予 `microphone`。
 
 ### 4.4 生命周期
 
@@ -366,20 +372,36 @@ Content-Type: application/json; X-CSRF-Token: <主壳 CSRF>; Origin: <主站>
                                      -> {success:true, count:N}
 ```
 
+```text
+POST /api/plugins/<id>/blob          # 原始 body，Content-Length 必需
+  -> {success:true, id, size, type}
+GET  /api/plugins/<id>/blob/<blob_id>  # 登录态；流式返回，attachment
+```
+
 - **鉴权**：登录 session + CSRF + Origin；`<id>` 必须是已加载、`origin=path` 且
   `available` 的插件。插件自身 `connect-src` 不含 `'self'`，不能直接调用。
+- **分页**：`getAll` 支持 `limit`（1–200）+ `cursor`（上一页 `next` 的 key）；
+  单页字节硬顶 8 MiB。bridge 的 `getAll` 内部逐页拉取后拼接，插件侧接口不变；
+  无 `limit` 的旧调用保留 32 MiB 硬顶。
 - **存储**：每插件一个 `<plugins_root>/<id>/data/storage.sqlite3`，表
   `kv(store,key,value BLOB,updated_at)`；目录 0700、DB 0600；JSON 值以 UTF-8
-  存储，`getAll` 按 key 排序。
-- **Blob**：父页把 `Blob` 编码为 `{"__peek_blob__":{"type":...,"b64":...}}` 嵌入
-  JSON；读取时还原为 `Blob`。v1 不做独立 blob/分片，按编码后字节计配额；
-  值必须是 JSON 可序列化对象（`Date`/`Map`/`Set` 等会在序列化时退化，v1 不支持）。
+  存储，`getAll` 按 key 排序。`data` 与 `assets` 不能重叠（否则 DB 会经 `/apps`
+  成为可下载资产，加载时拒绝）。
+- **Blob（A2.1a）**：父页把 `Blob` 直传 `POST /api/plugins/<id>/blob`，值里只存
+  `{"__peek_blob_ref__":{"id","type","size"}}`；读取时按需 `GET .../blob/<id>` 还原为
+  `Blob`。单请求流式，绕开 16 MiB 单条/24 MiB 请求限制；没有分片/续传。
+  旧 `{"__peek_blob__":{...b64...}}` 仍可读但不自动迁移；值必须是 JSON 可序列化对象。
 - **限制**：`plugins.quota_bytes` 默认 1 GiB/插件；单条 value 16 MiB；请求体 24 MiB；
-  `batch` ≤1000 ops。超限返回 413 + `code=quota|too_large|batch_too_large`；
+  `batch` ≤1000 ops；配额按 `key+value` 字节 + blob `size` 计；无 `limit` 的
+  `getAll` 单次响应 ≤32 MiB（超限 413 `code=too_large`）。超限返回 413 +
+  `code=quota|too_large|batch_too_large`；
   `batch` 在单事务内执行，任一失败整体回滚。
 - **错误**：400 `bad_request`；404 插件不存在；413 配额/大小；500 `storage_error`；
   未登录 401、CSRF/Origin 403。
-- **审计/日志**：只记插件 id、op、结果/条数；不记 key/value，不写日志。
+- **审计/日志**：只记插件 id、op、结果/条数；不记 key/value/blob 内容，不写日志；
+  blob id 在访问日志里脱敏。
+- **Blob 边界**：blob 只落 `<plugins>/<id>/data/blobs/`，不经 `/apps`、`/h`、
+  `/s` 暴露；下载必须登录态；未被 kv 引用且超过 10 分钟宽限的 blob 由 GC 删除。
 - **明文**：v1 不做应用层加密（标准库无 AEAD），依赖 0700/0600 + OS 磁盘加密；
   API key 等敏感值仍由插件以明文经 bridge 读写。
 - **迁移**：A1 的浏览器 IndexedDB 数据不自动迁移；首次使用从空存储开始（插件自己的
@@ -470,7 +492,7 @@ API key 仍以明文落盘（0700/0600 + 磁盘加密），插件本身仍需拿
 default-src 'none';
 script-src 'self';
 style-src 'self' 'unsafe-inline';
-img-src 'self' data: blob:;
+img-src 'self' data: blob: <manifest network origins>;
 font-src 'self' data:;
 media-src 'self' blob:;
 connect-src <manifest network origins>;
@@ -490,6 +512,8 @@ frame-ancestors 'self';
 - `sandbox` 令牌与 iframe 的 sandbox 属性是两道；不要给 `allow-same-origin`。
 - `connect-src` 不要加 `'self'`；插件自己的静态资源用 script/img 加载，不需要 fetch
   同源；若 app 要 fetch 自己的 JSON，另做白名单/打包，不能放开 OS API。
+- `img-src` 只额外放行 manifest 的 `network` origins，不要写裸 `https:`；否则
+  `<img>`/CSS 背景可绕过 network 白名单向任意站点发请求。
 - 主站 `script-src` 仍 nonce-only；不把插件脚本内联进主站。
 
 ### 6.4 网络
@@ -625,7 +649,7 @@ frame-ancestors 'self';
 
 ## 11. 开放问题
 
-1. **A2.1**：大附件独立 blob/分片端点、静态加密（密钥来源/算法）、A1→A2 导出导入。
+1. **A2.1**：A2.1a blob 已做；A2.1b 分片/续传、静态加密、A1→A2 导出导入。
 2. bridge API 的大文件/分片；当前单条 16 MiB、请求 24 MiB，大附件会 413。
 3. 直接 token URL 的复制风险/TTL 调整；当前 1h。
 4. `origin=port` 已移除；如未来要本地开发模式，另做设计。
