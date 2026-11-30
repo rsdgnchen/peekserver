@@ -43,7 +43,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.69.4"
+_PEEK_VERSION = "0.69.5"
 
 
 def _pid_alive(pid):
@@ -9952,6 +9952,7 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from urllib.parse import urlsplit as _urlsplit
@@ -10536,8 +10537,30 @@ def _ip_in_networks(ip, networks):
     return False
 
 
+_UNTRUSTED_FORWARD_WARNED = False
+
+
+def _warn_untrusted_forward(handler, auth):
+    """收到转发头但 peer 不可信时，首次提示一次修法。"""
+    global _UNTRUSTED_FORWARD_WARNED
+    if _UNTRUSTED_FORWARD_WARNED:
+        return
+    headers = getattr(handler, "headers", None) or {}
+    if not (headers.get("X-Forwarded-For") or headers.get("X-Forwarded-Proto")):
+        return
+    peer = _peer_ip(handler)
+    if _ip_in_networks(peer, (auth or {}).get("trusted_proxies") or []):
+        return
+    _UNTRUSTED_FORWARD_WARNED = True
+    print("[WARN] 收到 X-Forwarded-*，但直连地址 %s 不在 server.trusted_proxies；"
+          "客户端 IP、Secure cookie 与分享 URL 会按该地址计算。"
+          "若前面是反代，请把它的源地址/网段加入 trusted_proxies。" % peer,
+          file=sys.stderr, flush=True)
+
+
 def _client_ip(handler, auth):
     """仅当直连 peer 是可信代理时才采信 X-Forwarded-For，否则用 peer。"""
+    _warn_untrusted_forward(handler, auth)
     peer = _peer_ip(handler)
     trusted = (auth or {}).get("trusted_proxies") or []
     if not trusted or not _ip_in_networks(peer, trusted):
@@ -10572,6 +10595,7 @@ def _healthz_payload(ip, forwarded=False):
 
 
 def _forwarded_proto(handler, auth):
+    _warn_untrusted_forward(handler, auth)
     if not _ip_in_networks(_peer_ip(handler), (auth or {}).get("trusted_proxies") or []):
         return ""
     return handler.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()

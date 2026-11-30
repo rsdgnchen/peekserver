@@ -6395,10 +6395,36 @@ class TestAuthHardening(unittest.TestCase):
             "X-Forwarded-For": "203.0.113.9",
             "X-Forwarded-Proto": "https",
         })
-        self.assertEqual(ds._client_ip(direct, auth), "198.51.100.7")
+        ds._UNTRUSTED_FORWARD_WARNED = False
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ds._client_ip(direct, auth), "198.51.100.7")
         self.assertFalse(ds._auth_cookie_secure(direct, auth))
+        ds._UNTRUSTED_FORWARD_WARNED = False
         with self.assertRaises(ValueError):
             ds._config_auth({"server": {"trusted_proxies": ["nope"]}})
+
+    def test_untrusted_forwarded_header_warns_once(self):
+        auth = {"trusted_proxies": ["127.0.0.1/32"], "cookie_secure": "auto"}
+        trusted = self._handler("127.0.0.1", {"X-Forwarded-Proto": "https"})
+        direct = self._handler("198.51.100.7", {
+            "X-Forwarded-For": "203.0.113.9",
+            "X-Forwarded-Proto": "https",
+        })
+        ds._UNTRUSTED_FORWARD_WARNED = False
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as trusted_err:
+                ds._client_ip(trusted, auth)
+            self.assertEqual(trusted_err.getvalue(), "")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                ds._client_ip(direct, auth)
+                first = err.getvalue()
+                ds._client_ip(direct, auth)
+                second = err.getvalue()
+            self.assertIn("trusted_proxies", first)
+            self.assertIn("198.51.100.7", first)
+            self.assertEqual(first, second)
+        finally:
+            ds._UNTRUSTED_FORWARD_WARNED = False
 
     def test_user_unlock_cli(self):
         config = os.path.join(self._tmp.name, "config.json")

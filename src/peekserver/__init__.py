@@ -3,4 +3,4 @@
 单文件产物由 build.sh 从 src/peekserver/ 合并生成（M1 已重命名）。
 """
 
-__version__ = "0.69.4"
+__version__ = "0.69.5"

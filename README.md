@@ -4,7 +4,7 @@
 从 peek fork 而来，保留其终端风格与零第三方运行时依赖，把“临时只读预览”改成“常驻的可写文件服务”；
 0.69.4 起界面改为方形平铺三栏（树 | 列表 | 预览）。
 
-> 状态：内测期，版本 **0.69.4**；全量 **431 个用例**。
+> 状态：内测期，版本 **0.69.5**；全量 **432 个用例**。
 > 定位是单管理员私人文件服务：不做多用户/开放注册/WebDAV/PDF 内嵌预览，
 > 也不扩成 Filebrowser/网盘替代品。
 
@@ -279,7 +279,17 @@ peekserver config validate                  # 校验类型/范围/roots；未知
 默认只监听 `127.0.0.1`；公网必须由反代终止 TLS。`--host 0.0.0.0` 是明文 HTTP，仅限
 可信局域网/VPN，不要把登录页直接暴露到公网。
 
-### 公网（Caddy）
+### 反代拓扑（Caddy）
+
+PeekServer 不管理也不调用 Caddy；先按 Caddy 的位置选一种拓扑：
+
+| 拓扑 | 应用绑定 | `server.trusted_proxies` | 适用 |
+|---|---|---|---|
+| A 同机 | `127.0.0.1:8080` | `["127.0.0.1/32", "::1/128"]` | Caddy 与 PeekServer 同一台机器/同一网络命名空间 |
+| B 跨机/容器 | 专用私网 IP 或容器地址 | Caddy 在应用侧看到的源地址（CIDR） | Caddy 在第二台机器、宿主机或 nspawn/docker 容器 |
+| C 内网 CA | 同 A 或 B | 同 A 或 B | 没有公网域名，用 Caddy `tls internal` |
+
+#### A. Caddy 与应用同机（默认）
 
 应用只绑 `127.0.0.1:8080`，Caddy 负责 TLS 与反代：
 
@@ -294,14 +304,57 @@ peek.example.com {
 }
 ```
 
-把 `server.trusted_proxies` 设为 Caddy 的地址（同机通常是 `["127.0.0.1/32", "::1/128"]`），
+`server.trusted_proxies` 写 Caddy 的源地址（同机通常是 `["127.0.0.1/32", "::1/128"]`），
 公网可设 `"cookie_secure": "always"`。HSTS 只在反代层配置；子路径部署暂不支持。Caddy 的
 `log` 会记录完整 URI，而 `/s/`、`/h/`、`/pv/`、`/apps/` 里是 bearer token；默认不要开启
 访问日志，或在日志层对 token 脱敏。应用自己的 `[http]` 日志已脱敏。
 
-### 内网 HTTPS（Caddy 内部 CA）
+#### B. Caddy 在另一台机器或容器（跨机反代）
 
-没有公网域名时，让 Caddy 用本地 CA 终止 TLS：
+Caddy 连不到应用的 `127.0.0.1`。把应用绑到 Caddy 可达的**专用私网地址**，并只放行
+Caddy 的源地址：
+
+1. 应用绑定私网地址（不要用 `0.0.0.0` 裸奔）：
+   `peekserver run --allow /srv/files --host 203.0.113.5 --port 8080`。
+   容器里可绑容器 IP；必须绑 `0.0.0.0` 时，在宿主/防火墙只放行 Caddy。
+2. 防火墙只允许 Caddy 源地址访问 8080；应用仍是明文 HTTP，公网入口只能是 Caddy 的 TLS。
+3. `trusted_proxies` 写 **Caddy 在应用侧的真实源地址**，并建议显式
+   `cookie_secure=always`：
+
+```json
+{
+  "server": {"host": "203.0.113.5", "port": 8080,
+             "trusted_proxies": ["203.0.113.12/32"]},
+  "auth": {"cookie_secure": "always"},
+  "hosting": {"public_base": "https://peek.example.com"}
+}
+```
+
+`trusted_proxies` 不是客户端网段，也不是 Caddy 的监听地址；是应用看到的 TCP 对端。
+nspawn/docker 里通常是宿主机 bridge 地址（如 `203.0.113.1/32`），不是 `127.0.0.1`。
+不确定时在应用侧跑 `ss -tnp | grep :8080`，看 Caddy 连接的源地址。
+
+4. Caddy 反代到该私网地址，并保留 Host（Origin/CSRF 与分享链接依赖它）：
+
+```caddyfile
+peek.example.com {
+    encode zstd gzip
+    header -Server
+    reverse_proxy 203.0.113.5:8080 {
+        header_up Host {host}
+    }
+}
+```
+
+Caddy 自动带 `X-Forwarded-For`/`X-Forwarded-Proto`；应用只采信 `trusted_proxies` 内
+peer 的转发头。漏配不会报错，但会把所有客户端当成 Caddy 一个 IP（登录失败计数共享、
+`cookie_secure=auto` 失效、分享/托管/二维码链接回退 `http://`）。显式
+`cookie_secure=always` 与 `hosting.public_base` 可兜底；应用第一次收到不可信转发头会
+打印一条 `[WARN]`，按提示把源地址加入即可。
+
+#### C. 内网 HTTPS（Caddy 内部 CA）
+
+没有公网域名时，让 Caddy 用本地 CA 终止 TLS（应用仍按 A/B 走 HTTP）：
 
 ```caddyfile
 {
@@ -314,20 +367,19 @@ peek.local, localhost {
 }
 ```
 
-Caddy 按名字签发短期证书（默认 12 小时）并自动续签；根 CA 在
-`/var/lib/caddy/.local/share/caddy/pki/authorities/local/`。服务端信任：
+跨机/容器时把 `reverse_proxy` 换成 B 里的私网地址。Caddy 按名字签发短期证书（默认
+12 小时）并自动续签；根 CA 在 **Caddy 所在环境**的数据目录
+`<XDG_DATA_HOME>/caddy/pki/authorities/local/root.crt`（发行版 systemd 常见
+`/var/lib/caddy/.local/share/caddy/...`；容器里是容器内路径）。
 
-```bash
-sudo cp /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
-  /usr/local/share/ca-certificates/caddy-local-root.crt
-sudo update-ca-certificates
-# 或者：sudo XDG_DATA_HOME=/var/lib/caddy/.local/share caddy trust
-```
+**需要信任它的是访问本站的客户端**（手机/笔记本），不是 PeekServer 进程——应用只接收
+反代转来的 HTTP，不校验 Caddy 证书，也不读取 Caddy 的 CA 文件。若要在 Caddy 主机上用
+`curl` 访问 `https://peek.local`，可在那台机器执行 `caddy trust` 或把 `root.crt` 装进
+系统信任库；这一步与 PeekServer 无关。
 
-客户端（手机/笔记本）也要把同一个 `root.crt` 装进系统信任库（Linux
-`update-ca-certificates`、macOS `security add-trusted-cert`、Windows `certutil`、
-iOS/Android 设置里安装并信任）。`tls internal` 只有装过根证书的设备才不警告；要让所有
-设备零警告，必须用公网域名 + 公共 CA。
+客户端安装：Linux `update-ca-certificates`、macOS `security add-trusted-cert`、
+Windows `certutil`、iOS/Android 设置里安装并信任。`tls internal` 只有装过根证书的设备
+才不警告；要让所有设备零警告，必须用公网域名 + 公共 CA。
 
 ### systemd
 
@@ -468,5 +520,5 @@ SQLite 新增列按需增量补齐（`ALTER TABLE`），不需要手工迁移；
 
 ## 状态
 
-内测期 **0.69.4**；全量 **431 个用例**。
+内测期 **0.69.5**；全量 **432 个用例**。
 API/CLI 与安全模型仍可能调整，尚未承诺稳定。
