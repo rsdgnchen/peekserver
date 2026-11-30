@@ -1,6 +1,6 @@
 [project]
 name = "peekserver"
-version = "0.69.5"
+version = "0.69.6"
 description = "PeekServer：自托管轻量文件服务（多允许根 + 登录 + 上传/删除 + 预览）"
 requires-python = ">=3.8"
 dependencies = []          # 零第三方运行时依赖（仅标准库）

@@ -3077,15 +3077,17 @@ class TestPreviewPageContract(PreviewTestBase):
         self.assertIn('class="logo"', tpl)
         self.assertIn("thead th.c-time{ text-align:var(--align-num); }", tpl)          # 表头居中
         self.assertIn("td.c-type{ color: var(--color-text-secondary); font-size: var(--text-xs); text-align:var(--align-num); }", tpl)
-        self.assertIn('id="winClose"', tpl)
+        self.assertIn('id="acctBtn"', tpl)
+        self.assertIn('id="acctMenu"', tpl)
+        self.assertIn('id="acctAction"', tpl)
         self.assertIn('data-icon="close"', tpl)
         self.assertNotIn('id="winZoom"', tpl)
         self.assertNotIn('peek-zoom', tpl)
         self.assertNotIn('function syncZoom()', tpl)
-        self.assertIn('openModal("closeOv",$("winClose"))', tpl)              # 关闭确认层
-        # 服务模式关闭键承接退出登录；顶栏 logout 按钮移除，只留隐藏表单带 CSRF
+        self.assertIn('openModal("closeOv",$("acctBtn"))', tpl)              # 关闭确认层
+        # 服务模式由品牌菜单承接退出登录；顶栏不再有 logout/X 按钮，只留隐藏表单带 CSRF
         self.assertIn('id="logoutOv"', tpl)
-        self.assertIn('openModal("logoutOv",$("winClose"))', tpl)
+        self.assertIn('openModal("logoutOv",$("acctBtn"))', tpl)
         self.assertIn('id="logoutOk"', tpl)
         self.assertIn('form="logoutForm"', tpl)                 # 直接提交隐藏表单，不新增监听器
         self.assertNotIn('id="logout"', tpl)
@@ -3329,6 +3331,28 @@ const puppeteer = require(CORE);
     await p.click('#refresh');
     await wait(900);
     report.afterDelete = await names();
+  }
+
+  if (SCEN === 'account') {
+    /* 品牌菜单替代右上角 X；serve 下动作是 close preview。*/
+    report.menuBefore = await p.$eval('#acctMenu', e => e.hidden);
+    report.brandTitle = await p.$eval('#acctBtn', e => e.title);
+    await p.click('#acctBtn');
+    await wait(120);
+    report.menuOpen = await p.$eval('#acctMenu', e => !e.hidden);
+    report.expanded = await p.$eval('#acctBtn', e => e.getAttribute('aria-expanded'));
+    report.label = await p.$eval('#acctAction', e => e.textContent);
+    report.focus = await p.evaluate(() => document.activeElement && document.activeElement.id);
+    await p.keyboard.press('Escape');
+    await wait(120);
+    report.menuClosed = await p.$eval('#acctMenu', e => e.hidden);
+    report.expandedClosed = await p.$eval('#acctBtn', e => e.getAttribute('aria-expanded'));
+    report.focusBack = await p.evaluate(() => document.activeElement && document.activeElement.id);
+    await p.click('#acctBtn');
+    await wait(80);
+    await p.click('#acctAction');
+    await wait(150);
+    report.modalOpen = await p.$eval('#closeOv', e => e.classList.contains('open'));
   }
 
   if (SCEN === 'render') {
@@ -6111,6 +6135,20 @@ class TestPreviewPageBrowser(PreviewTestBase):
             self.assertLessEqual(abs(exts[k][0] - ref), 2,
                                  "%s 宽 %s 与参照 %s 差太多（「文档偏小」回归）" % (k, exts[k][0], ref))
 
+    def test_browser_account_menu(self):
+        """右上角 X 退役；点品牌开菜单，Esc 关闭并回焦，菜单项打开确认层。"""
+        r = self._probe("account")
+        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
+        self.assertTrue(r["menuBefore"])
+        self.assertIn("账户", r["brandTitle"])
+        self.assertTrue(r["menuOpen"])
+        self.assertEqual(r["expanded"], "true")
+        self.assertEqual(r["label"], "close preview")
+        self.assertEqual(r["focus"], "acctAction")
+        self.assertTrue(r["menuClosed"])
+        self.assertEqual(r["expandedClosed"], "false")
+        self.assertEqual(r["focusBack"], "acctBtn")
+        self.assertTrue(r["modalOpen"])
 
 
 class TestSingleFileRenderBrowser(PreviewTestBase):
@@ -7729,11 +7767,11 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn('id="uploadBtn"', page)          # M4：dock 栏上传入口
         self.assertIn('id="upBox"', page)              # 上传态进度条容器
         self.assertIn('id="upFile"', page)
-        self.assertIn('id="winClose"', page)
+        self.assertIn('id="acctBtn"', page)
         self.assertIn('id="hiddenToggle"', page)       # filters 眼睛
         self.assertNotIn('id="hidOv"', page)          # 不再有确认层
         self.assertIn("window.DS_SHOW_HIDDEN=0", page)
-        # 红点在服务模式打开退出登录确认层；顶栏不再有 logout 按钮
+        # 品牌菜单承接退出登录；顶栏不再有 logout/X 按钮
         self.assertIn('id="logoutOv"', page)
         self.assertIn("退出登录", page)
         self.assertNotIn('id="logout"', page)
@@ -12390,7 +12428,7 @@ const puppeteer = require(CORE);
         self.assertIn("shareCloseOv", page)
         self.assertIn("shareCloseOk", page)
         # share-mode 不能把红/绿点的 pointer-events 一起关掉（黄点仍装饰）。
-        self.assertIn("html.share-mode #winClose", page)
+        self.assertIn("html.share-mode #acctBtn", page)
         self.assertIn("id=\"shareCreateStatus\"", page)
         self.assertIn("id=\"shareEditGroup\"", page)
         self.assertIn("id=\"shareEditTok\"", page)

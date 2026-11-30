@@ -43,7 +43,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.69.5"
+_PEEK_VERSION = "0.69.6"
 
 
 def _pid_alive(pid):
@@ -1819,7 +1819,7 @@ html.share-mode #upCancel,
 html.share-mode #upFile{ display:none !important; }
 html.share-mode .tb .dot{ cursor:default; }
 html.share-mode .tb .dot.yellow{ pointer-events:none; }
-html.share-mode #winClose,
+html.share-mode #acctBtn,
 html.share-mode #winZoom{ pointer-events:auto; cursor:pointer; }
 html.share-mode #shareExp{
   display:inline-flex; align-items:center; gap:var(--space-1);
@@ -1986,11 +1986,39 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 
 /* 顶栏：品牌 + 作用域 + 状态图标；去掉红黄绿窗口点*/
 .tb{ gap: var(--space-2); }
+.tb .brand-wrap{ position:relative; display:flex; flex:none; }
 .tb .brand{
   display:flex; align-items:center; gap: var(--space-2); flex:none;
-  padding-right: var(--space-3); border-right: var(--border-w) solid var(--color-border);
-  color: var(--color-text); letter-spacing:.02em;
+  padding:0 var(--space-3) 0 0;
+  border:0; border-right: var(--border-w) solid var(--color-border);
+  background:none; color: var(--color-text); font:inherit;
+  letter-spacing:.02em; cursor:pointer;
 }
+.tb .brand:hover b{ color: var(--color-accent); }
+.tb .brand[disabled]{ cursor:default; }
+.tb .brand[disabled]:hover b{ color: var(--color-text); }
+.tb .brand .caret{
+  display:inline-flex; align-items:center; justify-content:center;
+  color: var(--color-text-tertiary); transform:rotate(90deg);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.tb .brand[aria-expanded="true"] .caret{ transform:rotate(-90deg); }
+.tb .brand[disabled] .caret{ display:none; }
+.tb .acct{
+  position:absolute; left:0; top:calc(100% + var(--space-1)); z-index:var(--z-mask);
+  min-width:168px; padding:var(--space-1);
+  background:var(--color-surface); border:var(--border-w) solid var(--color-border);
+}
+.tb .acct[hidden]{ display:none; }
+.tb .acct-item{
+  display:block; width:100%; padding:var(--space-1) var(--space-2);
+  border:0; background:none; color:var(--color-text); font:inherit;
+  text-align:left; white-space:nowrap; cursor:pointer;
+}
+.tb .acct-item:hover,.tb .acct-item:focus-visible{
+  background:var(--color-surface-muted); color:var(--color-accent);
+}
+.tb .acct-item.danger{ color:var(--color-danger); }
 .tb .logo{ width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none; }
 .tb .logo i{ display:block; background: var(--color-text-tertiary); }
 .tb .logo i:nth-child(1){ background: var(--color-accent); }
@@ -2068,14 +2096,21 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 <div class="app">
   <div class="win">
     <header class="tb" id="appbar">
-      <div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b>peekserver</b></div>
+      <div class="brand-wrap">
+        <button type="button" class="brand" id="acctBtn" aria-haspopup="menu" aria-expanded="false" title="账户">
+          <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b>peekserver</b>
+          <span class="caret" data-icon="chevron-right" data-icon-size="12" aria-hidden="true"></span>
+        </button>
+        <div class="acct" id="acctMenu" role="menu" hidden>
+          <button type="button" class="acct-item" id="acctAction" role="menuitem">logout</button>
+        </div>
+      </div>
       <div class="path" title="__SCOPE_ROOTS__"><b>__SCOPE_TITLE__</b></div>
       <div class="sp">
         <button type="button" class="ttl" id="ttl" data-ttl-left="__TTL_LEFT__" title="剩余时间 · 点击关闭服务">TTL <span id="ttlVal">__TTL__</span></button>
         <button type="button" class="icon" id="refresh" title="重新扫描磁盘" aria-label="重新扫描磁盘" data-icon="refresh" data-icon-size="16"></button>
         <button type="button" class="icon" id="theme" title="切换深浅色" aria-label="切换深浅色" data-icon="theme" data-icon-size="16"></button>
         <button type="button" class="icon" id="filterBtn" title="筛选" aria-label="筛选" data-icon="panel" data-icon-size="16" aria-pressed="false"></button>
-        <button type="button" class="icon" id="winClose" title="关闭预览服务" aria-label="关闭预览服务" data-icon="close" data-icon-size="16"></button>
         <form id="logoutForm" class="logoutForm" method="post" action="__BASE__/logout" hidden>
           <input type="hidden" name="csrf" value="__CSRF__">
         </form>
@@ -2819,8 +2854,7 @@ function disp(p){for(var i=0;i<ROOTS.length;i++){var r=ROOTS[i];
 function shellArg(s){s=String(s==null?"":s);
   if(/^[A-Za-z0-9_@%+=:,./-]+$/.test(s))return s;
   return "'"+s.replace(/'/g,"'\\''")+"'";}
-if(SERVICE){var _ttl=$("ttl");if(_ttl)_ttl.style.display="none";
-  var _wc=$("winClose");if(_wc){_wc.title="退出登录";_wc.setAttribute("aria-label","退出登录");}}
+if(SERVICE){var _ttl=$("ttl");if(_ttl)_ttl.style.display="none";}
 if(!SERVICE){var _ub=$("uploadBtn");if(_ub)_ub.style.display="none";}
 var LS={view:"ds-preview-mode",sort:"ds-preview-sort",theme:"peek-theme",size:"ds-preview-size",side:"ds-preview-side"};
 var TYPES=[["","all"],["img","image"],["txt","text"],["html","html"],["video","video"],
@@ -3856,7 +3890,7 @@ function renderActionBar(){
   if(SHARE_VIEW){
     if(HOST_VIEW){
       document.documentElement.classList.add("host-view");
-      $("winClose").hidden=true;$("ttl").hidden=true;
+      $("ttl").hidden=true;syncAcctAction();
       $("shareExp").hidden=true;$("shareCurlBtn").hidden=true;
       $("zipDl").hidden=true;
       $("selBox").hidden=true;$("clearSel").hidden=true;
@@ -5819,11 +5853,46 @@ $("filterClose").addEventListener("click",function(){var sb=$("sidebar");
   sb.classList.remove("sheet","open");$("scrim").classList.remove("show");syncSidebarBtn();});
 $("theme").addEventListener("click",function(){applyTheme(document.documentElement.dataset.theme!=="light",true);});
 $("ttl").addEventListener("click",function(){openModal("closeOv",$("ttl"));});
-$("winClose").addEventListener("click",function(){
+var ACCT_OPEN=false;
+function acctSet(open){
+  var b=$("acctBtn"),m=$("acctMenu"),a=$("acctAction");
+  if(!b||!m)return;
+  ACCT_OPEN=!!open;
+  m.hidden=!ACCT_OPEN;
+  b.setAttribute("aria-expanded",ACCT_OPEN?"true":"false");
+  if(ACCT_OPEN&&a&&a.focus)a.focus();
+}
+function acctClose(refocus){
+  if(!ACCT_OPEN)return;
+  acctSet(false);
+  if(refocus!==false){var b=$("acctBtn");if(b&&b.focus)b.focus();}
+}
+function syncAcctAction(){
+  var b=$("acctBtn"),a=$("acctAction");
+  if(!b||!a)return;
+  var label=HOST_VIEW?"":(SHARE_VIEW?(RECV_VIEW?"end receive":"end share")
+    :(SERVICE?"logout":"close preview"));
+  a.textContent=label;
+  a.hidden=!!HOST_VIEW;
+  a.classList.toggle("danger",!!SHARE_VIEW);
+  b.disabled=!!HOST_VIEW;
+  b.setAttribute("aria-disabled",HOST_VIEW?"true":"false");
+  b.title=HOST_VIEW?"":("账户 · "+label);
+  if(HOST_VIEW)acctClose(false);
+}
+$("acctBtn").addEventListener("click",function(e){
+  e.preventDefault();e.stopPropagation();
+  if(!$("acctBtn").disabled)acctSet(!ACCT_OPEN);
+});
+$("acctAction").addEventListener("click",function(e){
+  e.preventDefault();e.stopPropagation();
+  acctClose(true);
   if(SHARE_VIEW){openShareClose();return;}
   if(PV_VIEW&&!_pvCanLeave())return;
-  if(SERVICE){var w=$("logoutWho");if(w)w.textContent=USER||"当前账号";openModal("logoutOv",$("winClose"));return;}
-  openModal("closeOv",$("winClose"));});
+  if(SERVICE){var w=$("logoutWho");if(w)w.textContent=USER||"当前账号";
+    openModal("logoutOv",$("acctBtn"));return;}
+  openModal("closeOv",$("acctBtn"));
+});
 /* 手机端全屏无缩放——绿点仍显示，但语义上不可用：
    aria-hidden + 不可聚焦 + disabled，读屏/Tab/点击都不会把它当可用控件。*/
 var MQ_ZOOM=window.matchMedia?window.matchMedia("(max-width:820px)"):null;
@@ -6058,6 +6127,7 @@ $("actionbar").addEventListener("change",function(e){
   if(e.target&&e.target.id==="upFile"){upStart(e.target.files);e.target.value="";}});
 document.addEventListener("click",function(e){
   var t=e.target;
+  if(ACCT_OPEN&&(!t||!t.closest||!t.closest("#acctBtn,#acctMenu")))acctClose(false);
   var htb=t&&t.closest?t.closest("#hostingTrafficTok"):null;
   if(htb){cycleHostingTraffic();return;}
   var sb=t&&t.closest?t.closest("#shareTtlTok,#shareEditTok,#shareSizeTok,#shareSpeedTok"):null;
@@ -6185,6 +6255,7 @@ document.addEventListener("keydown",function(e){
     return;
   }
   if(e.key==="Escape"){
+    if(ACCT_OPEN){e.preventDefault();acctClose(true);return;}
     if(WCMD){e.preventDefault();endWebCmd(true);render();return;}   /* Esc 恢复搜索*/
     if(CMD&&CMD.fromPreview){e.preventDefault();endCmd();return;}  /* 只取消命令*/
     endCmd();
@@ -7650,7 +7721,7 @@ function openShareClose(){
     :"结束后链接立即失效，所有接收方都无法再访问。";
   var b=$("shareCloseOk");
   if(b){b.textContent="end";b.classList.add("danger");b.classList.remove("q");b.disabled=false;}
-  openModal("shareCloseOv",$("winClose"));
+  openModal("shareCloseOv",$("acctBtn"));
 }
 function closeShare(){
   if(!SHARE_VIEW)return;
@@ -7675,13 +7746,7 @@ function applyShareMode(){
     if(dz){var db=dz.querySelector(".dz-box");if(db)db.textContent="松开以上传到接收目录";}
     recvSync();
   }
-  var wc=$("winClose");
-  if(wc){
-    wc.disabled=false;
-    wc.removeAttribute("aria-disabled");
-    wc.title=RECV_VIEW?"结束接收链接":"结束分享";
-    wc.setAttribute("aria-label",wc.title);
-  }
+  syncAcctAction();
   var q=$("q");if(q)q.placeholder=RECV_VIEW?"upload only":"filter shared files…";
   var se=$("shareExp");if(se)se.hidden=false;
   shareExpTick();
@@ -7816,6 +7881,7 @@ function init(){
   if(st!=="light"&&st!=="dark")st=document.documentElement.dataset.theme||"light";
   applyTheme(st==="light",false);
   applyShareMode();
+  syncAcctAction();
   paintIcons();
   initRecv();
   var _hb=$("hiddenToggle");
