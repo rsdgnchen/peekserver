@@ -38,7 +38,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.68.1"
+_PEEK_VERSION = "0.69.4"
 
 
 def _pid_alive(pid):

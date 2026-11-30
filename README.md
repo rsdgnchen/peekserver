@@ -1,10 +1,10 @@
 # PeekServer
 
 **自托管轻量文件服务**：一个或多个允许根目录 + 登录 + 上传/删除 + 浏览器预览/下载。
-从 peek fork 而来，保留其终端风格页面与零第三方运行时依赖，把“临时只读预览”改成
-“常驻的可写文件服务”。
+从 peek fork 而来，保留其终端风格与零第三方运行时依赖，把“临时只读预览”改成“常驻的可写文件服务”；
+0.69.4 起界面改为方形平铺三栏（树 | 列表 | 预览）。
 
-> 状态：内测期，版本 **0.68.1**；全量 **431 个用例**。
+> 状态：内测期，版本 **0.69.4**；全量 **431 个用例**。
 > 定位是单管理员私人文件服务：不做多用户/开放注册/WebDAV/PDF 内嵌预览，
 > 也不扩成 Filebrowser/网盘替代品。
 
@@ -31,6 +31,18 @@ sudo cp peekserver.py /usr/local/bin/peekserver && sudo chmod +x /usr/local/bin/
 ```bash
 cd ~/peekserver && pip install -e .    # 提供 peekserver 命令；python -m peekserver 等价
 ```
+
+**C. pipx / uv（隔离安装，升级卸载更干净）**：
+
+```bash
+python3 tools/release.py --wheel          # 需要 pip + setuptools；生成 dist/*.whl
+pipx install dist/peekserver-<版本>-py3-none-any.whl
+# 或：uv tool install dist/peekserver-<版本>-py3-none-any.whl
+```
+
+每个版本用 `python3 tools/release.py` 生成 `dist/` 下的版本化单文件、`peekserver.py`
+与 `SHA256SUMS`（`--wheel` 额外生成 wheel）；下载后先 `sha256sum -c SHA256SUMS`。
+装了什么、怎么升级/卸载见 [安装布局与卸载](#安装布局与卸载)。
 
 ### 首次运行
 
@@ -81,10 +93,20 @@ peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 
 - **app 插件**：static 插件由主站托管 `/apps/<id>/<launch-token>/`，不启动插件进程/端口；
   iframe sandbox + storage bridge，插件数据落自己的 `data/storage.sqlite3`；大附件自动
   分片续传，首次打开可一次性导入 v1 浏览器旧数据。
-- **命令与主题**：顶栏命令行可执行 `peekserver set/unset/accent`；强调色五套、Haze 底色，
-  登录/分享/hosting/插件一起跟随。
+- **命令与主题**：顶栏命令行可执行 `peekserver set/unset/accent`；Paper（浅）/
+  Tokyo Night（深）两套底色 + 五套强调色，登录/分享/hosting/插件一起跟随。
 
-界面左侧是导航：**DIR** 是允许根的目录树（进入根/目录）；**SYSTEM** 下常驻
+### 界面
+
+- **满视口方形平铺**：顶栏品牌/作用域，左侧 **DIR** 树，中间文件列表，右侧预览；
+  没有假窗口红黄绿点和窗口缩放。
+- **预览宽度可调**：默认 `clamp(420px, 48vw, 920px)`，列表与预览之间可拖 360–960px，
+  双击复位、方向键微调，宽度按浏览器记忆（`peek-pv-w2`）。
+- **页头对齐**：列表、预览、工具 pane 统一 36px + 26px 两层；链接/托管/历史都在右侧
+  工具 pane 内完成，不覆盖列表。`≤1000px` 自动单列全屏。
+- **图标**：32 枚统一线性图标（24 viewBox / 1.7 stroke），含无盖废纸篓。
+
+左侧导航：**DIR** 是允许根的目录树（进入根/目录）；**SYSTEM** 下常驻
 `trash`、`links`、`hosting`（有编辑归档时 `links` 下出现 `edited`）。已安装的 app 插件
 按清单 `group` 出现在 `PLUGINS` 或 `SYSTEM`，点击在右侧 iframe 打开。
 
@@ -313,6 +335,15 @@ iOS/Android 设置里安装并信任）。`tls internal` 只有装过根证书�
 sudo useradd --system --home /var/lib/peekserver --shell /usr/sbin/nologin peekserver
 ```
 
+创建配置目录与文件（应用只读；root 拥有，`peekserver` 组可读）：
+
+```bash
+sudo install -d -o root -g peekserver -m 0750 /etc/peekserver
+sudoedit /etc/peekserver/config.json
+sudo chown root:peekserver /etc/peekserver/config.json
+sudo chmod 0640 /etc/peekserver/config.json
+```
+
 `/etc/systemd/system/peekserver.service`：
 
 ```ini
@@ -352,7 +383,82 @@ WantedBy=multi-user.target
 - 8080 由 systemd 托管后，`python3 tools/restart_service.py --port 8080` 会委托
   `systemctl restart`；不要再杀进程后手动另起，否则可能双实例。
 
+### systemd（用户级）
+
+不想建系统用户时，可以把服务跑在自己的 `systemd --user` 下；配置/数据留在 XDG 路径。
+
+`~/.config/systemd/user/peekserver.service`：
+
+```ini
+[Unit]
+Description=PeekServer (user)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+ExecStart=%h/.local/bin/peekserver run --allow %h/files --host 127.0.0.1 --port 8080
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now peekserver
+loginctl enable-linger "$USER"   # 允许未登录时也保持运行（可选）
+```
+
+把 `%h/.local/bin/peekserver` 与 `%h/files` 换成实际路径即可；单元不设
+`PEEKSERVER_*`，因此使用默认的 XDG 配置/数据目录。
+
 **安全提示**：链接是 bearer 凭据，转发即授权；不要发到不可信渠道，用完 `revoke`。
+## 安装布局与卸载
+
+### 会写哪些路径
+
+| 路径 | 内容 |
+|---|---|
+| `/usr/local/bin/peekserver`（或 pipx/uv 的隔离环境） | 程序本体 |
+| `~/.config/peekserver/config.json` | 用户态配置；系统级部署在 `/etc/peekserver/config.json` |
+| `~/.local/share/peekserver/` | 用户态数据目录；系统级在 `/var/lib/peekserver/`：`peekserver.sqlite3`（用户/会话/分享/托管）、`audit.log`、`roots.json`、`settings.json`、`service.lock`、`settings.lock`、`share_revisions/` |
+| `<允许根>/.trash/` | 每个根自己的回收站（批次目录 + `.manifest.json`） |
+| `<数据目录>/plugins/<id>/` | app 插件代码与 `data/`；`plugins.dir` 可改到别处 |
+| `~/.ds/.preview.json` | `serve` 预览会话状态（600） |
+| `/etc/systemd/system/peekserver.service` | 系统级 unit；用户级在 `~/.config/systemd/user/` |
+
+用 `--config`/`--data-dir`/`PEEKSERVER_CONFIG`/`PEEKSERVER_DATA_DIR` 改过路径时，按实际
+路径替换。数据目录含登录会话、分享 token、托管记录与插件数据；换机或重装前先备份。
+
+### 升级
+
+1. 备份数据目录（至少 `peekserver.sqlite3` 与插件的 `data/`）和 `config.json`。
+2. 取新版本：仓库内 `git pull && ./build.sh`；或从 Release 下载单文件/wheel 并
+   `sha256sum -c SHA256SUMS`。
+3. 替换程序：单文件直接覆盖；pipx/uv 用 `pipx install --force <wheel>` 或
+   `uv tool install --force <wheel>`。
+4. 重启：系统级 `sudo systemctl restart peekserver`；用户级
+   `systemctl --user restart peekserver`；本机验收实例用
+   `python3 tools/restart_service.py --port 8080`。
+5. 校验：`curl -s http://127.0.0.1:8080/healthz` 的 `version` 应为新版本。
+
+SQLite 新增列按需增量补齐（`ALTER TABLE`），不需要手工迁移；跨大版本降级仍应先备份。
+
+### 彻底卸载
+
+1. 停服务并禁用自启：`sudo systemctl disable --now peekserver`（用户级加 `--user`）。
+2. 删除 unit 并重载：`sudo rm /etc/systemd/system/peekserver.service` +
+   `sudo systemctl daemon-reload`。
+3. 删除程序：`sudo rm /usr/local/bin/peekserver`；pipx/uv 用
+   `pipx uninstall peekserver` / `uv tool uninstall peekserver`。
+4. 删除配置与数据（**不可恢复，先备份**）：
+   `rm -rf ~/.config/peekserver ~/.local/share/peekserver`；系统级
+   `sudo rm -rf /etc/peekserver /var/lib/peekserver`。
+5. 插件目录若由 `plugins.dir` 指到别处，单独删除；各允许根的 `.trash/` 属于用户数据，
+   程序不会自动删。
+6. 反代配置与证书按部署方式移除（本程序不管理 Caddy）。
+
 ## 文档
 
 - [`docs/plugins.md`](docs/plugins.md)：app 插件的清单、托管、存储桥与安全边界。
@@ -360,5 +466,5 @@ WantedBy=multi-user.target
 
 ## 状态
 
-内测期 **0.68.1**；全量 **431 个用例**。
+内测期 **0.69.4**；全量 **431 个用例**。
 API/CLI 与安全模型仍可能调整，尚未承诺稳定。

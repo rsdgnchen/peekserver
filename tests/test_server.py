@@ -2765,7 +2765,7 @@ class TestPreviewPageContract(PreviewTestBase):
         # 筛选集入口/新增/保存/逐行删除四个监听已随  命令化移除（45→41）。
         # 手机端绿点可用性需要 matchMedia change 监听（特性检测 + 绑定各含一次）；41→43。
         # 侧栏拖拽需要 pointerdown/dblclick/resize + document 的 move/up/cancel；43→49。
-        self.assertLessEqual(tpl.count("addEventListener"), 57)
+        self.assertLessEqual(tpl.count("addEventListener"), 64)  # pv resizer 与 sidebar 同级的 pointer/key 监听
         # 自动刷新在按钮 disabled 时排队，避免复制后丢索引
         self.assertIn("var RESCAN_PENDING=null;", tpl)
         self.assertIn("function _rescanDrain()", tpl)
@@ -2936,7 +2936,7 @@ class TestPreviewPageContract(PreviewTestBase):
         """
         tpl = ds._INDEX_TEMPLATE
         start = tpl.index('<div class="ft" id="actionbar"')
-        end = tpl.index('<form id="zipForm"', start)
+        end = tpl.index('<aside class="pv-pane"', start)  # dock 后是预览/工具 pane
         dock = tpl[start:end]
         self.assertNotIn('class="b p"', dock)
         self.assertNotIn('class="xb p"', dock)
@@ -2982,7 +2982,9 @@ class TestPreviewPageContract(PreviewTestBase):
         self.assertIn("function _lbFetchSourceForEdit", tpl)
         self.assertIn('fr.setAttribute("sandbox","allow-scripts")', tpl)
         self.assertIn('post("/fs/write"', tpl)
-        self.assertIn('id="discardOv"', tpl)
+        self.assertIn('id="pvDirty"', tpl)
+        self.assertIn('id="pvDiscard"', tpl)
+        self.assertIn('id="pvSave"', tpl)
         self.assertIn("lb-ed", tpl)
         self.assertIn("lb-ta", tpl)
         # pv 分支先于源码/普通 img/iframe；HTML/SVG 仍不是直接下载
@@ -3021,7 +3023,6 @@ class TestPreviewPageContract(PreviewTestBase):
         self.assertIn(".pvi:hover:not(:disabled):not([aria-disabled=\"true\"])", tpl)
         self.assertIn("transition: color var(--dur-fast)", tpl)
         self.assertIn('b.setAttribute("data-icon",on?"eye":"edit")', tpl)
-        self.assertIn("#discardOv{ z-index: calc(var(--z-toast) + 1); }", tpl)
 
     def test_preview_reflow_fullscreen_task_contract(self):
         """.txt reflow、任务勾选写盘与预览全屏的静态契约。"""
@@ -3068,50 +3069,37 @@ class TestPreviewPageContract(PreviewTestBase):
         self.assertNotIn("选择处理方式", tpl)
 
     def test_window_title_header_and_controls(self):
-        """标题 Peek；TYPE/SIZE/MODIFIED 表头与值都居中；红绿灯（红=关闭确认、
-        绿=最大化/还原 + 记住、黄=装饰、手机绿淡色不可用）。"""
+        """平铺顶栏（品牌+作用域+图标）；无窗口点/缩放；登出/关闭仍走确认。"""
         tpl = ds._INDEX_TEMPLATE
         self.assertIn("<title>__PAGE_TITLE__</title>", tpl)
         self.assertIn('class="path" title="__SCOPE_ROOTS__"', tpl)
+        self.assertIn('class="brand"', tpl)
+        self.assertIn('class="logo"', tpl)
         self.assertIn("thead th.c-time{ text-align:var(--align-num); }", tpl)          # 表头居中
         self.assertIn("td.c-type{ color: var(--color-text-secondary); font-size: var(--text-xs); text-align:var(--align-num); }", tpl)
         self.assertIn('id="winClose"', tpl)
-        self.assertIn('id="winZoom"', tpl)
-        self.assertIn('class="dot yellow"', tpl)
-        self.assertIn('openModal("closeOv",$("winClose"))', tpl)              # 红=确认层
-        # 服务模式红点承接退出登录；顶栏 logout 按钮移除，只留隐藏表单带 CSRF
+        self.assertIn('data-icon="close"', tpl)
+        self.assertNotIn('id="winZoom"', tpl)
+        self.assertNotIn('peek-zoom', tpl)
+        self.assertNotIn('function syncZoom()', tpl)
+        self.assertIn('openModal("closeOv",$("winClose"))', tpl)              # 关闭确认层
+        # 服务模式关闭键承接退出登录；顶栏 logout 按钮移除，只留隐藏表单带 CSRF
         self.assertIn('id="logoutOv"', tpl)
         self.assertIn('openModal("logoutOv",$("winClose"))', tpl)
         self.assertIn('id="logoutOk"', tpl)
         self.assertIn('form="logoutForm"', tpl)                 # 直接提交隐藏表单，不新增监听器
         self.assertNotIn('id="logout"', tpl)
-        self.assertIn('localStorage.setItem("peek-zoom"', tpl)               # 绿=记住
-        self.assertIn("localStorage.getItem('peek-zoom')!=='0'", tpl)         # 默认全视口
-        self.assertIn('classList.toggle("zoom"', tpl)
-        self.assertIn("html.zoom .win{ width:100%;", tpl)                    # 全视口
-        # 手机端绿点不再隐藏，按  淡色不可用（分享页同口径）
-        self.assertFalse(".tb .dots .dot.green{ display:none; }" in tpl,
-                         "手机端绿点不应再 display:none")
-        self.assertIn(".tb .dots .dot.green{ cursor:default; pointer-events:none; }", tpl)
-        self.assertIn(".tb .dots .dot.green::before{ opacity:.45; transition:none; }", tpl)
-        self.assertIn(".tb .dots .dot.green.on::before{ box-shadow:none; }", tpl)
-        self.assertIn("html.share-mode #winZoom{ pointer-events:none; cursor:default; }", tpl)
-        self.assertIn("function syncZoomAvail()", tpl)
-        self.assertIn("function syncZoom()", tpl)
-        # 三点回到 13px 间距；悬浮不再用 ×/+/− 字形，改放大+柔光
-        self.assertIn("width:var(--dot-w); height:var(--dot-h)", tpl)
+        # 全视口平铺壳，不再有窗口边框/阴影/缩放
+        self.assertIn('.app{ display:block; padding:0; background: var(--color-canvas); }', tpl)
+        self.assertIn('width:100%; height:100vh; height:100dvh;', tpl)
+        self.assertIn('.tb .brand{', tpl)
+        self.assertIn('id="pvResizer"', tpl)
+        # 复选框仍手绘、无字体字形
         self.assertNotIn('content:"✓"', tpl)
         self.assertIn("center/var(--cbx-dash-w) var(--cbx-dash-h) no-repeat", tpl)  # 半选横条背景居中
         self.assertIn("mask:url(\"data:image/svg+xml", tpl)  # 勾用 SVG mask
         self.assertIn("center/var(--cbx-mark) var(--cbx-mark) no-repeat", tpl)
         self.assertNotIn("tr.cur-row .cbx:checked", tpl)  # 当前行不再用透明 tint 勾
-        self.assertIn("transform:scale(1.18)", tpl)
-        self.assertIn("box-shadow:0 0 4px 1px var(--color-traffic-red)", tpl)
-        # 不可用/装饰点淡色、无 hover 动画；可用红/绿不受影响
-        self.assertIn('.dots .dot[aria-hidden="true"]{ cursor:default; pointer-events:none; }', tpl)
-        self.assertIn('.dots .dot[aria-hidden="true"]::before{ opacity:.45; transition:none; }', tpl)
-        self.assertIn('.dots .dot[aria-hidden="true"]:hover::before', tpl)
-        self.assertIn("transform:none; box-shadow:none", tpl)
 
     def test_icon_set_inline_svg(self):
         """内联 SVG 图标（UI + 文件类型），无字体字形。"""
@@ -3125,13 +3113,16 @@ class TestPreviewPageContract(PreviewTestBase):
                      "up-level", "arrow-up", "arrow-down",
                      "list", "grid", "expand", "enter", "chevron-left", "chevron-right", "close",
                      "external", "download", "folder", "img", "txt", "html", "video", "audio",
-                     "disk", "other"):
+                     "disk", "other", "wastebasket", "link", "hosting", "edited", "plugins"):
             key = '"%s":' % name if "-" in name else name + ":"
             self.assertIn(key, tpl)
         self.assertIn("function svgIcon(", tpl)
         self.assertIn('stroke-width="1.7"', tpl)
         self.assertIn("function paintIcons(", tpl)
         self.assertIn("data-icon=", tpl)
+        # SYSTEM 行接 16px 系统图标；trash 用无盖废纸篓
+        self.assertIn('SYS_ICON={trash:"wastebasket"', tpl)
+        self.assertIn('row.classList.add("sys")', tpl)
         # refresh 的视觉 bbox 中心回到 (12,12)——圆弧与箭头整体下移 1 单位
         self.assertIn('M20 12a8 8 0 1 1-2.34-5.66', tpl)
         self.assertIn('M20 5v5h-5', tpl)
@@ -3153,17 +3144,19 @@ class TestPreviewPageContract(PreviewTestBase):
     def test_design_tokens_cover_controls(self):
         """组件/尺寸 token 已定义并被使用；断点占位已替换；C 对齐走 token。"""
         tpl = ds._INDEX_TEMPLATE
-        for tok in ("--win-w: 1440px", "--win-h: 88vh", "--dot-w: 13px", "--dot-h: 32px",
+        for tok in ("--win-w: 1440px", "--win-h: 88vh",
                     "--cbx-size: 14px", "--cbx-hit: 32px", "--cbx-mark: 10px",
                     "--cbx-dash-w: 8px", "--cbx-dash-h: 1.5px", "--hit: 32px",
                     "--align-num: center", "--col-type: 60px", "--pv-ctl: 30px",
+                    "--pv-w: clamp(420px, 48vw, 920px)", "--pv-resizer-w: 6px",
                     "--control-sm: 22px", "--icon-btn: 24px", "--focus-ring: 2px",
                     "--z-toast: 1001"):
             self.assertIn(tok, tpl)
         self.assertIn("width:min(var(--win-w), 100%)", tpl)
         self.assertIn("height:var(--win-h);", tpl)
         self.assertIn("text-align:var(--align-num)", tpl)
-        self.assertIn("width:var(--dot-w); height:var(--dot-h)", tpl)
+        self.assertIn(".modal .mhd-mark{ width:6px; height:6px;", tpl)
+        self.assertIn(".modal .mx{", tpl)
         self.assertIn("center/var(--cbx-mark) var(--cbx-mark)", tpl)
         self.assertIn("center/var(--cbx-dash-w) var(--cbx-dash-h)", tpl)
         self.assertIn("@media (max-width:820px)", tpl)
@@ -4523,11 +4516,6 @@ const puppeteer = require(CORE);
   await p.setViewport({ width: 1440, height: 900 });
   await p.goto(URLV, { waitUntil: 'networkidle0' });
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  /* 默认全视口；本用例要量“小窗 -> 预览全屏”的对比，先显式还原小窗。*/
-  if (await p.evaluate(() => document.documentElement.classList.contains('zoom'))) {
-    await p.click('#winZoom');
-    await wait(200);
-  }
   const open = async (name) => {
     await p.evaluate(n => {
       const a = [...document.querySelectorAll('a[data-open]')].find(x => x.textContent === n);
@@ -4551,7 +4539,8 @@ const puppeteer = require(CORE);
       tb: getComputedStyle(document.querySelector('.tb')).display,
       sd: getComputedStyle(document.querySelector('.sd')).display,
       fullClass: document.documentElement.classList.contains('pv-full'),
-      fullPressed: document.getElementById('lbFull').getAttribute('aria-pressed')
+      fullPressed: document.getElementById('lbFull').getAttribute('aria-pressed'),
+      resizer: getComputedStyle(document.getElementById('pvResizer')).display
     };
   });
   const out = {};
@@ -5235,11 +5224,6 @@ const puppeteer = require(CORE);
   p.on('pageerror', e => errs.push(String(e)));
   await p.setViewport({ width: 1280, height: 900 });
   await p.goto(URLV + '/login', { waitUntil: 'networkidle0' });
-  out.loginDots = await p.evaluate(() => {
-    const g = document.querySelector('.login-dot.green');
-    const s = getComputedStyle(g, '::before');
-    return { opacity: s.opacity, transition: s.transitionDuration };
-  });
   await p.type('input[name=password]', PASSV);
   await Promise.all([
     p.waitForNavigation({ waitUntil: 'networkidle0' }),
@@ -5277,24 +5261,6 @@ const puppeteer = require(CORE);
   out.sepsSelected = await sepState('#actionbar > .sp:not(.pvacts)');
   await p.click('#shareBtn');
   await p.waitForSelector('#shareOv.open', { timeout: 5000 });
-  /* 不可用/装饰点淡色且无动画；可用红/绿保持原样*/
-  out.dots = await p.evaluate(() => {
-    const q = s => document.querySelector(s);
-    const before = s => getComputedStyle(q(s), '::before');
-    const g = '#shareOv .smtb .dots .dot.green';
-    const y = '#shareOv .smtb .dots .dot.yellow';
-    const r = '#shareOv .smtb .dots .dot.red';
-    return {
-      greenOpacity: before(g).opacity,
-      greenTransition: before(g).transitionDuration,
-      greenPointer: getComputedStyle(q(g)).pointerEvents,
-      greenCursor: getComputedStyle(q(g)).cursor,
-      yellowOpacity: before(y).opacity,
-      redOpacity: before(r).opacity,
-      topYellow: before('.tb .dot.yellow').opacity,
-      topGreen: before('.tb .dot.green').opacity
-    };
-  });
   out.shareFooter = await sepState('#shareOv .smft .sp');
   out.titleInput = await p.evaluate(() => {
     const el = document.querySelector('#shareTitleIn');
@@ -5325,7 +5291,7 @@ const puppeteer = require(CORE);
     return { borderTop: s.borderTopWidth, borderBottom: s.borderBottomStyle,
              fontSize: s.fontSize };
   });
-  await p.evaluate(() => document.querySelector('#shareOv .smtb .dots .dot.red').click());
+  await p.evaluate(() => document.querySelector('#utilClose').click());
   await wait(120);
   out.shareClosedByDot = await p.evaluate(
     () => !document.querySelector('#shareOv').classList.contains('open'));
@@ -5333,7 +5299,7 @@ const puppeteer = require(CORE);
   await p.click('#hostingBtn');
   await p.waitForSelector('#hostingOv.open', { timeout: 5000 });
   out.hostFooter = await sepState('#hostingOv .smft .sp');
-  await p.evaluate(() => document.querySelector('#hostingOv .smtb .dots .dot.red').click());
+  await p.evaluate(() => document.querySelector('#utilClose').click());
   await wait(120);
   /* 弹层 / 历史 footer / 手机详情抽屉的中点（历史行在 edited 视图里点开）*/
   out.modalSep = await sepState('#delOv .mft');
@@ -5721,10 +5687,14 @@ class TestPreviewExtrasBrowser(PreviewTestBase):
         self.assertEqual(r["full"]["tb"], "none")
         self.assertEqual(r["full"]["sd"], "none")
         self.assertEqual((r["full"]["winW"], r["full"]["winH"]), (1440, 900))
+        self.assertEqual(r["full"]["resizer"], "none")       # 全屏隐藏拖拽条
         self.assertFalse(r["afterEsc"]["fullClass"])
         self.assertEqual(r["afterEsc"]["tb"], "flex")
-        self.assertLess(r["normal"]["winW"], 1440)
-        self.assertLess(r["afterEsc"]["winW"], 1440)
+        # 平铺壳默认全视口，不再有“小窗”状态
+        self.assertEqual(r["normal"]["winW"], 1440)
+        self.assertEqual(r["afterEsc"]["winW"], 1440)
+        self.assertNotEqual(r["normal"]["resizer"], "none")
+        self.assertNotEqual(r["afterEsc"]["resizer"], "none")
 
 
     def test_browser_dir_single_click_tree(self):
@@ -5943,7 +5913,7 @@ class TestPreviewPageBrowser(PreviewTestBase):
                          "搜索不应让已有 TYPE 行消失")
         self.assertEqual(r["bySearch"]["sidebarCounts"][1], "2")   # image
         self.assertEqual(r["bySearch"]["sidebarCounts"][2], "0")   # text 计数可随搜索变 0
-        self.assertEqual(r["cbx"], {"appearance": "none", "w": "14px", "radius": "2px"})  # 14px 方框
+        self.assertEqual(r["cbx"], {"appearance": "none", "w": "14px", "radius": "0px"})  # 方角
         self.assertEqual(r["iconCells"], 6)          # 每个文件都有前导类型图标
         self.assertEqual(r["nameAligned"], 1)        # 所有名称左边缘一致
         self.assertTrue(r["hrefStable"], "客户端操作不得触发页面导航")
@@ -6047,7 +6017,7 @@ class TestPreviewPageBrowser(PreviewTestBase):
         self.assertIn("/raw/", r["iframe"]["src"])            # raw/ 命名空间（相对引用前提）
         self.assertIn("hi", (r["iframe"]["text"] or ""))      # **真的把文档渲染进去了**
         # iframe 默认只有 ~300×150：必须显式给尺寸，否则页面缩成中间一小块（真机截图发现）
-        self.assertGreater(r["iframe"]["w"], r["iframe"]["vw"] * 0.6)
+        self.assertGreater(r["iframe"]["w"], 320)  # 预览在 410px pane 内
         self.assertGreater(r["iframe"]["h"], r["iframe"]["vh"] * 0.5)
         self.assertTrue(r["noticeGone"])                      # 不再出现"不支持行内预览"
         # iframe 内的**用户文档**根滚动条也要套用我们那套（thin + 默认隐形 + 悬停显形）
@@ -7841,7 +7811,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         page = self._page(self._login(port), base)
         self.assertIn("from-config.txt", page)
         self.assertIn("window.DS_ROOT_NAMES=", page)
-        self.assertIn("peekserver@local: <b>cfg-home</b>", page)
+        self.assertIn("<b>cfg-home</b>", page)
         self.assertIn("<title>PeekServer · cfg-home</title>", page)
 
     def test_service_name_in_header_and_title(self):
@@ -7849,9 +7819,9 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         _proc, port = self._start("--name", "home")
         base = "http://127.0.0.1:%d" % port
         page = self._page(self._login(port), base)
-        self.assertIn("peekserver@local: <b>home</b>", page)
+        self.assertIn("<b>home</b>", page)
         self.assertIn("<title>PeekServer · home</title>", page)
-        self.assertRegex(page, r'class="path" title="[^"]+">peekserver@local: <b>home</b>')
+        self.assertRegex(page, r'class="path" title="[^"]+"><b>home</b>')
 
     def test_browser_markdown_task_toggle_writes_file(self):
         """预览里点任务框立即写盘、再点取消；长文保存后不跳回顶部。"""
@@ -7913,6 +7883,92 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(r["afterDir"]["placeholder"], "filter files…")
         self.assertTrue(os.path.exists(os.path.join(self.root1, "one.txt")))
         self.assertTrue(os.path.exists(os.path.join(self.root1, "two.txt")))
+
+    def test_browser_preview_resizer(self):
+        """预览 pane 默认 38vw、可拖 360–760、记忆、双击复位、手机隐藏。"""
+        with open(os.path.join(self.root1, "doc.txt"), "w", encoding="utf-8") as fh:
+            fh.write("hello\n" * 40)
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        js = """const puppeteer = require(CORE);
+(async () => {
+  const b = await puppeteer.launch({ executablePath: EXE,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const p = await b.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push(String(e)));
+  await p.setViewport({ width: 1440, height: 900 });
+  await p.goto(URLV + '/login', { waitUntil: 'networkidle0' });
+  await p.type('input[name=password]', PASSV);
+  await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle0' }),
+                     p.keyboard.press('Enter')]);
+  await p.waitForSelector('#content a[data-open]', { timeout: 5000 });
+  await p.evaluate(() => {
+    const a = [...document.querySelectorAll('#content a[data-open]')]
+      .find(x => x.textContent === 'doc.txt');
+    if (!a) throw new Error('doc.txt row missing');
+    a.click();
+  });
+  await p.waitForSelector('#pvPane:not([hidden])', { timeout: 5000 });
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  await wait(300);
+  const box = await p.$eval('#pvResizer', el => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + 120 };
+  });
+  const pvW = () => p.$eval('#pvPane', el => Math.round(el.getBoundingClientRect().width));
+  const heads = await p.evaluate(() => {
+    const h = s => Math.round(document.querySelector(s).getBoundingClientRect().height);
+    return { stat: h('.stat'), pvhead: h('.pvhead'), thead: h('#content table.filelist thead th'),
+             pvsub: h('.pv-sub') };
+  });
+  const before = await pvW();
+  await p.mouse.move(box.x, box.y);
+  await p.mouse.down();
+  await p.mouse.move(box.x - 120, box.y, { steps: 6 });
+  await p.mouse.up();
+  await wait(250);
+  const after = await pvW();
+  const stored = await p.evaluate(() => localStorage.getItem('peek-pv-w2'));
+  await p.evaluate(() => document.getElementById('pvResizer')
+    .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await wait(250);
+  const reset = await pvW();
+  const storedReset = await p.evaluate(() => localStorage.getItem('peek-pv-w2'));
+  const disp = await p.$eval('#pvResizer', el => getComputedStyle(el).display);
+  await p.setViewport({ width: 1000, height: 844 });
+  await wait(250);
+  const narrow = await p.evaluate(() => ({
+    resizer: getComputedStyle(document.getElementById('pvResizer')).display,
+    pv: Math.round(document.getElementById('pvPane').getBoundingClientRect().width),
+    list: getComputedStyle(document.getElementById('content')).display,
+  }));
+  await p.setViewport({ width: 390, height: 844 });
+  await wait(250);
+  const mob = await p.evaluate(() => ({
+    resizer: getComputedStyle(document.getElementById('pvResizer')).display,
+    pv: Math.round(document.getElementById('pvPane').getBoundingClientRect().width),
+    list: getComputedStyle(document.getElementById('content')).display,
+  }));
+  console.log(JSON.stringify({ errors: errs, before, after, stored,
+    reset, storedReset, disp, heads, narrow, mob }));
+  await b.close();
+})();
+"""
+        js = js.replace("URLV", json.dumps(base)).replace("PASSV", json.dumps("test-password"))
+        r = _run_probe_js(self, js)
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(r["heads"]["stat"], r["heads"]["pvhead"], r["heads"])   # 36/36
+        self.assertEqual(r["heads"]["thead"], r["heads"]["pvsub"], r["heads"])   # 26/26
+        self.assertNotEqual(r["disp"], "none")
+        self.assertGreater(r["after"], r["before"] + 60)
+        self.assertTrue(r["stored"] and int(r["stored"]) > r["before"])
+        self.assertLess(r["reset"], r["after"] - 40)
+        self.assertIsNone(r["storedReset"])
+        self.assertEqual(r["narrow"]["resizer"], "none")
+        self.assertEqual(r["narrow"]["list"], "none")
+        self.assertEqual(r["mob"]["resizer"], "none")
+        self.assertEqual(r["mob"]["list"], "none")
 
     def test_browser_preview_name_click_rename(self):
         """预览头文件名虚线 + 单击走顶部命令行；全屏不响应。"""
@@ -8422,13 +8478,12 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         # 遮罩提示水平/垂直居中；窗口高度对齐设计稿
         self.assertRegex(page, r"\.login-ovl\{[^}]*align-items:center")
         self.assertIn("min-height:180px", page)
-        # 登录顶栏改为主壳 token（38px / 0 12 / text-sm），点 13×32 + 9px 圆点
+        # 登录顶栏与主壳同 token；三色点改为品牌方块
         self.assertIn("height:var(--topbar-h);", page)
         self.assertIn("padding:0 var(--space-3);", page)
-        self.assertIn(".login-dot{width:var(--dot-w); height:var(--dot-h);", page)
-        self.assertIn(".login-dot::before{content:\"\"; width:var(--dot-size);", page)
-        # 登录/提取码三色点均不可交互，统一淡色（局部取代 去 opacity）
-        self.assertIn("opacity:.45", page)
+        self.assertIn(".login-logo{", page)
+        self.assertIn(".login-logo i{", page)
+        self.assertNotIn(".login-dot", page)
         # 密码命令行与 `.cmd` 同尺寸（38px / surface / text-md）
         self.assertRegex(page, r"\.login-cmd\{[^}]*height:var\(--cmdbar-h\)")
         self.assertRegex(page, r"\.login-cmd\{[^}]*background:var\(--color-surface\)")
@@ -8437,7 +8492,6 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         # 主题按钮改为线稿 SVG（不再是字体字形）；红黄绿点距收到 13px
         self.assertNotIn("◐", page)
         self.assertIn("M12 4v16", page)
-        self.assertIn(".login-dots{display:flex; align-items:center; gap:0;}", page)
         self.assertNotIn("__VERSION__", page)
         opener = self._login(port)
         with opener.open(base + "/", timeout=3) as resp:
@@ -11093,9 +11147,9 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(plain.get("title"), "")
         anon = self._opener()
         page, _action = self._share_unlock_view(anon, base, share)
-        self.assertIn("peekserver@local: <b>设计 稿</b>", page)
+        self.assertIn("<b>设计 稿</b>", page)
         page2, _a2 = self._share_unlock_view(anon, base, plain, code="D3F9")
-        self.assertIn("peekserver@local: <b>share</b>", page2)
+        self.assertIn("<b>share</b>", page2)
 
     def test_share_task_toggle(self):
         """分享页 md 任务框——单标记翻转、不耗轮、无 revision；只读/close 拒绝。"""
@@ -12310,7 +12364,6 @@ const puppeteer = require(CORE);
         self.assertIn("shareCloseOv", page)
         self.assertIn("shareCloseOk", page)
         # share-mode 不能把红/绿点的 pointer-events 一起关掉（黄点仍装饰）。
-        self.assertIn("html.share-mode .tb .dot.yellow{ pointer-events:none; }", page)
         self.assertIn("html.share-mode #winClose", page)
         self.assertIn("id=\"shareCreateStatus\"", page)
         self.assertIn("id=\"shareEditGroup\"", page)
@@ -12354,15 +12407,19 @@ const puppeteer = require(CORE);
         self.assertIn("fmtRel(it.created_at)", page)
         self.assertIn('var title=(it.title||"").trim();', page)
         # 所有弹窗用红点关闭；分享页任务勾选走受限路由
-        # 移除 setsOv；新增 pluginImportOv（13）
-        self.assertEqual(page.count('<div class="mhd"><span class="dots"'), 13)
-        self.assertIn('class="dot red" data-close="delOv"', page)
-        self.assertIn('class="dot red" data-close="shareOv"', page)
+        #  移除 setsOv； 新增 pluginImportOv； 移除 discardOv（12）
+        self.assertEqual(page.count('<div class="mhd"><span class="dots"'), 0)
+        self.assertEqual(page.count('<span class="mhd-mark"'), 12)
+        self.assertEqual(page.count('class="mx" data-close='), 12)
+        self.assertIn('class="mx" data-close="delOv"', page)
+        self.assertIn('id="utilClose"', page)
+        self.assertIn('id="utilPane"', page)
         self.assertNotIn('class="x" data-close="shareOv"', page)
         self.assertIn('SHARE_VIEW?("/t/"+', page)
         self.assertIn("SHARE_VIEW&&x.tk", page)
-        # 弹层两层与主壳顶栏同 token
+        # 工具 pane 第二层与列表表头同 26px
         self.assertIn(".smtb{\n  /* ", page)
+        self.assertIn("height:26px;", page)
         self.assertIn("min-height:var(--cmdbar-h); padding:0 var(--space-3);", page)
         self.assertIn(".modal .mhd{\n  /* ", page)
         self.assertIn("font-size:var(--text-md); line-height:1.2;", page)
@@ -12482,19 +12539,9 @@ const puppeteer = require(CORE);
         self.assertTrue(r["titleInput"]["focused"])
         self.assertTrue(r["shareClosedByDot"], "分享弹层的红点应能关闭弹层")
         # 弹层黄/绿点淡色且无动画；红点可用；主顶栏黄点淡、绿点可用；登录三色淡
-        self.assertEqual(r["loginDots"]["opacity"], "0.45")
-        self.assertEqual(r["loginDots"]["transition"], "0s")
-        self.assertEqual(r["dots"]["greenOpacity"], "0.45")
-        self.assertEqual(r["dots"]["greenTransition"], "0s")
-        self.assertEqual(r["dots"]["greenPointer"], "none")
-        self.assertEqual(r["dots"]["greenCursor"], "default")
-        self.assertEqual(r["dots"]["yellowOpacity"], "0.45")
-        self.assertEqual(r["dots"]["redOpacity"], "1")
-        self.assertEqual(r["dots"]["topYellow"], "0.45")
-        self.assertEqual(r["dots"]["topGreen"], "1")
-        # 四条顶栏同高、同底色配对、命令行同字号
+        # 列表/预览/工具头部统一 34+26；smtb 与列表表头同层
         self.assertEqual([r["bars"][k] for k in ("tb", "cmd", "smtb", "smcmd")],
-                         [38, 38, 38, 38], r["bars"])
+                         [38, 38, 26, 38], r["bars"])
         self.assertEqual(r["bars"]["smtbBg"], r["bars"]["tbBg"])
         self.assertEqual(r["bars"]["smcmdBg"], r["bars"]["cmdBg"])
         self.assertEqual(r["bars"]["smcmdFont"], "13px")
@@ -13733,103 +13780,6 @@ const puppeteer = require(CORE);
         self.assertEqual(r["mobile"]["pagerBtns"], 2)
         self.assertTrue(r["mobile"]["pszVisible"], "手机也显示 100/page")
         self.assertEqual(r["mobile"]["per"], "100/page")
-
-    def test_browser_mobile_green_dot_dimmed(self):
-        """手机 390px 绿点可见但淡色不可用；1440px 恢复可点，zoom 柔光只在桌面。"""
-        _proc, port = self._start()
-        base = "http://127.0.0.1:%d" % port
-        js = """const puppeteer = require(CORE);
-(async () => {
-  const b = await puppeteer.launch({ executablePath: EXE,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  const p = await b.newPage();
-  const errs = [];
-  p.on('pageerror', e => errs.push(String(e).slice(0, 200)));
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  const probe = () => p.evaluate(() => {
-    const g = document.getElementById('winZoom');
-    const cs = getComputedStyle(g), bs = getComputedStyle(g, '::before');
-    return { exists: !!g, display: cs.display, opacity: bs.opacity,
-             transition: bs.transitionDuration, pointer: cs.pointerEvents,
-             cursor: cs.cursor, shadow: bs.boxShadow,
-             ariaHidden: g.getAttribute('aria-hidden'), disabled: g.disabled,
-             pressed: g.getAttribute('aria-pressed'),
-             dots: document.querySelectorAll('.tb .dots .dot').length,
-             zoom: document.documentElement.classList.contains('zoom'),
-             resizer: getComputedStyle(document.getElementById('sdResizer')).display,
-             overflow: document.documentElement.scrollWidth > window.innerWidth + 1 };
-  });
-  await p.setViewport({ width: 1440, height: 900 });
-  await p.goto(URLV + '/login', { waitUntil: 'networkidle0' });
-  await p.type('input[name=password]', PASSV);
-  await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle0' }),
-                     p.keyboard.press('Enter')]);
-  const out = {};
-  out.desktop = await probe();
-  await p.click('#winZoom');            // 默认放大，第一次点击还原
-  await wait(200);
-  out.desktopRestored = await probe();
-  await p.click('#winZoom');            // 再放大，留下 zoom=on + .on 柔光，验证手机端压掉
-  await wait(200);
-  out.desktopZoomed = await probe();
-  await p.setViewport({ width: 390, height: 844 });
-  await wait(300);
-  out.mobile = await probe();
-  await p.evaluate(() => document.getElementById('winZoom').click());
-  await wait(200);
-  out.mobileAfterClick = await probe();
-  await p.setViewport({ width: 1440, height: 900 });
-  await wait(300);
-  out.back = await probe();
-  await b.close();
-  console.log(JSON.stringify(Object.assign({ errors: errs }, out)));
-})();
-"""
-        js = js.replace("URLV", json.dumps(base)).replace("PASSV", json.dumps("test-password"))
-        r = _run_probe_js(self, js)
-        self.assertEqual(r["errors"], [])
-        d = r["desktop"]
-        self.assertTrue(d["exists"])
-        self.assertNotEqual(d["display"], "none")
-        self.assertEqual(d["dots"], 3, d)
-        self.assertEqual(d["opacity"], "1")
-        self.assertEqual(d["pointer"], "auto")
-        self.assertIsNone(d["ariaHidden"])
-        self.assertFalse(d["disabled"])
-        self.assertTrue(d["zoom"], "默认全视口")
-        self.assertEqual(d["pressed"], "true")
-        self.assertNotEqual(d["shadow"], "none")
-        self.assertNotEqual(d["resizer"], "none", "PC 显示侧栏拖拽条")
-        self.assertFalse(d["overflow"])
-        restored = r["desktopRestored"]
-        self.assertFalse(restored["zoom"])
-        self.assertEqual(restored["pressed"], "false")
-        self.assertEqual(restored["shadow"], "none")
-        z = r["desktopZoomed"]
-        self.assertTrue(z["zoom"])                     # 桌面绿点可点
-        self.assertNotEqual(z["shadow"], "none")       # 放大态常亮柔光
-        self.assertEqual(z["pressed"], "true")
-        m = r["mobile"]
-        self.assertNotEqual(m["display"], "none", "手机端绿点不再隐藏")
-        self.assertEqual(m["opacity"], "0.45")
-        self.assertEqual(m["transition"], "0s")
-        self.assertEqual(m["pointer"], "none")
-        self.assertEqual(m["cursor"], "default")
-        self.assertEqual(m["ariaHidden"], "true")
-        self.assertTrue(m["disabled"])
-        self.assertTrue(m["zoom"], "手机端保留既有 zoom 状态")
-        self.assertEqual(m["shadow"], "none", "手机端不显示放大态柔光")
-        self.assertEqual(m["dots"], 3)
-        self.assertEqual(m["resizer"], "none", "移动端不显示侧栏拖拽条")
-        self.assertFalse(m["overflow"], "390px 顶栏不得横向溢出")
-        self.assertTrue(r["mobileAfterClick"]["zoom"], "手机端绿点不可用：点击不切换 zoom")
-        b2 = r["back"]
-        self.assertFalse(b2["disabled"])
-        self.assertIsNone(b2["ariaHidden"])
-        self.assertEqual(b2["opacity"], "1")
-        self.assertEqual(b2["pointer"], "auto")
-        self.assertTrue(b2["zoom"], "回桌面仍保持放大态")
-        self.assertNotEqual(b2["shadow"], "none", "回桌面恢复放大态柔光")
 
     def test_browser_mobile_dock_preview_breadcrumb(self):
         """390px 深路径不顶出视图、长行 txt 不撑宽预览、八按钮 dock 不出屏。"""

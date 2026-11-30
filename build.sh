@@ -15,8 +15,7 @@ python3 tools/build_tokens.py
 # 拆分守门——顶层重名 / 合并顺序 / 包模式导入方向；先检查再拼接。
 python3 tools/check_modules.py
 
-# 合并顺序：config（常量/工具）→ _page（生成的页面模板）→ template（单文件覆盖层）→
-# core（跨域低层助手）→ server（HTTP 服务与生命周期）→ cli（入口）
+# 合并顺序：依赖在前、入口在后；完整列表见下方 ORDER（config → … → cli）。
 ORDER=(config _page template core auth trash upload fs settings service_config shares hosting plugins preview preview_daemon routes_files routes_shares routes_plugins routes_base service_core server cli)
 
 {

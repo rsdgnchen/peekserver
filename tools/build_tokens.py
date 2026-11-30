@@ -26,7 +26,7 @@ BP_WIDE = 1920
 # 这些组件 token 必须真的被 components/shell 使用，防止迁移回退成裸 px。
 REQUIRED_TOKENS = (
     "--win-w", "--win-h", "--win-pad",
-    "--dot-w", "--dot-h", "--dot-size", "--dot-sm",
+    "--dot-sm",
     "--cbx-size", "--cbx-hit", "--cbx-mark", "--cbx-dash-w", "--cbx-dash-h",
     "--hit", "--icon-btn", "--control-sm", "--control-xs",
     "--col-pick", "--col-icon", "--col-type", "--col-size", "--col-time", "--col-acts",

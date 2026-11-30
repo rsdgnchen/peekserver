@@ -414,7 +414,7 @@ POST /api/plugins/<id>/blob/session/<uid>/cancel
   blob id 在访问日志里脱敏。
 - **Blob 边界**：blob 只落 `<plugins>/<id>/data/blobs/`，不经 `/apps`、`/h`、
   `/s` 暴露；下载必须登录态；未被 kv 引用且超过 10 分钟宽限的 blob 由 GC 删除。
-- **明文**：v1 不做应用层加密（标准库无 AEAD），依赖 0700/0600 + OS 磁盘加密；
+- **明文**：不做应用层加密，依赖 0700/0600 + OS 磁盘加密；
   API key 等敏感值仍由插件以明文经 bridge 读写。
 - **迁移**：A1 的浏览器 IndexedDB 数据不自动迁移；首次使用从空存储开始（插件自己的
   导出/导入负责旧数据）。

@@ -1,7 +1,7 @@
 # template.py — 固定页面模板（壳代码写死，调用方不参与页面结构）
 #：本模块从 server.py 拆出（**纯搬移，无行为变更**）——UI 重写要频繁改动模板，
-# 独立文件才有干净的 diff；build.sh 的拼接顺序 config → template → server → cli 保证
-# 合并产物里 `_INDEX_TEMPLATE` / `_SINGLE_OVERLAY` 仍在全局空间。
+# 独立文件才有干净的 diff；build.sh 按 ORDER 拼接，保证合并产物里
+# `_INDEX_TEMPLATE` / `_SINGLE_OVERLAY` 仍在全局空间。
 # 模板内长行**有意为之**（HTML/CSS/JS 单行压缩内联，防外部依赖），故 pyproject 对本文件
 # 豁免 E501；改模板后务必跑真机路由测试与真实浏览器几何回归（规格）。
 

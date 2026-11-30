@@ -20,10 +20,10 @@ import urllib.request
 import zipfile
 
 # 包模式（`pip install -e .` / `python -m peekserver`）的符号解析：CLI 调用的服务
-# 符号由 server.py 提供、版本号由 config.py 提供。**缺了这段，包模式整体 NameError**——
-# 而合并产物（build.sh 按 config→server→cli 拼接）里名字已在全局空间，相对导入必然
-# ImportError，故与 server.py 对 `.config` 的同款写法吞掉。静态分析看不到这层，故
-# pyproject 对 cli.py 豁免 F821（跨模块引用）+ 这里的 E402/F401。
+# 符号由各域模块提供、版本号由 config.py 提供。**缺了这段，包模式整体 NameError**——
+# 而合并产物（build.sh 按 ORDER 拼接）里名字已在全局空间，相对导入必然 ImportError，
+# 故与 server.py 对 `.config` 的同款写法吞掉。静态分析看不到这层，故 pyproject 对 cli.py
+# 豁免 F821（跨模块引用）+ 这里的 E402/F401。
 try:
     from .auth import _auth_init, auth_set_password, auth_unlock  # noqa: E402, F401
     from .config import (  # noqa: E402, F401

@@ -1,6 +1,7 @@
 # plugins.py — app 插件：清单加载/path token/CSP/401 页/服务端存储/blob
-# static 插件无进程/端口；OS 托管 /apps/<id>/<launch-token>/。HTTP 路由与 iframe 握手
-# 仍在 server.py。依赖 auth（nonce）、settings（accent）与 core（目录/配额）。
+# static 插件无进程/端口；OS 托管 /apps/<id>/<launch-token>/。HTTP 路由在
+# routes_plugins.py，iframe 握手在 templates/shell.html。依赖 auth（nonce）、settings
+# （accent）与 core（目录/配额）。
 
 try:
     from .auth import _csp_nonce

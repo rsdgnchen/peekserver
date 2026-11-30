@@ -1,6 +1,7 @@
 # auth.py — 认证/会话/密码/锁定/审计/来源与 Cookie 判定
 # 只放登录态与来源判定：SQLite 用户/会话、scrypt 密码、失败锁定、审计、CSRF/Origin/
-# Cookie、登录/主壳 CSP 与 healthz。HTTP 路由与页面渲染仍留在 server.py（Phase 4 再拆）。
+# Cookie、登录/主壳 CSP 与 healthz。HTTP 路由与页面渲染在 routes_base.py / routes_*.py
+# 与 preview.py。
 # 依赖顺序：config → core → auth。
 
 try:

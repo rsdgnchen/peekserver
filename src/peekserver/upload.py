@@ -1,5 +1,6 @@
 # upload.py — 流式 multipart 上传 / 原子落盘 / 同名 409 / 文件夹预检
-# 只负责请求体解析与目标目录/落盘；HTTP 路由、同名冲突交互和页面仍在 server.py。
+# 只负责请求体解析与目标目录/落盘；HTTP 路由、同名冲突交互和页面在 routes_files.py /
+# templates/shell.html。
 # 依赖 core（临时文件/根判定/磁盘余量）、trash（覆盖前旧文件进回收站）与 auth（审计）。
 
 try:

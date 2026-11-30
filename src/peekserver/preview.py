@@ -1,7 +1,7 @@
 # preview.py — 预览渲染 + 常驻服务的索引状态
 # 预览模式（serve/无参）与服务模式（run）共用同一套页面渲染器；服务模式额外用
 # _service_state/_refresh/_scan 维护根/目录索引，故这两块放同一模块避免 preview→server 环。
-# HTTP 路由分派与 _ServiceHandler 仍在 server.py。
+# HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
 
 try:
     from .auth import _auth_connect, _csp_nonce, _page_csp

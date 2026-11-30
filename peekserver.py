@@ -43,7 +43,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.68.1"
+_PEEK_VERSION = "0.69.4"
 
 
 def _pid_alive(pid):
@@ -198,13 +198,16 @@ _INDEX_TEMPLATE = r"""<!doctype html>
     t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';
   }
   document.documentElement.dataset.theme=t;
-  if(localStorage.getItem('peek-zoom')!=='0') document.documentElement.classList.add('zoom');
   /* PC 侧栏收纳状态先应用，避免首屏闪一下再收起*/
   if(localStorage.getItem('ds-preview-side')==='0') document.documentElement.classList.add('sd-off');
   /* PC 侧栏宽度先应用，避免先 210 再跳到记忆宽度*/
   var sw=parseInt(localStorage.getItem('peek-side-w')||"",10);
   if(sw>=210&&sw<=460&&window.matchMedia&&window.matchMedia('(min-width:821px)').matches)
     document.documentElement.style.setProperty('--sidebar-w',sw+'px');
+  /* 预览/工具 pane 宽度先应用，避免先 38vw 再跳到记忆宽度*/
+  var pw=parseInt(localStorage.getItem('peek-pv-w2')||"",10);
+  if(pw>=360&&pw<=960&&window.matchMedia&&window.matchMedia('(min-width:1001px)').matches)
+    document.documentElement.style.setProperty('--pv-w',pw+'px');
 }catch(e){}})();
 </script>
 <style>
@@ -248,9 +251,6 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-orange:         #b5601f;
   --color-danger:         #c0392b;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：light 用反色*/
   --color-selection-bg:   #2d7d4f;
@@ -309,6 +309,8 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --row-h: 30px;
   --hdr-h: 26px;
   --sidebar-w: 210px;
+  --pv-w: clamp(420px, 48vw, 920px);
+  --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
 
@@ -330,10 +332,7 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --foot-h: 32px;
   /* 行号 gutter 宽度；页面按行数覆盖（组件局部变量，非设计令牌）*/
   --ln-w: 5ch;
-  --dot-size: 9px;
   --dot-sm: 7px;
-  --dot-w: 13px;
-  --dot-h: 32px;
   --cbx-size: 14px;
   --cbx-hit: 32px;
   --cbx-mark: 10px;
@@ -395,9 +394,6 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-orange:         #ffa657;
   --color-danger:         #ff7b72;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：dark 用软底彩字*/
   --color-selection-bg:   rgba(126,231,135,.10);
@@ -478,6 +474,43 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-selection-fg:   #f08fa8;
 }
 
+/* ============================================================
+    平铺皮肤：Paper（light）/ Tokyo Night（dark）
+   ------------------------------------------------------------
+   只覆盖底色/边框/文字层；accent 仍由现有 5 套 accent 控制。
+   半径归零、纹理关闭，配合无窗口壳的方形 pane。
+   ============================================================*/
+html[data-theme="light"]{
+  --color-canvas:         #e7e3da;
+  --color-surface:        #f7f4ed;
+  --color-surface-muted:  #efe9dd;
+  --color-border:         #c9c0b0;
+  --color-border-subtle:  #ded6c8;
+  --color-text:           #25231f;
+  --color-text-secondary: #6f675a;
+  --color-text-tertiary:  #9b9284;
+  --color-overlay:        rgba(40,35,28,.30);
+  --texture-opacity:      0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+}
+html[data-theme="dark"]{
+  --color-canvas:         #14141b;
+  --color-surface:        #1a1b26;
+  --color-surface-muted:  #1f2335;
+  --color-border:         #2f334d;
+  --color-border-subtle:  #24283b;
+  --color-text:           #c0caf5;
+  --color-text-secondary: #9aa5ce;
+  --color-text-tertiary:  #565f89;
+  --color-overlay:        rgba(8,8,12,.58);
+  --texture-opacity:      0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+}
+
 /* ===== tokens:end =====*/
 /* ===== components:begin =====*/
 /* ============================================================
@@ -541,33 +574,6 @@ svg{ display:block; }
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
 }
-.dots{ display:flex; gap:0; flex:none; }
-.dots .dot{
-  width:var(--dot-w); height:var(--dot-h); border:0; background:none; padding:0; margin:0;
-  position:relative; display:grid; place-items:center; cursor:pointer; flex:none;
-}
-.dots .dot.yellow{ cursor:default; }
-.dots .dot::before{
-  content:""; width:var(--dot-size); height:var(--dot-size); border-radius:50%; display:block;
-  transition: transform .12s ease, box-shadow .12s ease;
-}
-.dots .dot.red::before{ background: var(--color-traffic-red); }
-.dots .dot.yellow::before{ background: var(--color-traffic-yellow); }
-.dots .dot.green::before{ background: var(--color-traffic-green); }
-.dots .dot.red:hover::before, .dots .dot.red:focus-visible::before{
-  transform:scale(1.18); box-shadow:0 0 4px 1px var(--color-traffic-red);
-}
-.dots .dot.green:hover::before, .dots .dot.green:focus-visible::before{
-  transform:scale(1.18); box-shadow:0 0 4px 1px var(--color-traffic-green);
-}
-.dots .dot.green.on::before{ box-shadow:0 0 4px 1px var(--color-traffic-green); }
-/* 不可用/装饰点（顶栏黄、弹层黄/绿）统一淡色、无 hover 动画；
-   可点的红/绿（关闭、放大）保持原样。*/
-.dots .dot[aria-hidden="true"]{ cursor:default; pointer-events:none; }
-.dots .dot[aria-hidden="true"]::before{ opacity:.45; transition:none; }
-.dots .dot[aria-hidden="true"]:hover::before,
-.dots .dot[aria-hidden="true"]:focus-visible::before{ transform:none; box-shadow:none; }
-@media (prefers-reduced-motion: reduce){ .dots .dot::before{ transition:none; } }
 .tb .path{ color: var(--color-text); margin-left: var(--space-1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tb .path b{ color: var(--color-accent); font-weight:400; }
 .tb .sp{ margin-left:auto; display:flex; align-items:center; gap: var(--space-3); flex:none; }
@@ -678,6 +684,7 @@ svg{ display:block; }
   color: var(--color-text-secondary);
   min-height:34px;
   min-width:0;
+  background:var(--color-surface-muted);
 }
 .stat b{ color: var(--color-text); font-weight:400; }
 .stat .r{ margin-left:auto; display:flex; gap: var(--space-2); align-items:center; flex:none; }
@@ -822,8 +829,6 @@ svg{ display:block; }
 .pv{ display:none; flex:1; min-height:0; min-width:0; background: var(--color-surface); }
 /* 编辑态不再用整框 accent outline；模式由 preview 头的 editing 标签表达*/
 .mn.pv-mode .pv{ display:flex; flex-direction:column; }
-.mn.pv-mode #content, .mn.pv-mode .chips, .mn.pv-mode #pager{ display:none; }
-.mn.pv-mode #pickAllWrap, .mn.pv-mode #crumb, .mn.pv-mode #count, .mn.pv-mode #statList{ display:none; }
 /* ===== app 插件视图 =====*/
 .pluginview{ display:none; flex:1; min-height:0; min-width:0; background:var(--color-surface); }
 .mn.plugin-mode .pluginview{ display:flex; }
@@ -856,8 +861,6 @@ html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
 .pvhead #lbRaw{ color: var(--color-text-secondary); display:inline-flex; }
 .pvhead #lbRaw:hover{ color: var(--color-accent); }
 #lbRaw[aria-disabled="true"]{ opacity:.35; pointer-events:none; }
-.mn.pv-mode #pvActs{ display:flex; }
-.mn.pv-mode #selBox{ display:none; }
 .pvinfo{ color: var(--color-text-secondary); font-size: var(--text-sm); white-space:nowrap; }
 .pvinfo.dirty{ color: var(--color-accent); }
 .sp[hidden]{ display:none; }
@@ -881,7 +884,6 @@ html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
 }
 .modal.open{ display:grid; }
 /* 丢弃确认从预览里弹出，压在预览与普通弹层之上。*/
-#discardOv{ z-index: calc(var(--z-toast) + 1); }
 .modal .mbox{
   width:min(420px, 92vw);
   background: var(--color-surface);
@@ -899,6 +901,15 @@ html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
   border-bottom: var(--border-w) solid var(--color-border);
   font-size: var(--text-sm);
 }
+.modal .mhd{ position:relative; }
+.modal .mhd-mark{ width:6px; height:6px; flex:none; background:var(--color-danger); }
+.modal .mx{
+  position:absolute; right:var(--space-2); top:50%; transform:translateY(-50%);
+  width:22px; height:22px; display:grid; place-items:center;
+  border:0; background:none; color:var(--color-text-secondary);
+  font:inherit; font-size:var(--text-lg); line-height:1; cursor:pointer;
+}
+.modal .mx:hover{ color:var(--color-accent); }
 .modal .mbd{ padding: var(--space-3); font-size: var(--text-sm); color: var(--color-text-secondary); line-height: var(--leading-base); }
 .modal .mbd b{ color: var(--color-text); font-weight:400; }
 .modal .conflict-all{ display:flex; align-items:center; gap: var(--space-1); padding:0 var(--space-3) var(--space-2); font-size: var(--text-xs); color: var(--color-text-secondary); cursor:pointer; }
@@ -1046,6 +1057,14 @@ html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
 .sd .frow:hover{ background: var(--color-accent-soft); color: var(--color-accent); }
 .sd .frow.on{ color: var(--color-accent); font-weight:500; }
 .sd .frow .dot{ width:var(--dot-sm); height:var(--dot-sm); border-radius:50%; background:currentColor; opacity:.55; flex:none; }
+/* SYSTEM 行用 16px 线性图标替代圆点；与树/文件类型同一套 24 grid / 1.7*/
+.sd .frow.sys .dot{ display:none; }
+.sd .frow .sico{
+  width:16px; height:16px; flex:0 0 16px; display:inline-flex; align-items:center;
+  justify-content:center; color:var(--color-text-tertiary);
+}
+.sd .frow .sico svg{ width:16px; height:16px; }
+.sd .frow.on .sico{ color:var(--color-accent); }
 /* 目录树的展开箭头（复用 chevron-right，展开时旋转 90°；空位保持对齐）*/
 .sd .frow .car{
   width:14px; height:14px; flex:none; color: var(--color-text-tertiary);
@@ -1457,7 +1476,6 @@ html.sd-off .sd-resizer, html.pv-full .sd-resizer, html.share-mode .sd-resizer{ 
 /* ≥1920px 满宽（保留 .app 的 20px 外框，窗口边框/圆角不拆）*/
 @media (min-width:1920px){ .win{ width:100%; } }
 
-/* 绿灯最大化/还原（全视口；默认开，peek-zoom=0 才还原；head 脚本先应用，避免刷新弹回）*/
 html.zoom .app{ padding:0; }
 html.zoom .win{ width:100%; height:100vh; height:100dvh; max-height:none; border:0; border-radius:0; box-shadow:none; }
 /* 预览全屏——只保留预览头 + dock，隐藏顶栏/命令行/侧栏与列表框架。
@@ -1499,11 +1517,11 @@ td.acts a:first-child:not(:last-child){ margin-right:var(--gap-icon); }
 /* =====  创建分享：auth 壳终端弹层（同窗创建/结果） =====*/
 .modal .sharemb{ width:min(800px,92vw); max-height:88vh; display:flex; flex-direction:column; }
 .smtb{
-  /* 等于主壳顶栏 `.tb`（38px / 0 12 / surface-muted / text-sm）*/
+  /* 与列表表头同层（26px / surface-muted / dashed），不再用 38px 顶栏高*/
   display:flex; align-items:center; gap:var(--space-2); flex:none;
-  height:var(--topbar-h);
+  height:26px;
   padding:0 var(--space-3);
-  border-bottom:var(--border-w) solid var(--color-border);
+  border-bottom:var(--border-w) dashed var(--color-border);
   background:var(--color-surface-muted); color:var(--color-text-secondary); font-size:var(--text-sm);
 }
 .smpath{ color:var(--color-text); flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -1870,6 +1888,179 @@ html.host-view #content .cbx{ display:none !important; }
 }
 .hostlist .host-cap:hover{ text-decoration-thickness:2px; }
 
+/* =====  平铺壳：树 | 列表 | 预览（桌面）；窄屏回退单列 =====*/
+.app{ display:block; padding:0; background: var(--color-canvas); }
+.win{
+  width:100%; height:100vh; height:100dvh; max-height:none;
+  border:0; border-radius:0; box-shadow:none; background: transparent;
+}
+.mn{
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto auto minmax(0,1fr) auto auto;
+  min-height:0; min-width:0; background: var(--color-surface);
+  position:relative;
+}
+.mn.pv-mode, .mn.util-mode{ grid-template-columns:minmax(0,1fr) var(--pv-w); }
+.mn > .stat{ grid-column:1; grid-row:1; }
+.mn > .chips{ grid-column:1; grid-row:2; }
+.mn > #content{ grid-column:1; grid-row:3; min-height:0; }
+.mn > .pluginview{ grid-column:1 / -1; grid-row:1 / -1; }
+.mn > #pager{ grid-column:1; grid-row:4; }
+.mn > #actionbar{ grid-column:1; grid-row:5; }
+.pv-resizer{
+  display:none;
+  position:absolute; top:0; bottom:0;
+  right:var(--pv-w); transform:translateX(50%);
+  width:var(--pv-resizer-w); z-index:2;
+  cursor:col-resize; touch-action:none; background:transparent;
+}
+.mn.pv-mode > .pv-resizer, .mn.util-mode > .pv-resizer{ display:block; }
+.pv-resizer::before{
+  content:""; position:absolute; top:50%; left:50%;
+  width:3px; height:34px; transform:translate(-50%,-50%);
+  background:var(--color-text-tertiary); opacity:.28;
+}
+.pv-resizer:hover::before, .pv-resizer:focus-visible::before,
+.pv-resizer:active::before{ opacity:.8; background:var(--color-accent); }
+html.pv-resizing, html.pv-resizing *{ cursor:col-resize !important; user-select:none !important; }
+.pv-pane{
+  grid-column:2; grid-row:1 / -1;
+  display:none; flex-direction:column; min-width:0; min-height:0;
+  border-left: var(--border-w) solid var(--color-border);
+  background: var(--color-surface);
+}
+.mn.pv-mode > .pv-pane:not([hidden]){ display:flex; }
+.pv-pane .pvhead{
+  flex:0 0 36px;
+  display:flex; align-items:center; gap:var(--space-2);
+  padding:0 var(--space-2);
+  background:var(--color-surface-muted);
+  border-bottom:var(--border-w) solid var(--color-border);
+}
+.pv-pane .pvh-name{ flex:1 1 auto; min-width:0; }
+.pv-pane .pvh-facts{ flex:0 1 auto; margin-left:auto; max-width:58%; }
+.pv-pane .pv-sub{
+  flex:0 0 26px; display:flex; align-items:center;
+  padding:0 var(--space-2);
+  background:var(--color-surface);
+  border-bottom:var(--border-w) dashed var(--color-border);
+}
+.pv-pane .pv-sub .pvh-facts{
+  display:flex; align-items:center; width:100%; max-width:none;
+  margin-left:0; gap:var(--space-1); overflow:hidden;
+}
+.pv-pane .pv-sub #lbMeta{
+  margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.pv-pane .pv{ display:flex; flex-direction:column; flex:1; min-height:0; }
+.pv-pane #pvBody{ flex:1; }
+.pvfoot{
+  flex:0 0 var(--foot-h);
+  display:flex; align-items:center; gap:var(--space-2);
+  padding:0 var(--space-2);
+  border-top:var(--border-w) solid var(--color-border);
+  background:var(--color-surface-muted);
+}
+.pvfoot .pvinfo{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pvfoot .pvacts{ margin-left:auto; display:flex; align-items:center; gap:var(--space-1); }
+.pvfoot .pvacts[hidden]{ display:none; }
+.mn.plugin-mode > .pv-pane{ display:none; }
+html.pv-full .mn.pv-mode{ grid-template-columns:minmax(0,1fr); }
+html.pv-full .mn.pv-mode > .stat,
+html.pv-full .mn.pv-mode > .chips,
+html.pv-full .mn.pv-mode > #content,
+html.pv-full .mn.pv-mode > #pager,
+html.pv-full .mn.pv-mode > #actionbar{ display:none; }
+html.pv-full .mn.pv-mode > .pv-pane:not([hidden]){ grid-column:1; grid-row:1 / -1; border-left:0; }
+html.pv-full .pv-resizer{ display:none; }
+html.pv-full .mn.pv-mode > .pv-resizer,
+html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
+@media (max-width:1000px){
+  .mn.pv-mode{ grid-template-columns:minmax(0,1fr); }
+  .mn.pv-mode > .stat, .mn.pv-mode > .chips, .mn.pv-mode > #content,
+  .mn.pv-mode > #pager, .mn.pv-mode > #actionbar{ display:none; }
+  .mn.pv-mode > .pv-pane:not([hidden]){ grid-column:1; grid-row:1 / -1; border-left:0; }
+  .pv-resizer{ display:none !important; }
+}
+
+/* 顶栏：品牌 + 作用域 + 状态图标；去掉红黄绿窗口点*/
+.tb{ gap: var(--space-2); }
+.tb .brand{
+  display:flex; align-items:center; gap: var(--space-2); flex:none;
+  padding-right: var(--space-3); border-right: var(--border-w) solid var(--color-border);
+  color: var(--color-text); letter-spacing:.02em;
+}
+.tb .logo{ width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none; }
+.tb .logo i{ display:block; background: var(--color-text-tertiary); }
+.tb .logo i:nth-child(1){ background: var(--color-accent); }
+.tb .logo i:nth-child(4){ background: var(--color-text-secondary); }
+.tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
+
+/* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/
+.pv-pane .dirty-bar{
+  flex:0 0 30px;
+  display:flex; align-items:center; gap:var(--space-2);
+  padding:0 var(--space-2);
+  background:var(--color-surface-muted);
+  border-top: var(--border-w) solid var(--color-accent);
+  color:var(--color-accent);
+  font-size:var(--text-xs);
+}
+.pv-pane .dirty-bar[hidden]{ display:none; }
+.pv-pane .dirty-bar .r{ margin-left:auto; display:flex; gap:var(--space-3); }
+.pv-pane .dirty-bar #pvSave{ color:var(--color-accent); }
+
+/* ===== share / hosting 创建工具 pane（替代 800×88vh 弹层） =====*/
+.mn.util-mode > .pv-pane{ display:none; }
+.util-pane{
+  grid-column:2; grid-row:1 / -1;
+  display:none; flex-direction:column; min-width:0; min-height:0;
+  border-left: var(--border-w) solid var(--color-border);
+  background: var(--color-surface);
+}
+.mn.util-mode > .util-pane:not([hidden]){ display:flex; }
+.util-head{
+  flex:0 0 36px; display:flex; align-items:center; gap:var(--space-2);
+  padding:0 var(--space-2);
+  background:var(--color-surface-muted);
+  border-bottom:var(--border-w) solid var(--color-border);
+}
+.util-head .t{ color:var(--color-text); font-size:var(--text-xs); letter-spacing:.1em; text-transform:uppercase; }
+.util-tabs{ display:flex; gap:var(--space-3); }
+.util-tabs .ut{
+  border:0; background:none; padding:0 0 2px; color:var(--color-text-tertiary);
+  font:inherit; font-size:var(--text-xs); letter-spacing:.06em; text-transform:lowercase;
+  border-bottom:var(--border-w) dotted transparent; cursor:pointer;
+}
+.util-tabs .ut.on{ color:var(--color-accent); border-bottom-color:var(--color-accent); }
+.util-head .x{
+  margin-left:auto; width:22px; height:22px; display:grid; place-items:center;
+  border:0; background:none; color:var(--color-text-secondary); font:inherit; cursor:pointer;
+}
+.util-head .x:hover{ color:var(--color-accent); }
+.util-pane .modal{
+  position:static; inset:auto; z-index:auto;
+  display:none; padding:0; background:none;
+  flex:1; min-height:0; overflow:hidden; place-items:stretch;
+}
+.util-pane .modal.open{ display:flex; }
+.util-pane .modal .mbox.sharemb{
+  width:100%; max-width:none; height:100%; max-height:none;
+  border:0; box-shadow:none; border-radius:0;
+}
+.util-pane .smtb{ padding:0 var(--space-2); }
+.util-pane .smbody{ flex:1; overflow:auto; }
+.util-pane .smlist{ max-height:none; flex:1; }
+.util-pane .smft{ flex:none; }
+@media (max-width:1000px){
+  .mn.util-mode{ grid-template-columns:minmax(0,1fr); }
+  .mn.util-mode > .stat, .mn.util-mode > .chips, .mn.util-mode > #content,
+  .mn.util-mode > #pager, .mn.util-mode > #actionbar, .mn.util-mode > .pv-pane{ display:none; }
+  .mn.util-mode > .util-pane:not([hidden]){ grid-column:1; grid-row:1 / -1; border-left:0; }
+  .pv-resizer{ display:none !important; }
+}
+
 /* ===== components:end =====*/
 </style>
 </head>
@@ -1877,17 +2068,14 @@ html.host-view #content .cbx{ display:none !important; }
 <div class="app">
   <div class="win">
     <header class="tb" id="appbar">
-      <div class="dots" role="group" aria-label="窗口控制">
-        <button type="button" class="dot red" id="winClose" title="关闭预览服务" aria-label="关闭预览服务"></button>
-        <span class="dot yellow" aria-hidden="true"></span>
-        <button type="button" class="dot green" id="winZoom" title="放大窗口" aria-label="放大窗口" aria-pressed="false"></button>
-      </div>
-      <div class="path" title="__SCOPE_ROOTS__">peekserver@local: <b>__SCOPE_TITLE__</b></div>
+      <div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b>peekserver</b></div>
+      <div class="path" title="__SCOPE_ROOTS__"><b>__SCOPE_TITLE__</b></div>
       <div class="sp">
         <button type="button" class="ttl" id="ttl" data-ttl-left="__TTL_LEFT__" title="剩余时间 · 点击关闭服务">TTL <span id="ttlVal">__TTL__</span></button>
         <button type="button" class="icon" id="refresh" title="重新扫描磁盘" aria-label="重新扫描磁盘" data-icon="refresh" data-icon-size="16"></button>
         <button type="button" class="icon" id="theme" title="切换深浅色" aria-label="切换深浅色" data-icon="theme" data-icon-size="16"></button>
         <button type="button" class="icon" id="filterBtn" title="筛选" aria-label="筛选" data-icon="panel" data-icon-size="16" aria-pressed="false"></button>
+        <button type="button" class="icon" id="winClose" title="关闭预览服务" aria-label="关闭预览服务" data-icon="close" data-icon-size="16"></button>
         <form id="logoutForm" class="logoutForm" method="post" action="__BASE__/logout" hidden>
           <input type="hidden" name="csrf" value="__CSRF__">
         </form>
@@ -1941,24 +2129,15 @@ html.host-view #content .cbx{ display:none !important; }
               <button type="button" class="vbtn" id="viewToggle" title="切换为网格" aria-label="当前列表视图，切换到网格" data-icon="list" data-icon-size="14" data-view="list"></button>
             </span>
           </div>
-          <div class="pvhead" id="pvHead" hidden>
-            <span class="pvh-name"><bdi id="lbCap"></bdi><span class="pvh-mode" id="pvhMode" hidden>editing</span><span class="pvh-dirty" id="pvhDirty" hidden>*</span></span>
-            <span class="pvh-idx" id="lbIdx"></span>
-            <span class="pvh-facts"><span id="lbMeta"></span><button type="button" class="pvtog" id="lbLines" title="show line numbers" aria-label="show line numbers" aria-pressed="false" hidden>lines</button><button type="button" class="pvtog" id="lbReflow" title="reflow text" aria-label="reflow text" aria-pressed="false" hidden>reflow</button><a id="lbRaw" href="#" target="_blank" rel="noopener" style="display:none" title="open in new window" aria-label="open in new window" data-icon="external" data-icon-size="14"></a><button type="button" class="pvtog" id="lbNet" title="允许页面联网（默认关闭）" aria-label="允许页面联网" aria-pressed="false" hidden>online</button><button type="button" class="pvtog" id="lbHosting" title="复制公开链接（未发布则发布）" aria-label="复制公开链接" hidden>hosting</button><button type="button" class="pvtog" id="lbShare" title="为当前文件创建链接" aria-label="为当前文件创建链接" hidden>link</button></span>
-          </div>
         </div>
         <div class="chips" id="chips" hidden></div>
         <div class="list" id="content"></div>
-        <div class="pv" id="pv" hidden>
-          <div id="pvBody" tabindex="-1"></div>
-        </div>
         <div class="pluginview" id="pluginView" hidden>
           <iframe id="pluginFrame" title="plugin" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-downloads allow-popups"></iframe>
         </div>
         <div class="foot" id="pager"></div>
         <div class="ft" id="actionbar" role="region" aria-label="文件操作">
           <span class="si" id="selBox">sel <b id="selN">[0]</b></span>
-          <span class="pvinfo" id="pvInfo" hidden></span>
           <div class="up" id="upBox" hidden>
             <span class="upname" id="upName"></span>
             <span class="upbar"><i id="upFill"></i></span>
@@ -2010,6 +2189,26 @@ html.host-view #content .cbx{ display:none !important; }
             <button type="button" class="b" id="restoreBtn" title="恢复选中" hidden>restore</button>
             <button type="button" class="b q" id="emptyBtn" title="清空回收站" hidden>empty</button>
           </div>
+          <span class="share-exp" id="shareExp" hidden>expires <b id="shareExpVal">--</b></span>
+        </div>
+      <div class="pv-resizer" id="pvResizer" role="separator" aria-orientation="vertical" aria-label="调整预览宽度" title="拖动调整预览宽度；双击复位" tabindex="0" aria-valuemin="360" aria-valuemax="960"></div>
+      <aside class="pv-pane" id="pvPane" hidden>
+        <div class="pvhead" id="pvHead" hidden>
+          <span class="pvh-name"><bdi id="lbCap"></bdi><span class="pvh-mode" id="pvhMode" hidden>editing</span><span class="pvh-dirty" id="pvhDirty" hidden>*</span></span>
+          <span class="pvh-idx" id="lbIdx"></span>
+        </div>
+        <div class="pv-sub" id="pvSub">
+          <span class="pvh-facts"><span id="lbMeta"></span><button type="button" class="pvtog" id="lbLines" title="show line numbers" aria-label="show line numbers" aria-pressed="false" hidden>lines</button><button type="button" class="pvtog" id="lbReflow" title="reflow text" aria-label="reflow text" aria-pressed="false" hidden>reflow</button><a id="lbRaw" href="#" target="_blank" rel="noopener" style="display:none" title="open in new window" aria-label="open in new window" data-icon="external" data-icon-size="14"></a><button type="button" class="pvtog" id="lbNet" title="允许页面联网（默认关闭）" aria-label="允许页面联网" aria-pressed="false" hidden>online</button><button type="button" class="pvtog" id="lbHosting" title="复制公开链接（未发布则发布）" aria-label="复制公开链接" hidden>hosting</button><button type="button" class="pvtog" id="lbShare" title="为当前文件创建链接" aria-label="为当前文件创建链接" hidden>link</button></span>
+        </div>
+        <div class="pv" id="pv" hidden>
+        <div id="pvBody" tabindex="-1"></div>
+        </div>
+        <div class="dirty-bar" id="pvDirty" hidden>
+          <span>unsaved changes</span>
+          <span class="r"><button type="button" class="b q" id="pvDiscard">discard</button><button type="button" class="b" id="pvSave">save</button></span>
+        </div>
+        <div class="pvfoot">
+          <span class="pvinfo" id="pvInfo" hidden></span>
           <div class="sp pvacts" id="pvActs" role="group" aria-label="预览操作" hidden>
             <button type="button" class="pvi" id="lbEdit" title="edit" aria-label="edit" data-icon="edit" data-icon-size="16" hidden></button>
             <a class="pvi" id="lbDl" href="#" download title="download" aria-label="download" data-icon="download" data-icon-size="16"></a>
@@ -2018,94 +2217,23 @@ html.host-view #content .cbx{ display:none !important; }
             <button type="button" class="pvi" id="lbFull" title="fullscreen" aria-label="fullscreen" data-icon="expand" data-icon-size="16" aria-pressed="false"></button>
             <button type="button" class="pvi" id="lbClose" title="close" aria-label="close" data-icon="close" data-icon-size="16"></button>
           </div>
-          <span class="share-exp" id="shareExp" hidden>expires <b id="shareExpVal">--</b></span>
         </div>
-      </main>
-    </div>
-  </div>
-</div>
-
-<form id="zipForm" method="post" action="__BASE__/zip" target="zipSink" hidden></form>
-<iframe id="zipSink" name="zipSink" title="批量下载" style="display:none"></iframe>
-
-<div class="scrim mask" id="scrim"></div>
-
-<aside class="xsheet" id="xsheet" role="dialog" aria-modal="true" aria-label="文件详情">
-  <div class="xh"><b id="xname"></b><button type="button" class="x" id="xclose" data-close="xsheet" aria-label="收起" data-icon="close" data-icon-size="14"></button></div>
-  <p class="xmeta" id="xmeta"></p>
-  <p class="xpath" id="xpath"></p>
-  <div class="xacts" id="xacts">
-    <button type="button" class="xb p" id="xopen" data-close="xsheet">preview</button>
-    <a class="xb" id="xdl" href="#" download>download</a>
-    <button type="button" class="xb p" id="xenter" data-close="xsheet">enter</button>
-  </div>
-</aside>
-
-<div class="modal" id="closeOv">
-  <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="closeOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>关闭预览服务？</div>
-    <div class="mbd">关闭后本链接立即失效，预览服务停止；文件本身不受影响，需要时可重新预览。</div>
-    <div class="mft"><button type="button" class="b q" data-close="closeOv">取消</button><button type="button" class="b danger" id="closeOk">确认关闭</button></div>
-  </div>
-</div>
-
-<!-- 分享接收方的退出/撤销确认；文案与动作由 allow_revoke 决定-->
-<div class="modal" id="shareCloseOv">
-  <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="shareCloseOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span><span id="shareCloseTitle">结束分享？</span></div>
-    <div class="mbd" id="shareCloseBody"></div>
-    <div class="mft"><button type="button" class="b q" data-close="shareCloseOv">cancel</button><button type="button" class="b danger" id="shareCloseOk">end</button></div>
-  </div>
-</div>
-
-<!-- 分享编辑历史（版本/恢复/删除）-->
-<div class="modal" id="shareHistoryOv">
-  <div class="mbox sharemb">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="shareHistoryOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span><span id="shareHistoryTitle">history</span></div>
-    <div class="smbody"><div class="smlist" id="shareHistoryList"></div></div>
-    <div class="smft"><span id="shareHistoryFoot"></span><span class="sp"><button type="button" class="b q" id="shareHistoryClear">clear all</button><button type="button" class="b" data-close="shareHistoryOv">close</button></span></div>
-  </div>
-</div>
-
-<!-- A1 旧浏览器数据（peek-plugin-storage）一次性导入；旧库保留不删-->
-<div class="modal" id="pluginImportOv">
-  <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="pluginImportOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>导入 v1 数据？</div>
-    <div class="mbd">发现 <b id="pluginImportN">0</b> 条旧版浏览器数据，导入当前插件的服务端存储。</div>
-    <div class="mft"><button type="button" class="b q" id="pluginImportLater">later</button><button type="button" class="b p" id="pluginImportOk">import</button></div>
-  </div>
-</div>
-
-<!-- 确认按钮用 form 属性直接提交顶栏隐藏的 logout 表单（CSRF 随表单提交，不新增监听器）-->
-<div class="modal" id="logoutOv">
-  <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="logoutOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>退出登录？</div>
-    <div class="mbd">将结束 <b id="logoutWho">当前账号</b> 的会话并返回登录页。</div>
-    <div class="mft"><button type="button" class="b q" data-close="logoutOv">cancel</button><button type="submit" class="b p" id="logoutOk" form="logoutForm">logout</button></div>
-  </div>
-</div>
-
-<div class="modal" id="delOv">
-  <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="delOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>移到回收站？</div>
-    <div class="mbd">将把选中的 <b id="delN">0</b> 项移到回收站。</div>
-    <div class="mft"><button type="button" class="b q" data-close="delOv">cancel</button><button type="button" class="b danger" id="delOk">confirm</button></div>
-  </div>
-</div>
-
-<div class="modal" id="emptyOv">
-  <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="emptyOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>empty trash?</div>
-    <div class="mbd">将永久删除 <b id="emptyN">0</b> 项<span id="emptyRoots"></span>，<b>不可恢复</b>。</div>
-    <div class="mft"><button type="button" class="b q" data-close="emptyOv">cancel</button><button type="button" class="b danger" id="emptyOk">empty</button></div>
-  </div>
-</div>
-
+      </aside>
+      <aside class="util-pane" id="utilPane" hidden>
+        <div class="util-head">
+          <span class="t">utility</span>
+          <div class="util-tabs">
+            <button type="button" class="ut on" data-util="share">link</button>
+            <button type="button" class="ut" data-util="hosting">hosting</button>
+            <button type="button" class="ut" data-util="history" hidden>history</button>
+          </div>
+          <button type="button" class="x" id="utilClose" aria-label="close" title="close">×</button>
+        </div>
 <!-- 分享创建 = auth 壳终端弹层；同窗切换创建/结果态-->
 <div class="modal" id="shareOv">
   <div class="mbox sharemb">
     <header class="smtb">
-      <span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="shareOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>
+      
       <span class="smpath">peekserver@local:~/$ <span class="lmode"><span id="linkModeSend" class="on">send</span><span class="lsep">/</span><span id="linkModeRecv">receive</span></span></span>
     </header>
     <div class="smcmd" id="shareCmd"></div>
@@ -2135,12 +2263,11 @@ html.host-view #content .cbx{ display:none !important; }
     </footer>
   </div>
 </div>
-
 <!-- hosting 发布弹层；复用分享创建弹层的终端样式-->
 <div class="modal" id="hostingOv">
   <div class="mbox sharemb">
     <header class="smtb">
-      <span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="hostingOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>
+      
       <span class="smpath">peekserver@local:~/$ <span class="lmode"><span class="on">hosting</span></span></span>
     </header>
     <div class="smcmd" id="hostingCmd"><span class="p">$</span> peekserver link hosting
@@ -2160,10 +2287,90 @@ html.host-view #content .cbx{ display:none !important; }
     </footer>
   </div>
 </div>
+<div class="modal" id="shareHistoryOv">
+  <div class="mbox sharemb">
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="shareHistoryTitle">history</span><button type="button" class="mx" data-close="shareHistoryOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="smbody"><div class="smlist" id="shareHistoryList"></div></div>
+    <div class="smft"><span id="shareHistoryFoot"></span><span class="sp"><button type="button" class="b q" id="shareHistoryClear">clear all</button><button type="button" class="b" data-close="shareHistoryOv">close</button></span></div>
+  </div>
+</div>
+      </aside>
+      </main>
+    </div>
+  </div>
+</div>
+
+<form id="zipForm" method="post" action="__BASE__/zip" target="zipSink" hidden></form>
+<iframe id="zipSink" name="zipSink" title="批量下载" style="display:none"></iframe>
+
+<div class="scrim mask" id="scrim"></div>
+
+<aside class="xsheet" id="xsheet" role="dialog" aria-modal="true" aria-label="文件详情">
+  <div class="xh"><b id="xname"></b><button type="button" class="x" id="xclose" data-close="xsheet" aria-label="收起" data-icon="close" data-icon-size="14"></button></div>
+  <p class="xmeta" id="xmeta"></p>
+  <p class="xpath" id="xpath"></p>
+  <div class="xacts" id="xacts">
+    <button type="button" class="xb p" id="xopen" data-close="xsheet">preview</button>
+    <a class="xb" id="xdl" href="#" download>download</a>
+    <button type="button" class="xb p" id="xenter" data-close="xsheet">enter</button>
+  </div>
+</aside>
+
+<div class="modal" id="closeOv">
+  <div class="mbox">
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>关闭预览服务？<button type="button" class="mx" data-close="closeOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="mbd">关闭后本链接立即失效，预览服务停止；文件本身不受影响，需要时可重新预览。</div>
+    <div class="mft"><button type="button" class="b q" data-close="closeOv">取消</button><button type="button" class="b danger" id="closeOk">确认关闭</button></div>
+  </div>
+</div>
+
+<!-- 分享接收方的退出/撤销确认；文案与动作由 allow_revoke 决定-->
+<div class="modal" id="shareCloseOv">
+  <div class="mbox">
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="shareCloseTitle">结束分享？</span><button type="button" class="mx" data-close="shareCloseOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="mbd" id="shareCloseBody"></div>
+    <div class="mft"><button type="button" class="b q" data-close="shareCloseOv">cancel</button><button type="button" class="b danger" id="shareCloseOk">end</button></div>
+  </div>
+</div>
+
+<!-- 分享编辑历史（版本/恢复/删除）-->
+<!-- A1 旧浏览器数据（peek-plugin-storage）一次性导入；旧库保留不删-->
+<div class="modal" id="pluginImportOv">
+  <div class="mbox">
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>导入 v1 数据？<button type="button" class="mx" data-close="pluginImportOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="mbd">发现 <b id="pluginImportN">0</b> 条旧版浏览器数据，导入当前插件的服务端存储。</div>
+    <div class="mft"><button type="button" class="b q" id="pluginImportLater">later</button><button type="button" class="b p" id="pluginImportOk">import</button></div>
+  </div>
+</div>
+
+<!-- 确认按钮用 form 属性直接提交顶栏隐藏的 logout 表单（CSRF 随表单提交，不新增监听器）-->
+<div class="modal" id="logoutOv">
+  <div class="mbox">
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>退出登录？<button type="button" class="mx" data-close="logoutOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="mbd">将结束 <b id="logoutWho">当前账号</b> 的会话并返回登录页。</div>
+    <div class="mft"><button type="button" class="b q" data-close="logoutOv">cancel</button><button type="submit" class="b p" id="logoutOk" form="logoutForm">logout</button></div>
+  </div>
+</div>
+
+<div class="modal" id="delOv">
+  <div class="mbox">
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>移到回收站？<button type="button" class="mx" data-close="delOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="mbd">将把选中的 <b id="delN">0</b> 项移到回收站。</div>
+    <div class="mft"><button type="button" class="b q" data-close="delOv">cancel</button><button type="button" class="b danger" id="delOk">confirm</button></div>
+  </div>
+</div>
+
+<div class="modal" id="emptyOv">
+  <div class="mbox">
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>empty trash?<button type="button" class="mx" data-close="emptyOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="mbd">将永久删除 <b id="emptyN">0</b> 项<span id="emptyRoots"></span>，<b>不可恢复</b>。</div>
+    <div class="mft"><button type="button" class="b q" data-close="emptyOv">cancel</button><button type="button" class="b danger" id="emptyOk">empty</button></div>
+  </div>
+</div>
 
 <div class="modal" id="shareDelOv">
   <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="shareDelOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>revoke link?</div>
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>revoke link?<button type="button" class="mx" data-close="shareDelOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="mbd">将停用 <b id="shareDelName"></b> 的链接；已拿到链接的人也无法再访问。</div>
     <div class="mft"><button type="button" class="b q" data-close="shareDelOv">cancel</button><button type="button" class="b danger" id="shareDelOk">revoke</button></div>
   </div>
@@ -2171,7 +2378,7 @@ html.host-view #content .cbx{ display:none !important; }
 
 <div class="modal" id="shareRegenOv">
   <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="shareRegenOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>regenerate link?</div>
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>regenerate link?<button type="button" class="mx" data-close="shareRegenOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="mbd">将换一个新链接；<b>旧链接立即失效</b>，需要重新发送。到期时间不变。</div>
     <div class="mft"><button type="button" class="b q" data-close="shareRegenOv">cancel</button><button type="button" class="b p" id="shareRegenOk">regenerate</button></div>
   </div>
@@ -2179,7 +2386,7 @@ html.host-view #content .cbx{ display:none !important; }
 
 <div class="modal" id="shareCleanOv">
   <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="shareCleanOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>clean links?</div>
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>clean links?<button type="button" class="mx" data-close="shareCleanOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="mbd">将删除 <b id="shareCleanN">0</b> 条已停用/过期记录；链接变为 404，<b>文件不受影响</b>。</div>
     <div class="mft"><button type="button" class="b q" data-close="shareCleanOv">cancel</button><button type="button" class="b danger" id="shareCleanOk">clean</button></div>
   </div>
@@ -2188,25 +2395,16 @@ html.host-view #content .cbx{ display:none !important; }
 <!-- edited 归档的批量清理；删除 revision，不碰当前文件-->
 <div class="modal" id="editDelOv">
   <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="editDelOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>delete revisions?</div>
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>delete revisions?<button type="button" class="mx" data-close="editDelOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="mbd">将永久删除 <b id="editDelN">0</b> 个文件的全部编辑归档；<b>文件本身不受影响</b>。</div>
     <div class="mft"><button type="button" class="b q" data-close="editDelOv">cancel</button><button type="button" class="b danger" id="editDelOk">delete</button></div>
-  </div>
-</div>
-
-<!-- 灯箱编辑的丢弃确认（preview=保存并退出；×/空白=丢弃，脏时先确认）-->
-<div class="modal" id="discardOv">
-  <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="discardOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>放弃修改？</div>
-    <div class="mbd">编辑中的修改尚未保存，关闭后不可恢复。</div>
-    <div class="mft"><button type="button" class="b q" data-close="discardOv">cancel</button><button type="button" class="b danger" id="discardOk">discard</button></div>
   </div>
 </div>
 
 <!-- 上传同名冲突——默认 rename；overwrite 会把旧文件移到回收站-->
 <div class="modal" id="conflictOv">
   <div class="mbox">
-    <div class="mhd"><span class="dots" role="group" aria-label="窗口控制"><button type="button" class="dot red" data-close="conflictOv" aria-label="关闭" title="关闭"></button><span class="dot yellow" aria-hidden="true"></span><span class="dot green" aria-hidden="true"></span></span>同名文件已存在</div>
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>同名文件已存在<button type="button" class="mx" data-close="conflictOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="mbd"><b id="conflictName"></b> 已存在。</div>
     <div class="conflict-hint">overwrite：旧文件移到回收站</div>
     <label class="conflict-all" title="本次上传余下的同名冲突都按这个选择处理"><input type="checkbox" class="cbx" id="conflictAll"> 应用到全部</label>
@@ -3026,7 +3224,6 @@ function render(){
   $("clearFilters").hidden=!state.filters.q;
   _pvChrome();
   if(PLUGIN_VIEW){renderSidebar();renderPluginView();return;}
-  if(PV_VIEW){renderSidebar();renderChips();renderCrumb();renderActionBar();syncPickAll();return;}
   if(TRASH_VIEW){renderSidebar();renderTrash();renderChips();renderCrumb();renderActionBar();syncPickAll();return;}
   if(SHARES_VIEW){renderSidebar();renderShares();renderChips();renderCrumb();renderActionBar();syncPickAll();return;}
   if(EDITED_VIEW){renderSidebar();renderEdited();renderChips();renderCrumb();renderActionBar();syncPickAll();return;}
@@ -3079,7 +3276,12 @@ var ICONS={
   other:'<path d="M3 3h13l4 4v14H3z"/><path d="M8 14h8"/>',
   video:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/>',
   audio:'<path d="M8 18V6l10-2v12"/><circle cx="5.5" cy="18" r="2.5"/><circle cx="15.5" cy="16" r="2.5"/>',
-  disk:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2"/>'
+  disk:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.2"/>',
+  wastebasket:'<path d="M5.5 7.5h13l-1 12.5H6.5zM4.5 7.5h15M9 10.5v7M12 10.5v7M15 10.5v7"/>',
+  link:'<path d="M9.5 14.5l5-5"/><path d="M7.5 12.5l-2 2a3 3 0 004.2 4.2l2-2"/><path d="M16.5 11.5l2-2a3 3 0 00-4.2-4.2l-2 2"/>',
+  hosting:'<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/>',
+  edited:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h4"/>',
+  plugins:'<rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/><path d="M7.25 5.8v3M5.75 7.3h3"/>'
 };
 function svgIcon(name,size){
   return '<svg viewBox="0 0 24 24" width="'+size+'" height="'+size+'" fill="none" stroke="currentColor" '
@@ -3104,6 +3306,7 @@ function frow(label,on,count,attrs){
   return b;
 }
 /* SYSTEM 行沿用 DIR 的 caret 槽与缩进；叶子显示暗点，shares 可展开 edited。*/
+var SYS_ICON={trash:"wastebasket",shares:"link",edited:"edited",hosting:"hosting",plugin:"plugins"};
 function sysRow(label,on,count,attrs,opts){
   var o=opts||{},kids=!!o.kids,open=!!o.open;
   var row=frow(label,on,count,attrs);
@@ -3114,6 +3317,13 @@ function sysRow(label,on,count,attrs,opts){
     car.title="展开/收起";
   }
   row.insertBefore(car,row.firstChild);
+  row.classList.add("sys");
+  var icn=SYS_ICON[attrs.f];
+  if(icn){
+    var si=el("span","sico");
+    si.innerHTML=svgIcon(icn,16);
+    row.insertBefore(si,row.querySelector(".lb2"));
+  }
   row.style.paddingLeft=(9+(o.depth||0)*14)+"px";
   return row;
 }
@@ -4656,11 +4866,11 @@ var LINES_MAX=10000;
 var MD_TASKS=[];
 function _pvChrome(){
   var mn=document.querySelector(".mn");if(mn)mn.classList.toggle("pv-mode",PV_VIEW);
+  var pane=$("pvPane");if(pane)pane.hidden=!PV_VIEW;
   var pv=$("pv");if(pv)pv.hidden=!PV_VIEW;
   var ph=$("pvHead");if(ph)ph.hidden=!PV_VIEW;
   var pa=$("pvActs");if(pa)pa.hidden=!PV_VIEW;
   var pi=$("pvInfo");if(pi)pi.hidden=!PV_VIEW;
-  var pager=$("pager");if(pager)pager.hidden=PV_VIEW;
 }
 /* 预览全屏（只在本会话内；退出预览即还原，不写 localStorage）。*/
 function _pvFullOn(){return document.documentElement.classList.contains("pv-full");}
@@ -4702,6 +4912,19 @@ function _pvFreeze(on){
 function _pvCanLeave(){
   /* 编辑中不允许从侧栏/搜索/刷新等列表级入口悄悄退出，避免丢掉 textarea 缓冲。*/
   if(PV_VIEW&&LBED.on){toast("先保存或退出编辑");return false;}
+  return true;
+}
+/* 桌面平铺保留预览；列表级操作只更新 lbSet，当前文件被筛掉才关闭。
+   手机仍是“预览替换列表”，列表级操作继续关闭预览。*/
+function _pvKeepOnListChange(){
+  if(!PV_VIEW)return true;
+  if(!_pvCanLeave())return false;
+  if(window.innerWidth<=820){closeLb(true);return true;}
+  var cur=_lbX();if(!cur)return true;
+  var list=filtered(),idx=-1;
+  for(var i=0;i<list.length;i++){if(list[i].k===cur.k){idx=i;break;}}
+  if(idx<0){closeLb(true);return true;}
+  lbSet=list;lbIdx=idx;
   return true;
 }
 function _pvFocusRow(k){
@@ -4933,6 +5156,7 @@ function _lbEditApplyLines(x){
 /* 进入编辑先显示 editing；只有真正改过内容才亮 * / modified*/
 function _lbEditDirty(){
   var b=$("pvhDirty");if(b)b.hidden=!LBED.dirty;
+  var db=$("pvDirty");if(db)db.hidden=!(LBED.on&&LBED.dirty);
   _pvInfo(LBED.dirty?"modified":"editing",LBED.dirty);
 }
 function _syncReflowBtn(x,used){
@@ -5156,6 +5380,7 @@ function _lbPreview(){
   _pvFreeze(false);
   _lbEditBtn(false,"edit");
   $("pvhDirty").hidden=true;
+  var db=$("pvDirty");if(db)db.hidden=true;
   var x=_lbX();
   _syncLinesBtn(x);
   _pvInfo("preview · "+(x?fmt(x.s):""),false);
@@ -5188,7 +5413,7 @@ function _lbEnterEdit(){
   if(LBED.key===x.k){_lbEditor(x);return;}
   _lbFetchSourceForEdit(x);                 /* 渲染态：按需拉源码*/
 }
-function _lbSave(exitAfter){
+function _lbSave(exitAfter,closeAfter){
   var x=_lbX();if(!x||!LBED.on||LBED.saving)return;
   if(!LBED.dirty){if(exitAfter)_lbPreview();return;}
   LBED.saving=true;
@@ -5213,22 +5438,29 @@ function _lbSave(exitAfter){
     if(SHARE_VIEW){x.w=0;if(r.history_bytes!==undefined)SHARE_EDIT_BYTES=r.history_bytes;}
     toast("已保存");render();_lbEditDirty();
     if(exitAfter)_lbPreview();
+    if(closeAfter)closeLb();
   }).catch(function(){
     LBED.saving=false;if(eb)eb.disabled=false;if(cb)cb.disabled=false;
     toast("失败：无法连接");
   });
 }
 function _lbDiscard(){LBED.dirty=false;LBED.on=false;LBED.saving=false;closeLb();}
+function _pvShowDirty(){
+  var db=$("pvDirty");if(db)db.hidden=false;
+  var b=$("pvDiscard");if(b)b.focus();
+}
 function requestCloseLb(){
   if(LBED.saving)return;                    /* 保存中不关，避免“点了关闭但实际已写盘”的歧义*/
-  if(LBED.on&&LBED.dirty){openModal("discardOv",$("lbClose"));return;}
+  if(LBED.on&&LBED.dirty){_pvShowDirty();return;}
   closeLb();
 }
 function lbEsc(){
   if(LBED.saving)return;
   if(_pvFullOn()){_pvFullSet(false);return;}  /* 先退全屏，再按才退编辑/关预览*/
   if(LBED.on){
-    if(LBED.dirty){openModal("discardOv",$("lbClose"));return;}
+    var db=$("pvDirty");
+    if(db&&!db.hidden){db.hidden=true;return;}
+    if(LBED.dirty){_pvShowDirty();return;}
     _lbPreview();return;                    /* 先退出编辑；再按一次才关灯箱*/
   }
   closeLb();
@@ -5362,9 +5594,32 @@ function stepLb(d){if(LBED.on||!lbSet.length)return;lbIdx=(lbIdx+d+lbSet.length)
 var _lastFocus=null;
 function _rememberFocus(el){_lastFocus=el||document.activeElement;}
 function _restoreFocus(){var e=_lastFocus;_lastFocus=null;if(e&&e.focus){try{e.focus();}catch(err){}}}
-function openModal(id,trigger){_rememberFocus(trigger);$(id).classList.add("open");
-  var f=$(id).querySelector(".danger,.x,button");if(f&&f.focus)f.focus();}
+function _utilShow(id){
+  var up=$("utilPane"),mn=document.querySelector(".mn");if(!up||!mn)return;
+  up.hidden=false;mn.classList.add("util-mode");
+  ["shareOv","hostingOv","shareHistoryOv"].forEach(function(x){
+    if(x!==id && $(x) && $(x).classList.contains("open"))$(x).classList.remove("open");
+  });
+  var tab=id==="hostingOv"?"hosting":(id==="shareHistoryOv"?"history":"share");
+  var hb=document.querySelector('.util-tabs .ut[data-util="history"]');
+  if(hb)hb.hidden=(tab!=="history");
+  Array.prototype.forEach.call(document.querySelectorAll(".util-tabs .ut"),function(b){
+    b.classList.toggle("on",b.getAttribute("data-util")===tab);
+  });
+}
+function _utilHideIfClosed(){
+  var up=$("utilPane");if(!up)return;
+  if($("shareOv").classList.contains("open")||$("hostingOv").classList.contains("open")||$("shareHistoryOv").classList.contains("open"))return;
+  up.hidden=true;
+  var mn=document.querySelector(".mn");if(mn)mn.classList.remove("util-mode");
+}
+function openModal(id,trigger){
+  if(id==="shareOv"||id==="hostingOv"||id==="shareHistoryOv")_utilShow(id);
+  _rememberFocus(trigger);$(id).classList.add("open");
+  var f=$(id).querySelector(".danger,.x,button");if(f&&f.focus)f.focus();
+}
 function closeModal(id){var el=$(id);if(!el.classList.contains("open"))return;el.classList.remove("open");_restoreFocus();
+  if(id==="shareOv"||id==="hostingOv"||id==="shareHistoryOv")_utilHideIfClosed();
   /* 详情抽屉与筛选 sheet / 清单抽屉共用一层 scrim——只在没有别的浮层时才收起它*/
   if(id==="xsheet"&&!$("sidebar").classList.contains("sheet"))
     $("scrim").classList.remove("show");}
@@ -5487,6 +5742,7 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged){
     state.qv++;                 /* **必须**：sorted() 按 qv 指纹缓存，不改它就复用旧快照
                                     （实测症状——服务端/客户端集合都已是 3 条，页面仍只显示 2 条）*/
     if(PV_VIEW){
+      render();
       var targetKey=null;
       if(keepPath){
         for(var k=0;k<F.length;k++){if(F[k].p===keepPath){targetKey=F[k].k;break;}}
@@ -5544,10 +5800,7 @@ function syncSidebarBtn(){
   b.setAttribute("aria-pressed",off?"false":"true");
 }
 $("filterBtn").addEventListener("click",function(){
-  if(PV_VIEW){
-    if(!_pvCanLeave())return;
-    closeLb(true);                          /* 筛选是列表级操作，先退预览*/
-  }
+  if(PV_VIEW&&!_pvKeepOnListChange())return;
   if(window.matchMedia&&window.matchMedia("(max-width:820px)").matches){
     var sb=$("sidebar");
     var on=!sb.classList.contains("open");
@@ -5571,22 +5824,11 @@ $("winClose").addEventListener("click",function(){
   if(PV_VIEW&&!_pvCanLeave())return;
   if(SERVICE){var w=$("logoutWho");if(w)w.textContent=USER||"当前账号";openModal("logoutOv",$("winClose"));return;}
   openModal("closeOv",$("winClose"));});
-function syncZoom(){var on=document.documentElement.classList.contains("zoom"),g=$("winZoom");
-  if(!g)return;g.classList.toggle("on",on);g.title=on?"还原窗口":"放大窗口";
-  g.setAttribute("aria-label",g.title);g.setAttribute("aria-pressed",on?"true":"false");}
-$("winZoom").addEventListener("click",function(){
-  var on=!document.documentElement.classList.contains("zoom");
-  document.documentElement.classList.toggle("zoom",on);
-  try{localStorage.setItem("peek-zoom",on?"1":"0");}catch(e){}
-  syncZoom();});
 /* 手机端全屏无缩放——绿点仍显示，但语义上不可用：
    aria-hidden + 不可聚焦 + disabled，读屏/Tab/点击都不会把它当可用控件。*/
 var MQ_ZOOM=window.matchMedia?window.matchMedia("(max-width:820px)"):null;
 function syncZoomAvail(){
-  var g=$("winZoom");if(!g)return;
-  var off=!!(MQ_ZOOM&&MQ_ZOOM.matches);
-  if(off){g.setAttribute("aria-hidden","true");g.setAttribute("tabindex","-1");g.disabled=true;}
-  else{g.removeAttribute("aria-hidden");g.removeAttribute("tabindex");g.disabled=false;}
+  /* 窗口缩放已移除；保留函数给旧媒体查询回调调用。*/
 }
 function _onMqZoom(){syncZoomAvail();syncSidebarBtn();}
 if(MQ_ZOOM){
@@ -5602,18 +5844,14 @@ $("clearFilters").addEventListener("click",function(e){
 $("q").addEventListener("focus",function(){
   if(!PV_VIEW)return;
   if(CMD&&CMD.fromPreview)return;             /* 预览改名不退出预览*/
-  if(!_pvCanLeave()){this.blur();return;}
-  closeLb(true);                            /* 搜索框是列表级入口，先退预览*/
+  if(!_pvKeepOnListChange()){this.blur();return;}
 });
 $("q").addEventListener("blur",function(){
   if(CMD)endCmd();                          /* 离开输入即放弃未提交的命令*/
   if(WCMD&&!WCMD.busy)endWebCmd(true);      /* 离开命令输入恢复原搜索*/
 });
 $("sidebar").addEventListener("click",function(e){
-  if(PV_VIEW){
-    if(!_pvCanLeave())return;
-    closeLb(true);                          /* 侧栏是列表级操作，先退预览*/
-  }
+  if(PV_VIEW&&!_pvKeepOnListChange())return;
   var pbtn=e.target.closest?e.target.closest("[data-plugin]"):null;
   if(pbtn){
     var pid=pbtn.getAttribute("data-plugin");
@@ -5883,10 +6121,7 @@ document.querySelectorAll("[data-close]").forEach(function(b){
     else if(b.id==="xenter"){var en=_xsheetRow.querySelector("[data-enter]");if(en)en.click();}});});
 $("hiddenToggle").addEventListener("click",function(){
   if(!SERVICE)return;
-  if(PV_VIEW){
-    if(!_pvCanLeave())return;
-    closeLb(true);
-  }
+  if(PV_VIEW&&!_pvKeepOnListChange())return;
   post("/hidden",{show:!SHOW_HIDDEN}).then(function(j){
     if(j&&j.success){location.reload();return;}
     toast((j&&j.error)||"切换失败");}).catch(function(){toast("切换失败：无法连接服务");});
@@ -5896,11 +6131,25 @@ $("closeOk").addEventListener("click",function(){
     toast(j&&j.success?"预览服务已关闭，链接失效":"关闭失败，请重试");})
     .catch(function(){closeModal("closeOv");toast("已关闭或无法连接（服务已停止）");});});
 $("lbClose").addEventListener("click",requestCloseLb);
+$("utilClose").addEventListener("click",function(){closeModal("shareOv");closeModal("hostingOv");closeModal("shareHistoryOv");});
+Array.prototype.forEach.call(document.querySelectorAll(".util-tabs .ut"),function(b){
+  b.addEventListener("click",function(){
+    var which=b.getAttribute("data-util");
+    if(which==="history"){
+      if($("shareHistoryOv").classList.contains("open"))return;
+      if(typeof HIST_CTX!=="undefined"&&HIST_CTX)openShareHistory(HIST_CTX.share,HIST_CTX.ord,HIST_CTX.name);
+      return;
+    }
+    if(which==="hosting"){if($("hostingOv").classList.contains("open"))return;closeModal("shareOv");$("hostingBtn").click();}
+    else{if($("shareOv").classList.contains("open"))return;closeModal("hostingOv");$("shareBtn").click();}
+  });
+});
+$("pvDiscard").addEventListener("click",_lbDiscard);
+$("pvSave").addEventListener("click",function(){_lbSave(true,true);});
 $("lbEdit").addEventListener("click",function(e){
   e.stopPropagation();
   if(LBED.on)_lbSave(true);else _lbEnterEdit();
 });
-$("discardOk").addEventListener("click",function(){closeModal("discardOv");_lbDiscard();});
 $("conflictOv").addEventListener("click",function(e){
   var t=e.target;
   if(!t||!t.closest)return;
@@ -5939,7 +6188,6 @@ document.addEventListener("keydown",function(e){
     if(WCMD){e.preventDefault();endWebCmd(true);render();return;}   /* Esc 恢复搜索*/
     if(CMD&&CMD.fromPreview){e.preventDefault();endCmd();return;}  /* 只取消命令*/
     endCmd();
-    if($("discardOv").classList.contains("open")){closeModal("discardOv");return;}
     if($("conflictOv").classList.contains("open")){_cancelConflict();return;}
     closeModal("closeOv");closeModal("xsheet");closeModal("delOv");
     closeModal("emptyOv");closeModal("logoutOv");
@@ -7434,8 +7682,6 @@ function applyShareMode(){
     wc.title=RECV_VIEW?"结束接收链接":"结束分享";
     wc.setAttribute("aria-label",wc.title);
   }
-  var wz=$("winZoom");
-  if(wz){wz.disabled=false;wz.removeAttribute("aria-disabled");}
   var q=$("q");if(q)q.placeholder=RECV_VIEW?"upload only":"filter shared files…";
   var se=$("shareExp");if(se)se.hidden=false;
   shareExpTick();
@@ -7488,6 +7734,71 @@ function initSidebarWidth(){
   });
 }
 
+
+function initPreviewWidth(){
+  var rz=$("pvResizer");if(!rz)return;
+  var MIN=360,MAX=960,KEY="peek-pv-w2";
+  function pc(){return !!(window.matchMedia&&window.matchMedia("(min-width:1001px)").matches);}
+  function pane(){var u=$("utilPane");return (u&&!u.hidden)?u:$("pvPane");}
+  function defaultW(){return Math.max(420,Math.min(920,Math.round(window.innerWidth*0.48)));}
+  function maxW(){
+    var side=$("sidebar");
+    var sw=document.documentElement.classList.contains("sd-off")?0:(side?side.getBoundingClientRect().width:210);
+    return Math.max(MIN,Math.min(MAX,window.innerWidth-sw-420));
+  }
+  function apply(w){
+    w=Math.max(MIN,Math.min(maxW(),Math.round(w)));
+    document.documentElement.style.setProperty("--pv-w",w+"px");
+    rz.setAttribute("aria-valuenow",String(w));
+    return w;
+  }
+  var stored=parseInt(lsGet(KEY)||"",10),lastW=0;
+  var dragging=false,startX=0,startW=0;
+  if(pc())lastW=apply(stored>=MIN?stored:defaultW());
+  function move(e){if(!dragging)return;lastW=apply(startW-(e.clientX-startX));}
+  function end(){
+    if(!dragging)return;
+    dragging=false;
+    document.documentElement.classList.remove("pv-resizing");
+    document.removeEventListener("pointermove",move);
+    document.removeEventListener("pointerup",end);
+    document.removeEventListener("pointercancel",end);
+    lsSet(KEY,String(lastW));
+  }
+  rz.addEventListener("pointerdown",function(e){
+    if(!pc()||(e.pointerType==="mouse"&&e.button!==0))return;
+    e.preventDefault();
+    var p=pane();if(!p)return;
+    dragging=true;startX=e.clientX;startW=p.getBoundingClientRect().width;
+    document.documentElement.classList.add("pv-resizing");
+    document.addEventListener("pointermove",move);
+    document.addEventListener("pointerup",end);
+    document.addEventListener("pointercancel",end);
+  });
+  rz.addEventListener("dblclick",function(){
+    if(!pc())return;
+    try{localStorage.removeItem(KEY);}catch(e){}
+    lastW=apply(defaultW());
+  });
+  rz.addEventListener("keydown",function(e){
+    if(!pc())return;
+    if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+      e.preventDefault();
+      lastW=apply(lastW+(e.key==="ArrowLeft"?16:-16));
+      lsSet(KEY,String(lastW));
+    }else if(e.key==="Home"){
+      e.preventDefault();
+      try{localStorage.removeItem(KEY);}catch(err){}
+      lastW=apply(defaultW());
+    }
+  });
+  window.addEventListener("resize",function(){
+    if(!pc()||dragging)return;
+    var w=parseInt(lsGet(KEY)||"",10);
+    lastW=apply(w>=MIN?w:defaultW());
+  });
+}
+
 function initRecv(){
   if(!RECV_VIEW)return;
   var fi=$("recvFile");
@@ -7518,7 +7829,7 @@ function init(){
   }
   $("sort").value=state.sort.key;
   $("sortDir").innerHTML=svgIcon(state.sort.dir==="asc"?"arrow-up":"arrow-down",14);
-  syncView();syncZoom();syncZoomAvail();initSidebarWidth();render();syncSidebarBtn();
+  syncView();syncZoomAvail();initSidebarWidth();initPreviewWidth();render();syncSidebarBtn();
   /* 浏览器刷新后回到离开前的插件；插件已不可用时清掉记录。*/
   var _pvSaved=_pluginViewSaved();
   if(_pvSaved){
@@ -7720,9 +8031,6 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-orange:         #b5601f;
   --color-danger:         #c0392b;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：light 用反色*/
   --color-selection-bg:   #2d7d4f;
@@ -7781,6 +8089,8 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --row-h: 30px;
   --hdr-h: 26px;
   --sidebar-w: 210px;
+  --pv-w: clamp(420px, 48vw, 920px);
+  --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
 
@@ -7802,10 +8112,7 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --foot-h: 32px;
   /* 行号 gutter 宽度；页面按行数覆盖（组件局部变量，非设计令牌）*/
   --ln-w: 5ch;
-  --dot-size: 9px;
   --dot-sm: 7px;
-  --dot-w: 13px;
-  --dot-h: 32px;
   --cbx-size: 14px;
   --cbx-hit: 32px;
   --cbx-mark: 10px;
@@ -7867,9 +8174,6 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-orange:         #ffa657;
   --color-danger:         #ff7b72;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：dark 用软底彩字*/
   --color-selection-bg:   rgba(126,231,135,.10);
@@ -7950,6 +8254,43 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-selection-fg:   #f08fa8;
 }
 
+/* ============================================================
+    平铺皮肤：Paper（light）/ Tokyo Night（dark）
+   ------------------------------------------------------------
+   只覆盖底色/边框/文字层；accent 仍由现有 5 套 accent 控制。
+   半径归零、纹理关闭，配合无窗口壳的方形 pane。
+   ============================================================*/
+html[data-theme="light"]{
+  --color-canvas:         #e7e3da;
+  --color-surface:        #f7f4ed;
+  --color-surface-muted:  #efe9dd;
+  --color-border:         #c9c0b0;
+  --color-border-subtle:  #ded6c8;
+  --color-text:           #25231f;
+  --color-text-secondary: #6f675a;
+  --color-text-tertiary:  #9b9284;
+  --color-overlay:        rgba(40,35,28,.30);
+  --texture-opacity:      0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+}
+html[data-theme="dark"]{
+  --color-canvas:         #14141b;
+  --color-surface:        #1a1b26;
+  --color-surface-muted:  #1f2335;
+  --color-border:         #2f334d;
+  --color-border-subtle:  #24283b;
+  --color-text:           #c0caf5;
+  --color-text-secondary: #9aa5ce;
+  --color-text-tertiary:  #565f89;
+  --color-overlay:        rgba(8,8,12,.58);
+  --texture-opacity:      0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+}
+
 /* ===== tokens:end =====*/
 /* ===== login:begin =====*/
 /* login.css — 登录页专用组件；只引用 tokens.css 的 token，不写死颜色。*/
@@ -8015,15 +8356,10 @@ body{
   background:var(--color-surface-muted);
   flex:none;
 }
-.login-dots{display:flex; align-items:center; gap:0;}
-/* 点本身 9px，命中/占位 13×32，与主壳 `.dots` 同几何（此处仅展示、不可点）*/
-.login-dot{width:var(--dot-w); height:var(--dot-h); display:grid; place-items:center;}
-.login-dot::before{content:""; width:var(--dot-size); height:var(--dot-size);
-  border-radius:var(--radius-full); display:block; opacity:.45; transition:none;}
-/* 登录页三色点均不可交互，统一淡色；局部取代 去 opacity。*/
-.login-dot.red::before{background:var(--color-traffic-red);}
-.login-dot.yellow::before{background:var(--color-traffic-yellow);}
-.login-dot.green::before{background:var(--color-traffic-green);}
+.login-logo{width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none;}
+.login-logo i{display:block; background:var(--color-text-tertiary);}
+.login-logo i:nth-child(1){background:var(--color-accent);}
+.login-logo i:nth-child(4){background:var(--color-text-secondary);}
 .login-path{
   font-size:var(--text-sm);
   color:var(--color-text-secondary);
@@ -8276,11 +8612,7 @@ body{
 <div class="login-wrap">
   <main class="login-win" aria-label="登录">
     <header class="login-tb">
-      <span class="login-dots" aria-hidden="true">
-        <span class="login-dot red"></span>
-        <span class="login-dot yellow"></span>
-        <span class="login-dot green"></span>
-      </span>
+      <span class="login-logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <span class="login-path">peekserver@local:~/$ <b>__MODE__</b></span>
       <button type="button" class="login-theme" id="loginTheme" title="切换深浅色" aria-label="切换深浅色"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></button>
     </header>
@@ -8408,9 +8740,6 @@ _TOOL_CSS = r"""/* ============================================================
   --color-orange:         #b5601f;
   --color-danger:         #c0392b;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：light 用反色*/
   --color-selection-bg:   #2d7d4f;
@@ -8469,6 +8798,8 @@ _TOOL_CSS = r"""/* ============================================================
   --row-h: 30px;
   --hdr-h: 26px;
   --sidebar-w: 210px;
+  --pv-w: clamp(420px, 48vw, 920px);
+  --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
 
@@ -8490,10 +8821,7 @@ _TOOL_CSS = r"""/* ============================================================
   --foot-h: 32px;
   /* 行号 gutter 宽度；页面按行数覆盖（组件局部变量，非设计令牌）*/
   --ln-w: 5ch;
-  --dot-size: 9px;
   --dot-sm: 7px;
-  --dot-w: 13px;
-  --dot-h: 32px;
   --cbx-size: 14px;
   --cbx-hit: 32px;
   --cbx-mark: 10px;
@@ -8555,9 +8883,6 @@ _TOOL_CSS = r"""/* ============================================================
   --color-orange:         #ffa657;
   --color-danger:         #ff7b72;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：dark 用软底彩字*/
   --color-selection-bg:   rgba(126,231,135,.10);
@@ -8638,6 +8963,43 @@ _TOOL_CSS = r"""/* ============================================================
   --color-selection-fg:   #f08fa8;
 }
 
+/* ============================================================
+    平铺皮肤：Paper（light）/ Tokyo Night（dark）
+   ------------------------------------------------------------
+   只覆盖底色/边框/文字层；accent 仍由现有 5 套 accent 控制。
+   半径归零、纹理关闭，配合无窗口壳的方形 pane。
+   ============================================================*/
+html[data-theme="light"]{
+  --color-canvas:         #e7e3da;
+  --color-surface:        #f7f4ed;
+  --color-surface-muted:  #efe9dd;
+  --color-border:         #c9c0b0;
+  --color-border-subtle:  #ded6c8;
+  --color-text:           #25231f;
+  --color-text-secondary: #6f675a;
+  --color-text-tertiary:  #9b9284;
+  --color-overlay:        rgba(40,35,28,.30);
+  --texture-opacity:      0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+}
+html[data-theme="dark"]{
+  --color-canvas:         #14141b;
+  --color-surface:        #1a1b26;
+  --color-surface-muted:  #1f2335;
+  --color-border:         #2f334d;
+  --color-border-subtle:  #24283b;
+  --color-text:           #c0caf5;
+  --color-text-secondary: #9aa5ce;
+  --color-text-tertiary:  #565f89;
+  --color-overlay:        rgba(8,8,12,.58);
+  --texture-opacity:      0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+}
+
 /* HTML 工具页基础，独立于主壳；只使用上面的 token*/
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0}
@@ -8672,9 +9034,6 @@ button,input,select,textarea{font:inherit;color:inherit}
   --color-orange:         #ffa657;
   --color-danger:         #ff7b72;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：dark 用软底彩字*/
   --color-selection-bg:   rgba(126,231,135,.10);
@@ -8698,8 +9057,8 @@ _SHARE_UNLOCK_TEMPLATE = _LOGIN_TEMPLATE
 # === peekserver module: template.py ===
 # template.py — 固定页面模板（壳代码写死，调用方不参与页面结构）
 #：本模块从 server.py 拆出（**纯搬移，无行为变更**）——UI 重写要频繁改动模板，
-# 独立文件才有干净的 diff；build.sh 的拼接顺序 config → template → server → cli 保证
-# 合并产物里 `_INDEX_TEMPLATE` / `_SINGLE_OVERLAY` 仍在全局空间。
+# 独立文件才有干净的 diff；build.sh 按 ORDER 拼接，保证合并产物里
+# `_INDEX_TEMPLATE` / `_SINGLE_OVERLAY` 仍在全局空间。
 # 模板内长行**有意为之**（HTML/CSS/JS 单行压缩内联，防外部依赖），故 pyproject 对本文件
 # 豁免 E501；改模板后务必跑真机路由测试与真实浏览器几何回归（规格）。
 
@@ -9575,7 +9934,8 @@ _SERVICE_LOGIN_FLASH_COOKIE = "peekserver_login_flash"
 # === peekserver module: auth.py ===
 # auth.py — 认证/会话/密码/锁定/审计/来源与 Cookie 判定
 # 只放登录态与来源判定：SQLite 用户/会话、scrypt 密码、失败锁定、审计、CSRF/Origin/
-# Cookie、登录/主壳 CSP 与 healthz。HTTP 路由与页面渲染仍留在 server.py（Phase 4 再拆）。
+# Cookie、登录/主壳 CSP 与 healthz。HTTP 路由与页面渲染在 routes_base.py / routes_*.py
+# 与 preview.py。
 # 依赖顺序：config → core → auth。
 
 try:
@@ -10311,7 +10671,7 @@ def _page_csp(nonce):
 
 # === peekserver module: trash.py ===
 # trash.py — 回收站：每根 .trash/ 批次 + manifest / 恢复 / 清空 / 保留期
-# 删除入口仍在 server.py 的 handler；本模块只负责批次落盘、列表/计数缓存、恢复与
+# 删除入口在 routes_files.py 的 handler；本模块只负责批次落盘、列表/计数缓存、恢复与
 # 保留期清理。依赖 auth（审计）与 core（根判定/临时删树）。
 
 try:
@@ -10605,7 +10965,8 @@ def _trash_sweeper(roots, trash_cfg, data_dir, stop):
 
 # === peekserver module: upload.py ===
 # upload.py — 流式 multipart 上传 / 原子落盘 / 同名 409 / 文件夹预检
-# 只负责请求体解析与目标目录/落盘；HTTP 路由、同名冲突交互和页面仍在 server.py。
+# 只负责请求体解析与目标目录/落盘；HTTP 路由、同名冲突交互和页面在 routes_files.py /
+# templates/shell.html。
 # 依赖 core（临时文件/根判定/磁盘余量）、trash（覆盖前旧文件进回收站）与 auth（审计）。
 
 try:
@@ -11165,7 +11526,7 @@ def _upload_make_dirs(st, data):
 
 # === peekserver module: fs.py ===
 # fs.py — 文件管理：新建/重命名/复制/移动/跨根/编辑/回收站入口 + 异步 job
-# 本模块负责所有“对已发布 key/dir_id 的落盘操作”；HTTP 路由留在 server.py。
+# 本模块负责所有“对已发布 key/dir_id 的落盘操作”；HTTP 路由在 routes_files.py。
 # 依赖 core（临时文件/错误/根判定）、upload（原子挂名/名字清洗）、trash（删除/恢复/清单）
 # 与 auth（审计）。
 
@@ -13000,7 +13361,7 @@ def service_config_validate(explicit=None):
 
 # === peekserver module: shares.py ===
 # shares.py — 链接 send/receive：创建/管理/匿名访问/接收/编辑归档/二维码
-# 链接即凭据；服务端 TTL/撤销/重启释放是权威。HTTP 路由与页面渲染仍在 server.py。
+# 链接即凭据；服务端 TTL/撤销/重启释放是权威。HTTP 路由在 routes_shares.py。
 # 依赖 core（根/展示/类型）、auth（会话与审计）、fs（目录校验）、upload（接收落盘）。
 
 try:
@@ -14369,7 +14730,7 @@ def _share_sweeper(data_dir, stop):
 # === peekserver module: hosting.py ===
 # hosting.py — 公开文件托管：发布/管理/公开读取/流量 cap
 # reference 模型：只存 root_hash + rel + token，每次请求重新 realpath 校验；
-# URL 即凭据、无 TTL。HTTP 路由与公开列表页仍在 server.py。
+# URL 即凭据、无 TTL。HTTP 路由与公开列表页在 routes_base.py。
 # 依赖 core（根/展示/类型）、auth（存储与会话）、settings（cap）、shares（origin/hash）。
 
 try:
@@ -14899,8 +15260,9 @@ def _hosting_is_local(base):
 
 # === peekserver module: plugins.py ===
 # plugins.py — app 插件：清单加载/path token/CSP/401 页/服务端存储/blob
-# static 插件无进程/端口；OS 托管 /apps/<id>/<launch-token>/。HTTP 路由与 iframe 握手
-# 仍在 server.py。依赖 auth（nonce）、settings（accent）与 core（目录/配额）。
+# static 插件无进程/端口；OS 托管 /apps/<id>/<launch-token>/。HTTP 路由在
+# routes_plugins.py，iframe 握手在 templates/shell.html。依赖 auth（nonce）、settings
+# （accent）与 core（目录/配额）。
 
 try:
     from .auth import _csp_nonce
@@ -15588,7 +15950,7 @@ def _plugin_path_csp(plugin, html=False, nonce=None):
 # preview.py — 预览渲染 + 常驻服务的索引状态
 # 预览模式（serve/无参）与服务模式（run）共用同一套页面渲染器；服务模式额外用
 # _service_state/_refresh/_scan 维护根/目录索引，故这两块放同一模块避免 preview→server 环。
-# HTTP 路由分派与 _ServiceHandler 仍在 server.py。
+# HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
 
 try:
     from .auth import _auth_connect, _csp_nonce, _page_csp
@@ -18488,8 +18850,9 @@ def _script_path():
     - **不盲信 `sys.argv[0]`**：当 PeekServer 被**别的程序 import** 后调用 `serve_preview_files`
       时，`sys.argv[0]` 是**宿主程序**的路径，照抄会把宿主当 daemon 再执行一遍
       （真机排查中实测：探针脚本因此自我递归出几十个进程）。
-    - **也不接受"任意 `__file__`"**：包模式下 `__file__` 是 `src/peekserver/server.py`，
-      当入口 re-exec 会**静默退出 0 且服务根本没起**（server.py 没有 `__main__` 块）；
+    - **也不接受"任意 `__file__`"**：包模式下 `__file__` 是包内模块文件（如
+      `src/peekserver/preview_daemon.py`），当入口 re-exec 会**静默退出 0 且服务根本没起**
+      （模块没有 `__main__` 块）；
       `-m peekserver` 模式下 `argv[0]` 是 `peekserver/__main__.py`，当脚本跑会
       `ImportError: attempted relative import with no known parent package`。
       故 `__main__.py` 也不在入口名集合里。
@@ -22805,7 +23168,8 @@ class _ServiceHandler(_ShareRoutes, _PluginRoutes, _FileRoutes, _ServiceBase):
 
 # === peekserver module: service_core.py ===
 # service_core.py — 常驻服务骨架：单实例锁/有界线程服务器/_ServiceServer/run_service
-# 只做绑定、线程、关闭与启动编排；HTTP 路由在 service_routes.py，索引状态在 preview.py。
+# 只做绑定、线程、关闭与启动编排；HTTP 路由在 routes_base.py 与 routes_*.py，
+# 索引状态在 preview.py。
 
 import http.server
 import os
@@ -23266,10 +23630,10 @@ import urllib.request
 import zipfile
 
 # 包模式（`pip install -e .` / `python -m peekserver`）的符号解析：CLI 调用的服务
-# 符号由 server.py 提供、版本号由 config.py 提供。**缺了这段，包模式整体 NameError**——
-# 而合并产物（build.sh 按 config→server→cli 拼接）里名字已在全局空间，相对导入必然
-# ImportError，故与 server.py 对 `.config` 的同款写法吞掉。静态分析看不到这层，故
-# pyproject 对 cli.py 豁免 F821（跨模块引用）+ 这里的 E402/F401。
+# 符号由各域模块提供、版本号由 config.py 提供。**缺了这段，包模式整体 NameError**——
+# 而合并产物（build.sh 按 ORDER 拼接）里名字已在全局空间，相对导入必然 ImportError，
+# 故与 server.py 对 `.config` 的同款写法吞掉。静态分析看不到这层，故 pyproject 对 cli.py
+# 豁免 F821（跨模块引用）+ 这里的 E402/F401。
 try:
     from .auth import _auth_init, auth_set_password, auth_unlock  # noqa: E402, F401
     from .config import (  # noqa: E402, F401

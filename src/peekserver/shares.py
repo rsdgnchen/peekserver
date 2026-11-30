@@ -1,5 +1,5 @@
 # shares.py — 链接 send/receive：创建/管理/匿名访问/接收/编辑归档/二维码
-# 链接即凭据；服务端 TTL/撤销/重启释放是权威。HTTP 路由与页面渲染仍在 server.py。
+# 链接即凭据；服务端 TTL/撤销/重启释放是权威。HTTP 路由在 routes_shares.py。
 # 依赖 core（根/展示/类型）、auth（会话与审计）、fs（目录校验）、upload（接收落盘）。
 
 try:

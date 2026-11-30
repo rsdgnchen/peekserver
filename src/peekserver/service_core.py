@@ -1,5 +1,6 @@
 # service_core.py — 常驻服务骨架：单实例锁/有界线程服务器/_ServiceServer/run_service
-# 只做绑定、线程、关闭与启动编排；HTTP 路由在 service_routes.py，索引状态在 preview.py。
+# 只做绑定、线程、关闭与启动编排；HTTP 路由在 routes_base.py 与 routes_*.py，
+# 索引状态在 preview.py。
 
 import http.server
 import os

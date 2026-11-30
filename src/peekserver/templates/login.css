@@ -61,15 +61,10 @@ body{
   background:var(--color-surface-muted);
   flex:none;
 }
-.login-dots{display:flex; align-items:center; gap:0;}
-/* 点本身 9px，命中/占位 13×32，与主壳 `.dots` 同几何（此处仅展示、不可点）*/
-.login-dot{width:var(--dot-w); height:var(--dot-h); display:grid; place-items:center;}
-.login-dot::before{content:""; width:var(--dot-size); height:var(--dot-size);
-  border-radius:var(--radius-full); display:block; opacity:.45; transition:none;}
-/* 登录页三色点均不可交互，统一淡色；局部取代 去 opacity。*/
-.login-dot.red::before{background:var(--color-traffic-red);}
-.login-dot.yellow::before{background:var(--color-traffic-yellow);}
-.login-dot.green::before{background:var(--color-traffic-green);}
+.login-logo{width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none;}
+.login-logo i{display:block; background:var(--color-text-tertiary);}
+.login-logo i:nth-child(1){background:var(--color-accent);}
+.login-logo i:nth-child(4){background:var(--color-text-secondary);}
 .login-path{
   font-size:var(--text-sm);
   color:var(--color-text-secondary);

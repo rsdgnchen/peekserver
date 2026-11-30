@@ -1,6 +1,6 @@
 # hosting.py — 公开文件托管：发布/管理/公开读取/流量 cap
 # reference 模型：只存 root_hash + rel + token，每次请求重新 realpath 校验；
-# URL 即凭据、无 TTL。HTTP 路由与公开列表页仍在 server.py。
+# URL 即凭据、无 TTL。HTTP 路由与公开列表页在 routes_base.py。
 # 依赖 core（根/展示/类型）、auth（存储与会话）、settings（cap）、shares（origin/hash）。
 
 try:

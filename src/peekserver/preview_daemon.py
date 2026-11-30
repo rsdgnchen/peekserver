@@ -60,8 +60,9 @@ def _script_path():
     - **不盲信 `sys.argv[0]`**：当 PeekServer 被**别的程序 import** 后调用 `serve_preview_files`
       时，`sys.argv[0]` 是**宿主程序**的路径，照抄会把宿主当 daemon 再执行一遍
       （真机排查中实测：探针脚本因此自我递归出几十个进程）。
-    - **也不接受"任意 `__file__`"**：包模式下 `__file__` 是 `src/peekserver/server.py`，
-      当入口 re-exec 会**静默退出 0 且服务根本没起**（server.py 没有 `__main__` 块）；
+    - **也不接受"任意 `__file__`"**：包模式下 `__file__` 是包内模块文件（如
+      `src/peekserver/preview_daemon.py`），当入口 re-exec 会**静默退出 0 且服务根本没起**
+      （模块没有 `__main__` 块）；
       `-m peekserver` 模式下 `argv[0]` 是 `peekserver/__main__.py`，当脚本跑会
       `ImportError: attempted relative import with no known parent package`。
       故 `__main__.py` 也不在入口名集合里。

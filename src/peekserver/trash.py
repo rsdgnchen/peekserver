@@ -1,5 +1,5 @@
 # trash.py — 回收站：每根 .trash/ 批次 + manifest / 恢复 / 清空 / 保留期
-# 删除入口仍在 server.py 的 handler；本模块只负责批次落盘、列表/计数缓存、恢复与
+# 删除入口在 routes_files.py 的 handler；本模块只负责批次落盘、列表/计数缓存、恢复与
 # 保留期清理。依赖 auth（审计）与 core（根判定/临时删树）。
 
 try:

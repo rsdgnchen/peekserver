@@ -1,5 +1,5 @@
 # fs.py — 文件管理：新建/重命名/复制/移动/跨根/编辑/回收站入口 + 异步 job
-# 本模块负责所有“对已发布 key/dir_id 的落盘操作”；HTTP 路由留在 server.py。
+# 本模块负责所有“对已发布 key/dir_id 的落盘操作”；HTTP 路由在 routes_files.py。
 # 依赖 core（临时文件/错误/根判定）、upload（原子挂名/名字清洗）、trash（删除/恢复/清单）
 # 与 auth（审计）。
 

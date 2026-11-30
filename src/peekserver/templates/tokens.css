@@ -37,9 +37,6 @@
   --color-orange:         #b5601f;
   --color-danger:         #c0392b;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：light 用反色*/
   --color-selection-bg:   #2d7d4f;
@@ -98,6 +95,8 @@
   --row-h: 30px;
   --hdr-h: 26px;
   --sidebar-w: 210px;
+  --pv-w: clamp(420px, 48vw, 920px);
+  --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
 
@@ -119,10 +118,7 @@
   --foot-h: 32px;
   /* 行号 gutter 宽度；页面按行数覆盖（组件局部变量，非设计令牌）*/
   --ln-w: 5ch;
-  --dot-size: 9px;
   --dot-sm: 7px;
-  --dot-w: 13px;
-  --dot-h: 32px;
   --cbx-size: 14px;
   --cbx-hit: 32px;
   --cbx-mark: 10px;
@@ -184,9 +180,6 @@
   --color-orange:         #ffa657;
   --color-danger:         #ff7b72;
 
-  --color-traffic-red:    #e06c75;
-  --color-traffic-yellow: #e5c07b;
-  --color-traffic-green:  #98c379;
 
   /* 选中态：dark 用软底彩字*/
   --color-selection-bg:   rgba(126,231,135,.10);
@@ -265,4 +258,41 @@
   --color-on-accent:      #0a0c0a;
   --color-selection-bg:   rgba(240,143,168,.10);
   --color-selection-fg:   #f08fa8;
+}
+
+/* ============================================================
+    平铺皮肤：Paper（light）/ Tokyo Night（dark）
+   ------------------------------------------------------------
+   只覆盖底色/边框/文字层；accent 仍由现有 5 套 accent 控制。
+   半径归零、纹理关闭，配合无窗口壳的方形 pane。
+   ============================================================*/
+html[data-theme="light"]{
+  --color-canvas:         #e7e3da;
+  --color-surface:        #f7f4ed;
+  --color-surface-muted:  #efe9dd;
+  --color-border:         #c9c0b0;
+  --color-border-subtle:  #ded6c8;
+  --color-text:           #25231f;
+  --color-text-secondary: #6f675a;
+  --color-text-tertiary:  #9b9284;
+  --color-overlay:        rgba(40,35,28,.30);
+  --texture-opacity:      0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+}
+html[data-theme="dark"]{
+  --color-canvas:         #14141b;
+  --color-surface:        #1a1b26;
+  --color-surface-muted:  #1f2335;
+  --color-border:         #2f334d;
+  --color-border-subtle:  #24283b;
+  --color-text:           #c0caf5;
+  --color-text-secondary: #9aa5ce;
+  --color-text-tertiary:  #565f89;
+  --color-overlay:        rgba(8,8,12,.58);
+  --texture-opacity:      0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
 }
