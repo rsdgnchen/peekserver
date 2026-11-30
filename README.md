@@ -447,9 +447,11 @@ SQLite 新增列按需增量补齐（`ALTER TABLE`），不需要手工迁移；
 
 ### 彻底卸载
 
-1. 停服务并禁用自启：`sudo systemctl disable --now peekserver`（用户级加 `--user`）。
-2. 删除 unit 并重载：`sudo rm /etc/systemd/system/peekserver.service` +
-   `sudo systemctl daemon-reload`。
+1. 停服务并禁用自启：系统级 `sudo systemctl disable --now peekserver`；用户级
+   `systemctl --user disable --now peekserver`（不加 sudo）。
+2. 删除 unit 并重载：系统级删 `/etc/systemd/system/peekserver.service` 后
+   `sudo systemctl daemon-reload`；用户级删
+   `~/.config/systemd/user/peekserver.service` 后 `systemctl --user daemon-reload`。
 3. 删除程序：`sudo rm /usr/local/bin/peekserver`；pipx/uv 用
    `pipx uninstall peekserver` / `uv tool uninstall peekserver`。
 4. 删除配置与数据（**不可恢复，先备份**）：

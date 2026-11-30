@@ -120,7 +120,7 @@ def _write_checksums(out_dir, files):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="生成 PeekServer 发布产物（不发布、不联网）")
-    parser.add_argument("--out", default="dist", help="输出目录（默认 dist/）")
+    parser.add_argument("--out", default="dist", help="输出目录（默认 dist/；相对路径按仓库根解析）")
     parser.add_argument("--wheel", action="store_true", help="额外构建 wheel（需要 pip + setuptools）")
     args = parser.parse_args(argv)
 
