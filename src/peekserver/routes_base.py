@@ -230,6 +230,8 @@ class _ServiceBase(_PreviewHandler):
                 .replace("__HOSTING_CAP__", "0")
                 .replace("__PLUGINS__", "[]")
                 .replace("__SHARE_VIEW__", "1")
+                .replace("__USB_VIEW__", "0")
+                .replace("__ADMIN_URL__", '""')
                 .replace("__HOST_VIEW__", "1")
                 .replace("__SHARE_ALLOW_EDIT__", "0")
                 .replace("__EDITED_COUNT__", "0")

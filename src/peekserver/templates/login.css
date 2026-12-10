@@ -61,10 +61,10 @@ body{
   background:var(--color-surface-muted);
   flex:none;
 }
-.login-logo{width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none;}
-.login-logo i{display:block; background:var(--color-text-tertiary);}
-.login-logo i:nth-child(1){background:var(--color-accent);}
-.login-logo i:nth-child(4){background:var(--color-text-secondary);}
+.login-logo{width:13px; height:13px; display:block; flex:none;}
+.login-logo .folder{fill:var(--color-brand-folder);}
+.login-logo .gap{fill:var(--color-surface-muted);}
+.login-logo .file{fill:var(--color-accent);}
 .login-path{
   font-size:var(--text-sm);
   color:var(--color-text-secondary);

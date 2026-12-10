@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230a0c0a'/%3E%3Cpath d='M16 22l11 10-11 10' fill='none' stroke='%237ee787' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M34 42h14' stroke='%237ee787' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
 <title>PeekServer · __MODE__</title>
 <script nonce="__CSP_NONCE__">
 (function(){
@@ -28,7 +28,7 @@
 <div class="login-wrap">
   <main class="login-win" aria-label="登录">
     <header class="login-tb">
-      <span class="login-logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <svg class="login-logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg>
       <span class="login-path">peekserver@local:~/$ <b>__MODE__</b></span>
       <button type="button" class="login-theme" id="loginTheme" title="切换深浅色" aria-label="切换深浅色"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></button>
     </header>
@@ -85,9 +85,49 @@
 <script nonce="__CSP_NONCE__">
 (function(){
   "use strict";
+  /* 品牌 favicon：与主壳同一 peek box，按当前主题/accent 生成*/
+  function _brandHex(v,fallback){
+    v=String(v||"").trim();
+    var m=/^#([0-9a-f]{6})$/i.exec(v);
+    if(m)return m[1].toLowerCase();
+    m=/^#([0-9a-f]{3})$/i.exec(v);
+    if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
+    return fallback;
+  }
+  function _brandMix(a,b,t){
+    var x=parseInt(a,16),y=parseInt(b,16),out=[];
+    for(var i=16;i>=0;i-=8){
+      out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
+    }
+    return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
+  }
+  function brandFaviconHref(){
+    var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
+    function tok(name,fallback){
+      return _brandHex(cs?cs.getPropertyValue(name):"",fallback);
+    }
+    var accent=tok("--color-accent","2d7d4f");
+    var surface=tok("--color-surface","ffffff");
+    var border=tok("--color-border","d0d0cb");
+    var folder=_brandMix(accent,surface,0.65);
+    var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+      +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
+      +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
+      +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
+      +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
+      +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
+      +"</svg>";
+    return "data:image/svg+xml,"+encodeURIComponent(svg);
+  }
+  function syncBrandFavicon(){
+    var l=document.getElementById("brandIcon");
+    if(!l)return;
+    try{l.href=brandFaviconHref();}catch(e){}
+  }
   var theme=document.getElementById("loginTheme");
   function apply(t){
     document.documentElement.dataset.theme=t;
+    syncBrandFavicon();
   }
   function current(){
     return document.documentElement.dataset.theme==="dark"?"dark":"light";

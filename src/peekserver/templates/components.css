@@ -1504,10 +1504,10 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   background:var(--color-surface-muted); color:var(--color-accent);
 }
 .tb .acct-item.danger{ color:var(--color-danger); }
-.tb .logo{ width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none; }
-.tb .logo i{ display:block; background: var(--color-text-tertiary); }
-.tb .logo i:nth-child(1){ background: var(--color-accent); }
-.tb .logo i:nth-child(4){ background: var(--color-text-secondary); }
+.tb .logo{ width:13px; height:13px; display:block; flex:none; }
+.tb .logo .folder{ fill: var(--color-brand-folder); }
+.tb .logo .gap{ fill: var(--color-surface-muted); }
+.tb .logo .file{ fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/

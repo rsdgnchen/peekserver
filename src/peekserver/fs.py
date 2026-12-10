@@ -584,6 +584,11 @@ def _fs_transfer_plan(st, files, dirs, to_dir_id, copy=False):
             slow = slow or need > _FS_JOB_ASYNC_BYTES
         else:
             slow = slow or (not same and need > _FS_JOB_ASYNC_BYTES)
+    if copy and st.get("usb"):
+        cap = int(st.get("usb_capacity") or 0)
+        used = int(st.get("usb_used") or 0)
+        if cap and total > max(0, cap - used):
+            raise _FsError(413, "U 盘容量不足")
     return {"n": len(sources), "total": total, "count": count, "slow": slow}
 
 

@@ -4,7 +4,7 @@
 从 peek fork 而来，保留其终端风格与零第三方运行时依赖，把“临时只读预览”改成“常驻的可写文件服务”；
 0.69.4 起界面改为方形平铺三栏（树 | 列表 | 预览）。
 
-> 状态：内测期，版本 **0.69.6**；全量 **433 个用例**。
+> 状态：内测期，版本 **0.70.1**；全量 **444 个用例**。
 > 定位是单管理员私人文件服务：不做多用户/开放注册/WebDAV/PDF 内嵌预览，
 > 也不扩成 Filebrowser/网盘替代品。
 
@@ -88,6 +88,8 @@ peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 
 - **链接**：选文件生成 `send` 下载链接，选目录生成 `receive` 上传链接；**链接即凭据**
   （无提取码），TTL 1h/6h/24h/7d；接收方可结束，主人可 revoke/regenerate；
   **服务重启会释放全部链接**。
+- **网络 USB**：`peekserver usb DIR` 把挂载点变成匿名 LAN 读写盘（独立 `:8090`，
+  挂载点门控/缺盘 503，上传/粘贴/图片/硬删/容量；`--read-only` 只读）。
 - **公开托管（hosting）**：登录后勾选文件/文件夹 → 发布为 `/h/<token>` 公开链接；
   **任何人拿到 URL 即可访问**，无 TTL。
 - **app 插件**：static 插件由主站托管 `/apps/<id>/<launch-token>/`，不启动插件进程/端口；
@@ -105,6 +107,8 @@ peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 
 - **页头对齐**：列表、预览、工具 pane 统一 36px + 26px 两层；链接/托管/历史都在右侧
   工具 pane 内完成，不覆盖列表。`≤1000px` 自动单列全屏。
 - **图标**：32 枚统一线性图标（24 viewBox / 1.7 stroke），含无盖废纸篓。
+- **品牌标记**：顶栏/登录页是 13px 的 `peek box`（文件夹 + 右上角探出的文件）；favicon
+  用同一几何，文件夹跟强调色、tile 跟深浅色，切主题或 `peekserver accent` 后即时同步。
 
 左侧导航：**DIR** 是允许根的目录树（进入根/目录）；**SYSTEM** 下常驻
 `trash`、`links`、`hosting`（有编辑归档时 `links` 下出现 `edited`）。已安装的 app 插件
@@ -162,6 +166,87 @@ peekserver link hosting files/public/notes      # 文件夹 → 公开列表页
 管理在 `system > hosting`：traffic 可点切换；底栏 `cap off/8/16G`，dock `copy url`/
 `rotate`/`reset`/`unpublish`。**总开关仍不做**。
 
+### 网络 USB（usb）
+
+`peekserver usb` 把一个挂载目录变成局域网可读写的匿名 USB 共享盘：挂载点出现才启用，
+拔出后端口仍在但只回 503；无登录、无 token，**同网段任何人都能读写**。
+
+```bash
+# 物理盘：默认要求挂载点；显示名默认取卷标（如 Ventoy / USB）
+peekserver usb /mnt/usb --size 32G --host 0.0.0.0 --port 8090
+
+# 桌面自动挂载（路径用 findmnt 确认）
+peekserver usb /media/$USER/USB
+
+# 按卷标自动找盘；或把空文件 .peekserver-usb 放到数据分区根，直接 peekserver usb
+peekserver usb --label Ventoy
+
+# 指定容量/普通目录（虚拟盘）：路径也用 ASCII，显示名默认取目录名
+peekserver usb /srv/usb0 --allow-plain-dir --size 32G
+```
+
+- **命名**：命令是 `usb`；**路径/卷标用 ASCII**：`/mnt/usb`、`/media/$USER/USB`、
+  `USB`/`Ventoy`、虚拟盘 `/srv/usb0`。不要把中文或空格写进 fstab/systemd/卷标；
+  显示名默认取卷标，`--name "任意显示名"` 可覆盖（这里可以中文）。
+- **Ventoy**：数据分区是 exFAT、label `Ventoy`；EFI 分区 label `VTOYEFI`。PeekServer
+  **不 mount/format**，只服务一个已挂载点：`--label Ventoy` 或数据分区根的
+  `.peekserver-usb` 会选中数据分区；EFI 分区不会在无参自动寻盘里被选中，除非显式
+  `--label VTOYEFI`（不建议，32MB 且是启动数据）。
+- **依赖**：真实盘挂载/格式化由系统完成（`mkfs.exfat`/`mount`/`losetup` 在
+  `/sbin`/`/usr/sbin`，用户 PATH 常不含 sbin）；无头 Linux 需 automount。16G loop 测试由系统工具完成。
+- **访问入口**：裸 IP（443）仍是登录页；USB 是独立 origin `http://<host>:8090/`。
+  `--admin-url https://<host>/` 会在 USB 页左上角品牌菜单加一个 `login` 入口。
+- **存在判据**：目录存在 + 是挂载点（排除 autofs 占位）+ 磁盘可读；默认必须
+  挂载点，`--allow-plain-dir` 才接受普通目录。无头 Linux 默认不自动挂载，需要先配
+  udisks2+udiskie、udev 或 systemd automount。
+- **能力**：上传（文件/文件夹/粘贴）、下载、预览/图片、新建、重命名、复制/剪切/粘贴、
+  硬删除（无回收站）、zip；子目录可进入并上传。命令栏只保留 `rename`/`new`/`page`，
+  `peekserver accent/set/unset` 与 SYSTEM（trash/links/hosting）不开放。
+- **容量**：`--size 32G` 逻辑上限；缺省按设备总量（挂载点）或剩余空间（普通目录）
+  减约 512 MiB/5% 推算；超限 413。只读用 `--read-only`。
+- **安全**：绑定公网地址默认拒绝（`--allow-public` 才放行）；写请求保留 Origin/Host
+  校验；HTML/SVG 仍走 `/pv` sandbox；路径/软链/.peek 边界不变；**不要把端口转发到公网**。
+
+systemd（USB 与登录服务分开）：
+
+```ini
+[Service]
+User=pi
+ExecStart=/usr/local/bin/peekserver usb /mnt/usb --size 32G --host 0.0.0.0 \
+  --port 8090 --admin-url https://203.0.113.10/
+Restart=always
+RestartSec=5
+```
+
+#### WSL2 访问（Windows 主机内网地址）
+
+WSL2 默认 NAT：`peekserver usb` 看到的是 WSL 虚拟网卡（常见 `172.x`），不是 Windows 的
+LAN IP。按需要选一种：
+
+- **只从 Windows 主机浏览器访问**：启动时加 `--host 0.0.0.0`，Windows 打开
+  `http://localhost:8090/`（WSL2 默认 localhost 转发；公司策略可能关闭）。
+- **让同 LAN 设备用 Windows 内网 IP 访问**：
+  - Windows 11 22H2+ / WSL 2.0+：`%UserProfile%\.wslconfig` 加
+    `[wsl2]` + `networkingMode=mirrored`，`wsl --shutdown` 后重开；服务仍加
+    `--host 0.0.0.0`，Windows 防火墙放行 Private。WSL 会共享主机网络接口。
+  - 其他版本：管理员 PowerShell 做端口转发（WSL IP 重启会变，需重跑）：
+
+    ```powershell
+    $wslIp = (wsl hostname -I).Trim().Split()[0]
+    netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8090 `
+      connectaddress=$wslIp connectport=8090
+    New-NetFirewallRule -DisplayName "PeekServer USB 8090" -Direction Inbound `
+      -Protocol TCP -LocalPort 8090 -Action Allow -Profile Private
+    ```
+
+    之后用 `http://<Windows LAN IP>:8090/`；`listenaddress` 可改成具体 Windows IP，
+    防火墙用 `-RemoteAddress LocalSubnet` 收窄。删除：
+    `netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=8090`。
+- 公司电脑通常没有管理员/有终端安全策略；优先用 VPN/Tailscale 或家里已运行的
+  PeekServer，不要把无鉴权服务暴露在公司 LAN。WSL 里对 `/mnt/d/图片` 开
+  `--allow-plain-dir` 等于让同网段任何人可读/写/硬删该目录；测试请用专用目录并加
+  `--read-only`，用完停掉。
+
 ### app 插件
 
 插件是安装进 PeekServer 的静态 app：**没有插件进程、没有额外端口**，由主站在
@@ -209,6 +294,7 @@ peekserver accent green                    # green/blue/violet/teal/rose
 | `peekserver` | 当前目录临时收发箱（15 分钟，可上传） |
 | `peekserver serve [路径...]` | 只读预览；`--upload` 开上传、`--overwrite` 允许覆盖 |
 | `peekserver run --allow DIR ...` | 常驻服务（登录/上传/文件管理） |
+| `peekserver usb [DIR]` | 网络 USB：匿名 LAN 读写；挂载点门控，默认 8090 |
 | `peekserver user set-password` / `user unlock` | 设置管理员密码 / 解除登录锁定 |
 | `peekserver config path/init/show/validate` | 配置定位/生成/查看/校验 |
 | `peekserver trash list/restore/empty` | 回收站维护（`--root`/`--root-path`/`--yes`/`--json`） |
@@ -520,5 +606,5 @@ SQLite 新增列按需增量补齐（`ALTER TABLE`），不需要手工迁移；
 
 ## 状态
 
-内测期 **0.69.6**；全量 **433 个用例**。
+内测期 **0.70.1**；全量 **444 个用例**。
 API/CLI 与安全模型仍可能调整，尚未承诺稳定。

@@ -43,7 +43,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.69.6"
+_PEEK_VERSION = "0.70.1"
 
 
 def _pid_alive(pid):
@@ -190,7 +190,7 @@ _INDEX_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__PAGE_TITLE__</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230a0c0a'/%3E%3Cpath d='M16 22l11 10-11 10' fill='none' stroke='%237ee787' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M34 42h14' stroke='%237ee787' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
 <script nonce="__CSP_NONCE__">
 (function(){try{
   var t=localStorage.getItem('peek-theme')||localStorage.getItem('ds-preview-theme');
@@ -242,6 +242,9 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
+  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
+  --color-brand-folder:   #74a786;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -386,6 +389,9 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
+  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
+  --color-brand-folder:   #5ba065;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -481,15 +487,16 @@ _INDEX_TEMPLATE = r"""<!doctype html>
    半径归零、纹理关闭，配合无窗口壳的方形 pane。
    ============================================================*/
 html[data-theme="light"]{
-  --color-canvas:         #e7e3da;
-  --color-surface:        #f7f4ed;
-  --color-surface-muted:  #efe9dd;
-  --color-border:         #c9c0b0;
-  --color-border-subtle:  #ded6c8;
-  --color-text:           #25231f;
-  --color-text-secondary: #6f675a;
-  --color-text-tertiary:  #9b9284;
-  --color-overlay:        rgba(40,35,28,.30);
+  /* 用户截图确认暖色大面积来自 surface；canvas/surface 一并提白，muted/border 中性化。*/
+  --color-canvas:         #ffffff;
+  --color-surface:        #ffffff;
+  --color-surface-muted:  #f4f4f1;
+  --color-border:         #d0d0cb;
+  --color-border-subtle:  #e3e3df;
+  --color-text:           #242422;
+  --color-text-secondary: #6b6b66;
+  --color-text-tertiary:  #9a9a95;
+  --color-overlay:        rgba(30,30,28,.28);
   --texture-opacity:      0;
   --radius-sm: 0;
   --radius-md: 0;
@@ -2019,10 +2026,10 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   background:var(--color-surface-muted); color:var(--color-accent);
 }
 .tb .acct-item.danger{ color:var(--color-danger); }
-.tb .logo{ width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none; }
-.tb .logo i{ display:block; background: var(--color-text-tertiary); }
-.tb .logo i:nth-child(1){ background: var(--color-accent); }
-.tb .logo i:nth-child(4){ background: var(--color-text-secondary); }
+.tb .logo{ width:13px; height:13px; display:block; flex:none; }
+.tb .logo .folder{ fill: var(--color-brand-folder); }
+.tb .logo .gap{ fill: var(--color-surface-muted); }
+.tb .logo .file{ fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/
@@ -2098,7 +2105,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
     <header class="tb" id="appbar">
       <div class="brand-wrap">
         <button type="button" class="brand" id="acctBtn" aria-haspopup="menu" aria-expanded="false" title="账户">
-          <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b>peekserver</b>
+          <svg class="logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg><b>peekserver</b>
           <span class="caret" data-icon="chevron-right" data-icon-size="12" aria-hidden="true"></span>
         </button>
         <div class="acct" id="acctMenu" role="menu" hidden>
@@ -2389,8 +2396,8 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 
 <div class="modal" id="delOv">
   <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>移到回收站？<button type="button" class="mx" data-close="delOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将把选中的 <b id="delN">0</b> 项移到回收站。</div>
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="delTitle">移到回收站？</span><button type="button" class="mx" data-close="delOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="mbd" id="delBody">将把选中的 <b id="delN">0</b> 项移到回收站。</div>
     <div class="mft"><button type="button" class="b q" data-close="delOv">cancel</button><button type="button" class="b danger" id="delOk">confirm</button></div>
   </div>
 </div>
@@ -2470,6 +2477,8 @@ window.DS_DIRS=__DIRS__;
 window.DS_TOKEN='__TOKEN__';
 window.DS_BASE='__BASE__';
 window.DS_SERVICE=__SERVICE__;
+window.DS_USB_VIEW=__USB_VIEW__;
+window.DS_ADMIN_URL=__ADMIN_URL__;
 window.DS_UPLOAD=__UPLOAD__;
 window.DS_SHOW_HIDDEN=__SHOW_HIDDEN__;
 window.DS_ROOT_NAMES=__ROOT_NAMES__;
@@ -2501,6 +2510,8 @@ window.DS_USER='__USERNAME__';
 "use strict";
 var F=window.DS_FILES||[],ROOTS=window.DS_ROOTS||[];
 var BASE=window.DS_BASE||"",SERVICE=!!window.DS_SERVICE,SERVE_UPLOAD=!!window.DS_UPLOAD,ROOT_NAMES=window.DS_ROOT_NAMES||{},ROOT_IDS=window.DS_ROOT_IDS||{};
+var USB_VIEW=!!window.DS_USB_VIEW;
+var ADMIN_URL=window.DS_ADMIN_URL||"";
 var EPOCH=window.DS_EPOCH||"";   /* 0.41.1：索引代数；写请求带上，服务端重建后旧页面返回 409*/
 var TRASH_COUNT=parseInt(window.DS_TRASH_COUNT||"0",10)||0,TRASH_TOTAL=TRASH_COUNT;
 var TRASH_MATCHED=0;   /* 服务端分页/搜索*/
@@ -2896,8 +2907,10 @@ var SB_CSS="__SB_CSS__";
 __SB_JS__
 
 /* ---------- 过滤 / 排序（单一管线，//） ----------*/
+/* 搜索词是大小写不敏感的子串；目录也复用同一匹配口径（文件用 n，目录用 name）。*/
+function matchName(name,q){return !q||String(name==null?"":name).toLowerCase().indexOf(q)>=0;}
 function match(x,q,t,d){
-  if(q&&x.n.toLowerCase().indexOf(q)<0)return false;
+  if(!matchName(x.n,q))return false;
   if(t&&x.t!==t)return false;
   if(d&&x.dir!==d)return false;
   return true;
@@ -2920,7 +2933,7 @@ function _matchSetName(name,s){
 function matchesSet(x,id){if(!id)return true;var s=setById(id);if(!s)return true;
   return _matchSetName(x.n,s);}
 function loadFilterSets(){
-  if(!SERVICE||SHARE_VIEW)return;
+  if(!SERVICE||SHARE_VIEW||USB_VIEW)return;
   fetch(BASE+"/settings/filter-sets",{cache:"no-store"}).then(function(r){return r.json();})
     .then(function(j){
       if(!j||!j.success)return;
@@ -2972,9 +2985,11 @@ function syncRootRec(r){
 }
 function visibleDirs(){
   var f=state.filters;
-  /* 搜索/类型/筛选集都是"找文件"的维度，此时不混入目录条目。*/
-  if(f.q||f.type||f.set)return [];
+  /* （supersedes 的隐藏口径）：搜索词按目录名参与匹配；type/筛选集是
+     "文件维度"，目录没有类型/后缀，保留全部目录供导航（不参与 type/set 过滤）。
+     位置 f.dir 仍是导航而非筛选。*/
   return DIRS.filter(function(d){
+    if(f.q&&!matchName(d.name,f.q))return false;
     if(f.dir)return d.dir===f.dir;
     return ROOTS.length?ROOTS.indexOf(d.dir)>=0:false;
   }).sort(function(a,b){return cmpStr(a.name,b.name);});
@@ -3365,7 +3380,7 @@ function renderSidebar(){
   var f=state.filters,i,x,atRoot;
   /* 每行计数按"其余维度已生效"算——几遍单循环而不是每选项一遍 filter。
      "位置"（f.dir）也参与：空 f.dir = 各服务根的**直属**（与 inCwd 同口径）。*/
-  var setsAllowed=!!(SERVICE&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW
+  var setsAllowed=!!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW
                      &&!HOSTING_VIEW);
   var tc={},tAll=0,dc={},dcTop=0,sc={},setVisible={};
   for(i=0;i<F.length;i++){x=F[i];atRoot=ROOTS.length?ROOTS.indexOf(x.dir)>=0:true;
@@ -3474,8 +3489,9 @@ function renderSidebar(){
   /* 回收站/分享仍是独立栏目，但行构造与 DIR 一致（caret 槽 + 单击语义）；
      shares 仅在存在编辑归档时显示 caret，并把 edited 作为 depth=1 子行。*/
   var sys=$("fSys");sys.innerHTML="";
-  $("sysSep").hidden=!SERVICE;$("sysHead").hidden=!SERVICE;sys.hidden=!SERVICE;
-  if(SERVICE){
+  var sysOn=!!(SERVICE&&!USB_VIEW);
+  $("sysSep").hidden=!sysOn;$("sysHead").hidden=!sysOn;sys.hidden=!sysOn;
+  if(sysOn){
     var trRow=sysRow("trash",TRASH_VIEW,TRASH_COUNT,{f:"trash",v:""});
     trRow.setAttribute("data-trash","1");
     sys.appendChild(trRow);
@@ -3863,12 +3879,11 @@ function renderActionBar(){
    "hostCopyBtn","hostRotateBtn","hostResetBtn","hostUnpublishBtn"].forEach(function(id){var b=$(id);if(b)b.hidden=true;});
   $("pvActs").hidden=true;$("pvInfo").hidden=true;
   if(PV_VIEW){
-    $("selBox").hidden=true;$("pvActs").hidden=false;$("pvInfo").hidden=false;
+    $("pvActs").hidden=false;$("pvInfo").hidden=false;
     var pvx=_lbX();
     _pvInfo(LBED.on?(LBED.dirty?"modified":"editing"):("preview · "+(pvx?fmt(pvx.s):"")),
             !!(LBED.on&&LBED.dirty));
     $("lbClose").disabled=!!LBED.saving;
-    return;
   }
   if(RECV_VIEW){
     $("shareExp").hidden=false;
@@ -3947,8 +3962,9 @@ function renderActionBar(){
     $("clearSel").hidden=false;$("clearSel").disabled=!hsel.length;
     return;
   }
-  $("pathsBtn").hidden=!n;$("pathsBtn").disabled=!n;
+  $("pathsBtn").hidden=USB_VIEW||!n;$("pathsBtn").disabled=USB_VIEW||!n;
   if(!SERVICE){
+    if(!UP.busy&&!ZIP.busy)$("selBox").hidden=false;      /* 预览不替换列表，底栏继续显示选中操作*/
     $("zipDl").hidden=!nf;$("zipDl").disabled=!nf;
     $("serveUpBtn").hidden=!SERVE_UPLOAD;
     $("clearSel").hidden=false;$("clearSel").disabled=!n;
@@ -3956,6 +3972,7 @@ function renderActionBar(){
     return;
   }
   if(UP.busy){$("upCancel").hidden=false;return;}
+  $("selBox").hidden=false;      /* 预览不替换列表，底栏继续显示选中操作*/
   $("clearSel").hidden=false;$("clearSel").disabled=!n;
   if(CLIP){
     $("pasteBtn").hidden=false;
@@ -3965,13 +3982,13 @@ function renderActionBar(){
   if(n===0){
     $("newFolderBtn").hidden=false;$("newFileBtn").hidden=false;$("uploadBtn").hidden=false;
     _topWriteGuard(topMulti);
-    if(linkContext()){$("shareBtn").hidden=false;$("shareBtn").title="接收文件到此目录";}
+    if(!USB_VIEW&&linkContext()){$("shareBtn").hidden=false;$("shareBtn").title="接收文件到此目录";}
     return;
   }
   $("copyBtn").hidden=false;$("cutBtn").hidden=false;$("trashBtn").hidden=false;
-  $("hostingBtn").hidden=false;$("hostingBtn").title=n===1?"发布为公开链接":"发布选中的 "+n+" 项为公开链接";
+  $("hostingBtn").hidden=USB_VIEW;$("hostingBtn").title=n===1?"发布为公开链接":"发布选中的 "+n+" 项为公开链接";
   var lc=linkContext();
-  if(lc){
+  if(!USB_VIEW&&lc){
     $("shareBtn").hidden=false;
     $("shareBtn").title=lc.mode==="receive"?"接收文件到此目录":"创建发送链接";
   }
@@ -4145,6 +4162,31 @@ function upStart(files,opts){
   UP.lastT=Date.now();UP.lastB=0;UP.strategy=null;UP.oneStrategy=null;
   UP.waiting=false;UP.ok=0;UP.skip=0;UP.folder=false;UP.batch=false;upShow();upNext();
 }
+/* USB 页支持剪贴板粘贴文件/截图（不拦截输入框内的文本粘贴）。*/
+function _usbPastedName(file, n){
+  var ext=(file.type||"").split("/")[1]||"bin";
+  if(ext==="jpeg")ext="jpg";
+  var d=new Date(),p=function(v){return String(v).padStart(2,"0");};
+  return "pasted-"+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+
+    p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+"-"+n+"."+ext;
+}
+document.addEventListener("paste",function(e){
+  if(!USB_VIEW||!SERVICE||SHARE_VIEW||RECV_VIEW||!e.clipboardData)return;
+  var t=e.target;
+  if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;
+  var items=e.clipboardData.items||[],files=[];
+  for(var i=0;i<items.length;i++){
+    if(items[i].kind!=="file")continue;
+    var f=items[i].getAsFile();if(!f)continue;
+    if(!f.name)f=new File([f],_usbPastedName(f,i+1),{type:f.type||"application/octet-stream"});
+    files.push(f);
+  }
+  if(!files.length)return;
+  e.preventDefault();
+  if(UP.busy){toast("正在上传，稍后再粘贴");return;}
+  upStart(files,{});
+  toast("已粘贴 "+files.length+" 个文件");
+});
 function upNext(){
   if(UP.idx>=UP.queue.length){
     var folder=UP.folder,okN=UP.ok,skipN=UP.skip;
@@ -5209,12 +5251,12 @@ function _syncReflowBtn(x,used){
 /* 预览头尾部的 share；编辑态/分享接收页/预览模式关闭时不显示。*/
 function _syncShareBtn(x){
   var b=$("lbShare");if(!b)return;
-  b.hidden=!(SERVICE&&!SHARE_VIEW&&PV_VIEW&&x&&!LBED.on);
+  b.hidden=!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&PV_VIEW&&x&&!LBED.on);
 }
 /* 预览头 hosting；与 link 同条件，但覆盖所有预览类型。*/
 function _syncHostingBtn(x){
   var b=$("lbHosting");if(!b)return;
-  b.hidden=!(SERVICE&&!SHARE_VIEW&&PV_VIEW&&x&&!LBED.on);
+  b.hidden=!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&PV_VIEW&&x&&!LBED.on);
 }
 /* online 开关——只在服务模式、非接收页、HTML、非编辑态显示；默认关。*/
 function _syncNetBtn(x){
@@ -5870,6 +5912,13 @@ function acctClose(refocus){
 function syncAcctAction(){
   var b=$("acctBtn"),a=$("acctAction");
   if(!b||!a)return;
+  if(USB_VIEW){
+    var ulabel=ADMIN_URL?"login":"";
+    a.textContent=ulabel;a.hidden=!ADMIN_URL;a.classList.remove("danger");
+    b.disabled=!ADMIN_URL;b.setAttribute("aria-disabled",ADMIN_URL?"false":"true");
+    b.title=ADMIN_URL?"登录管理后台":"网络 U 盘";
+    return;
+  }
   var label=HOST_VIEW?"":(SHARE_VIEW?(RECV_VIEW?"end receive":"end share")
     :(SERVICE?"logout":"close preview"));
   a.textContent=label;
@@ -5887,6 +5936,7 @@ $("acctBtn").addEventListener("click",function(e){
 $("acctAction").addEventListener("click",function(e){
   e.preventDefault();e.stopPropagation();
   acctClose(true);
+  if(USB_VIEW){if(ADMIN_URL)location.href=ADMIN_URL;return;}
   if(SHARE_VIEW){openShareClose();return;}
   if(PV_VIEW&&!_pvCanLeave())return;
   if(SERVICE){var w=$("logoutWho");if(w)w.textContent=USER||"当前账号";
@@ -6290,9 +6340,50 @@ document.addEventListener("keydown",function(e){
   if(e.key==="ArrowRight")stepLb(1);});
 
 /* ---------- 主题 / 视图 / 初始化 ----------*/
+/* 品牌 favicon：同一 peek box 几何，按当前主题/accent 生成 data URI；
+   不写死颜色，切主题与 Web accent 命令后立即重设。*/
+function _brandHex(v,fallback){
+  v=String(v||"").trim();
+  var m=/^#([0-9a-f]{6})$/i.exec(v);
+  if(m)return m[1].toLowerCase();
+  m=/^#([0-9a-f]{3})$/i.exec(v);
+  if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
+  return fallback;
+}
+function _brandMix(a,b,t){
+  var x=parseInt(a,16),y=parseInt(b,16),out=[];
+  for(var i=16;i>=0;i-=8){
+    out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
+  }
+  return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
+}
+function brandFaviconHref(){
+  var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
+  function tok(name,fallback){
+    return _brandHex(cs?cs.getPropertyValue(name):"",fallback);
+  }
+  var accent=tok("--color-accent","2d7d4f");
+  var surface=tok("--color-surface","ffffff");
+  var border=tok("--color-border","d0d0cb");
+  var folder=_brandMix(accent,surface,0.65);
+  var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+    +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
+    +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
+    +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
+    +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
+    +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
+    +"</svg>";
+  return "data:image/svg+xml,"+encodeURIComponent(svg);
+}
+function syncBrandFavicon(){
+  var l=document.getElementById("brandIcon");
+  if(!l)return;
+  try{l.href=brandFaviconHref();}catch(e){}
+}
 function applyTheme(light,persist){
   document.documentElement.dataset.theme=light?"light":"dark";
   if(persist)lsSet(LS.theme,light?"light":"dark");
+  syncBrandFavicon();
   if(typeof PLUGIN_BRIDGE!=="undefined"&&PLUGIN_BRIDGE.setTheme)
     PLUGIN_BRIDGE.setTheme(light?"light":"dark");}
 function syncView(){
@@ -6604,7 +6695,7 @@ function endCmd(){
    输入以 peekserver 开头时不再当搜索词；Esc 恢复原搜索；提交失败保留文本。*/
 function webCmdEligible(v){return /^peekserver(?:\s|$)/.test(String(v||""));}
 function webCmdAllowed(){
-  return !!(SERVICE&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW&&!HOSTING_VIEW&&!RECV_VIEW);
+  return !!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW&&!HOSTING_VIEW&&!RECV_VIEW);
 }
 function _webCmdHint(html){var h=$("cmdHint");if(h)h.innerHTML=html;}
 function beginWebCmd(){
@@ -6637,6 +6728,7 @@ function submitWebCmd(){
     }
     if(j.accent){
       document.documentElement.dataset.accent=j.accent;
+      syncBrandFavicon();
       endWebCmd(true);toast(j.message||("accent: "+j.accent));
       return;
     }
@@ -6682,12 +6774,16 @@ function openDelete(){
   if(TRASH_VIEW||SHARES_VIEW)return;
   var n=selCount();if(!n){toast("没有选中项");return;}
   $("delN").textContent=n;
+  if(USB_VIEW){
+    $("delTitle").textContent="永久删除？";
+    $("delBody").innerHTML='将永久删除选中的 <b id="delN">'+n+'</b> 项，不可恢复。';
+  }
   openModal("delOv",$("trashBtn"));
 }
 function deleteSelected(){
   if(MOV.busy)return;
   post("/fs/delete",selPayload()).then(function(j){
-    if(fsAfter(j,"moved "+((j&&j.done)||0)+" to trash")){
+    if(fsAfter(j,(USB_VIEW?"deleted ":"moved ")+((j&&j.done)||0)+(USB_VIEW?"":" to trash"))){
       closeModal("delOv");clearSelection();rescan(true);
     }
   }).catch(function(){toast("失败：无法连接服务");});
@@ -7870,6 +7966,15 @@ function initRecv(){
   fi.onchange=function(){upStart(fi.files,{recv:true});fi.value="";};
   recvSync();
 }
+function initUsb(){
+  if(!USB_VIEW)return;
+  ["ttl","sysSep","sysHead","fSys","pluginsSep","pluginsHead","fPlugins","fSets",
+   "pathsBtn","hostingBtn","shareBtn","lbHosting","lbShare"].forEach(function(id){
+    var e=$(id);if(e)e.hidden=true;});
+  var del=$("trashBtn");
+  if(del){del.textContent="delete";del.title="永久删除";}
+  var fs=$("fSets");if(fs)fs.hidden=true;
+}
 function init(){
   var sv=lsGet(LS.view);state.view=(sv==="grid")?"grid":"list";
   var ss=lsGet(LS.sort);
@@ -7881,6 +7986,7 @@ function init(){
   if(st!=="light"&&st!=="dark")st=document.documentElement.dataset.theme||"light";
   applyTheme(st==="light",false);
   applyShareMode();
+  initUsb();
   syncAcctAction();
   paintIcons();
   initRecv();
@@ -8042,7 +8148,7 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230a0c0a'/%3E%3Cpath d='M16 22l11 10-11 10' fill='none' stroke='%237ee787' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M34 42h14' stroke='%237ee787' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
 <title>PeekServer · __MODE__</title>
 <script nonce="__CSP_NONCE__">
 (function(){
@@ -8088,6 +8194,9 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
+  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
+  --color-brand-folder:   #74a786;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -8232,6 +8341,9 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
+  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
+  --color-brand-folder:   #5ba065;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -8327,15 +8439,16 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
    半径归零、纹理关闭，配合无窗口壳的方形 pane。
    ============================================================*/
 html[data-theme="light"]{
-  --color-canvas:         #e7e3da;
-  --color-surface:        #f7f4ed;
-  --color-surface-muted:  #efe9dd;
-  --color-border:         #c9c0b0;
-  --color-border-subtle:  #ded6c8;
-  --color-text:           #25231f;
-  --color-text-secondary: #6f675a;
-  --color-text-tertiary:  #9b9284;
-  --color-overlay:        rgba(40,35,28,.30);
+  /* 用户截图确认暖色大面积来自 surface；canvas/surface 一并提白，muted/border 中性化。*/
+  --color-canvas:         #ffffff;
+  --color-surface:        #ffffff;
+  --color-surface-muted:  #f4f4f1;
+  --color-border:         #d0d0cb;
+  --color-border-subtle:  #e3e3df;
+  --color-text:           #242422;
+  --color-text-secondary: #6b6b66;
+  --color-text-tertiary:  #9a9a95;
+  --color-overlay:        rgba(30,30,28,.28);
   --texture-opacity:      0;
   --radius-sm: 0;
   --radius-md: 0;
@@ -8422,10 +8535,10 @@ body{
   background:var(--color-surface-muted);
   flex:none;
 }
-.login-logo{width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none;}
-.login-logo i{display:block; background:var(--color-text-tertiary);}
-.login-logo i:nth-child(1){background:var(--color-accent);}
-.login-logo i:nth-child(4){background:var(--color-text-secondary);}
+.login-logo{width:13px; height:13px; display:block; flex:none;}
+.login-logo .folder{fill:var(--color-brand-folder);}
+.login-logo .gap{fill:var(--color-surface-muted);}
+.login-logo .file{fill:var(--color-accent);}
 .login-path{
   font-size:var(--text-sm);
   color:var(--color-text-secondary);
@@ -8678,7 +8791,7 @@ body{
 <div class="login-wrap">
   <main class="login-win" aria-label="登录">
     <header class="login-tb">
-      <span class="login-logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <svg class="login-logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg>
       <span class="login-path">peekserver@local:~/$ <b>__MODE__</b></span>
       <button type="button" class="login-theme" id="loginTheme" title="切换深浅色" aria-label="切换深浅色"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></button>
     </header>
@@ -8735,9 +8848,49 @@ body{
 <script nonce="__CSP_NONCE__">
 (function(){
   "use strict";
+  /* 品牌 favicon：与主壳同一 peek box，按当前主题/accent 生成*/
+  function _brandHex(v,fallback){
+    v=String(v||"").trim();
+    var m=/^#([0-9a-f]{6})$/i.exec(v);
+    if(m)return m[1].toLowerCase();
+    m=/^#([0-9a-f]{3})$/i.exec(v);
+    if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
+    return fallback;
+  }
+  function _brandMix(a,b,t){
+    var x=parseInt(a,16),y=parseInt(b,16),out=[];
+    for(var i=16;i>=0;i-=8){
+      out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
+    }
+    return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
+  }
+  function brandFaviconHref(){
+    var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
+    function tok(name,fallback){
+      return _brandHex(cs?cs.getPropertyValue(name):"",fallback);
+    }
+    var accent=tok("--color-accent","2d7d4f");
+    var surface=tok("--color-surface","ffffff");
+    var border=tok("--color-border","d0d0cb");
+    var folder=_brandMix(accent,surface,0.65);
+    var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+      +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
+      +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
+      +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
+      +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
+      +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
+      +"</svg>";
+    return "data:image/svg+xml,"+encodeURIComponent(svg);
+  }
+  function syncBrandFavicon(){
+    var l=document.getElementById("brandIcon");
+    if(!l)return;
+    try{l.href=brandFaviconHref();}catch(e){}
+  }
   var theme=document.getElementById("loginTheme");
   function apply(t){
     document.documentElement.dataset.theme=t;
+    syncBrandFavicon();
   }
   function current(){
     return document.documentElement.dataset.theme==="dark"?"dark":"light";
@@ -8797,6 +8950,9 @@ _TOOL_CSS = r"""/* ============================================================
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
+  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
+  --color-brand-folder:   #74a786;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -8941,6 +9097,9 @@ _TOOL_CSS = r"""/* ============================================================
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
+  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
+  --color-brand-folder:   #5ba065;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -9036,15 +9195,16 @@ _TOOL_CSS = r"""/* ============================================================
    半径归零、纹理关闭，配合无窗口壳的方形 pane。
    ============================================================*/
 html[data-theme="light"]{
-  --color-canvas:         #e7e3da;
-  --color-surface:        #f7f4ed;
-  --color-surface-muted:  #efe9dd;
-  --color-border:         #c9c0b0;
-  --color-border-subtle:  #ded6c8;
-  --color-text:           #25231f;
-  --color-text-secondary: #6f675a;
-  --color-text-tertiary:  #9b9284;
-  --color-overlay:        rgba(40,35,28,.30);
+  /* 用户截图确认暖色大面积来自 surface；canvas/surface 一并提白，muted/border 中性化。*/
+  --color-canvas:         #ffffff;
+  --color-surface:        #ffffff;
+  --color-surface-muted:  #f4f4f1;
+  --color-border:         #d0d0cb;
+  --color-border-subtle:  #e3e3df;
+  --color-text:           #242422;
+  --color-text-secondary: #6b6b66;
+  --color-text-tertiary:  #9a9a95;
+  --color-overlay:        rgba(30,30,28,.28);
   --texture-opacity:      0;
   --radius-sm: 0;
   --radius-md: 0;
@@ -9092,6 +9252,9 @@ button,input,select,textarea{font:inherit;color:inherit}
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
+  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
+  --color-brand-folder:   #5ba065;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -12201,6 +12364,11 @@ def _fs_transfer_plan(st, files, dirs, to_dir_id, copy=False):
             slow = slow or need > _FS_JOB_ASYNC_BYTES
         else:
             slow = slow or (not same and need > _FS_JOB_ASYNC_BYTES)
+    if copy and st.get("usb"):
+        cap = int(st.get("usb_capacity") or 0)
+        used = int(st.get("usb_used") or 0)
+        if cap and total > max(0, cap - used):
+            raise _FsError(413, "U 盘容量不足")
     return {"n": len(sources), "total": total, "count": count, "slow": slow}
 
 
@@ -17926,15 +18094,18 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         roots_json = _json_for_script(roots)  # B46：同上
         root_names_json = _json_for_script(root_names)
         root_ids_json = _json_for_script(st.get("root_ids") or {})
-        trash_count = _trash_count(st) if st.get("service") else 0
-        if st.get("service"):
+        # USB 是独立匿名面：不读 shares/hosting/edited，也不扫 .trash。
+        usb_view = bool(st.get("usb"))
+        trash_count = _trash_count(st) if st.get("service") and not usb_view else 0
+        if st.get("service") and not usb_view:
             _counts = _service_counts(st)       # shares/hosting/edited 一次连接
             share_count = _counts["shares"]
             hosting_count = _counts["hosting"]
             edited_count = _counts["edited"]
         else:
             share_count = hosting_count = edited_count = 0
-        hosting_cap = _hosting_cap_mode(st.get("data_dir") or "") if st.get("service") else 0
+        hosting_cap = (_hosting_cap_mode(st.get("data_dir") or "")
+                       if st.get("service") and not usb_view else 0)
         plugins = _resolve_plugins(st.get("plugins") or [], st.get("pv_secret"))
         plugins_json = _json_for_script(plugins)
         trash_retention = (int((st.get("trash") or {}).get("retention_days", 0))
@@ -17964,6 +18135,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 .replace("__USERNAME__", _html_escape(st.get("username") or ""))
                 .replace("__BASE__", url_base)
                 .replace("__SERVICE__", service_flag)
+                .replace("__USB_VIEW__", "1" if st.get("usb") else "0")
+                .replace("__ADMIN_URL__", _json_for_script(st.get("usb_admin_url") or ""))
                 .replace("__UPLOAD__", "1" if (not st.get("service") and st.get("upload")) else "0")
                 .replace("__WATCH_SIG__", (_serve_watch_sig(st)
                           if (not st.get("service") and st.get("upload")) else ""))
@@ -20221,6 +20394,8 @@ class _ShareRoutes:
                 .replace("__HOSTING_CAP__", "0")
                 .replace("__PLUGINS__", "[]")
                 .replace("__SHARE_VIEW__", "1")
+                .replace("__USB_VIEW__", "0")
+                .replace("__ADMIN_URL__", '""')
                 .replace("__HOST_VIEW__", "0")
                 .replace("__SHARE_ALLOW_EDIT__", "1" if share_editable else "0")
                 .replace("__EDITED_COUNT__", "0")
@@ -20275,6 +20450,8 @@ class _ShareRoutes:
                 .replace("__HOSTING_CAP__", "0")
                 .replace("__PLUGINS__", "[]")
                 .replace("__SHARE_VIEW__", "1")
+                .replace("__USB_VIEW__", "0")
+                .replace("__ADMIN_URL__", '""')
                 .replace("__HOST_VIEW__", "0")
                 .replace("__SHARE_ALLOW_EDIT__", "0")
                 .replace("__EDITED_COUNT__", "0")
@@ -22514,6 +22691,8 @@ class _ServiceBase(_PreviewHandler):
                 .replace("__HOSTING_CAP__", "0")
                 .replace("__PLUGINS__", "[]")
                 .replace("__SHARE_VIEW__", "1")
+                .replace("__USB_VIEW__", "0")
+                .replace("__ADMIN_URL__", '""')
                 .replace("__HOST_VIEW__", "1")
                 .replace("__SHARE_ALLOW_EDIT__", "0")
                 .replace("__EDITED_COUNT__", "0")
@@ -23677,6 +23856,738 @@ def run_service(allow, host=None, port=None, data_dir=None, allow_root_user=Fals
             service.close()
         _release_service_lock(lock_fd)
 
+# === peekserver module: usb.py ===
+# usb.py — 网络 U 盘：挂载点门控的匿名 LAN 文件服务
+# 独立 handler/server/state，**不复用 run 的 session/CSRF 认证入口**；复用
+# preview/fs/upload 的单根索引与文件路由。listener 常驻，U 盘缺席时只回 503。
+# 这是无鉴权面：只允许 LAN/私网绑定，写请求做 Origin/Host 校验，HTML/SVG 仍走
+# /pv 沙箱，路径仍走 key/dir_id + realpath/commonpath 白名单。
+
+import errno
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import stat
+import sys
+import threading
+from urllib.parse import urlsplit
+
+try:
+    from .auth import _auth_audit, _csp_nonce, _login_csp
+    from .config import _PEEK_VERSION, _peekserver_data_dir
+    from .core import _detect_lan_ip
+    from .fs import _fs_sources, _fs_write_guard, _FsError
+    from .preview import (
+        _bind_error_detail,
+        _PreviewHandler,
+        _service_refresh_files,
+        _service_state,
+    )
+    from .routes_base import _ServiceBase
+    from .routes_files import _FileRoutes
+    from .service_core import _BoundedThreadingHTTPServer
+    from .settings import _ACCENT_DEFAULT, _accent_current
+    from .template import _SHARE_UNLOCK_TEMPLATE
+except ImportError:
+    pass  # 合并模式：名字由先前拼接的模块提供
+
+
+_USB_DEFAULT_PORT = 8090
+_USB_MARKER = ".peekserver-usb"
+_USB_POLL_DEFAULT = 1.0
+_USB_RESERVE_MIN = 512 * 1024 * 1024
+_USB_PSEUDO_FS = frozenset((
+    "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2",
+    "overlay", "squashfs", "ramfs", "autofs", "mqueue", "debugfs", "tracefs",
+    "securityfs", "pstore", "bpf", "configfs", "fusectl", "hugetlbfs",
+    "binfmt_misc", "nsfs", "rpc_pipefs",
+))
+_USB_WRITE_POST = frozenset((
+    "/fs/mkdir", "/fs/newfile", "/fs/rename", "/fs/write", "/fs/copy",
+    "/fs/move", "/fs/delete", "/upload", "/upload/dirs",
+))
+
+
+def _usb_unescape(value):
+    """mountinfo 的八进制转义（空格/制表/反斜杠）。"""
+    out = []
+    i = 0
+    raw = str(value or "")
+    while i < len(raw):
+        ch = raw[i]
+        if ch == "\\" and i + 3 < len(raw) and raw[i + 1:i + 4].isdigit():
+            try:
+                out.append(chr(int(raw[i + 1:i + 4], 8)))
+                i += 4
+                continue
+            except ValueError:
+                pass
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _usb_mounts():
+    """当前挂载表（Linux /proc/self/mountinfo；其它平台返回空，由 ismount 兜底）。"""
+    out = []
+    try:
+        handle = open("/proc/self/mountinfo", encoding="utf-8")
+    except OSError:
+        return out
+    with handle:
+        for line in handle:
+            pre, sep, post = line.partition(" - ")
+            if not sep:
+                continue
+            fields = pre.split()
+            if len(fields) < 5:
+                continue
+            tail = post.split()
+            out.append({
+                "path": _usb_unescape(fields[4]),
+                "opts": fields[5] if len(fields) > 5 else "",
+                "fstype": tail[0] if tail else "",
+                "source": _usb_unescape(tail[1]) if len(tail) > 1 else "",
+            })
+    return out
+
+
+def _usb_mount_point(path):
+    """返回该路径的挂载信息；不是挂载点返回 None。"""
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return None
+    for entry in _usb_mounts():
+        if entry["path"] == real:
+            return entry
+    if os.path.ismount(real):
+        return {"path": real, "fstype": "", "source": "", "opts": ""}
+    return None
+
+
+def _usb_is_pseudo(entry):
+    return (entry.get("fstype") or "").lower() in _USB_PSEUDO_FS
+
+
+def _usb_present(path, require_mount):
+    """存在判据：目录 + （可选）真挂载点 + statvfs 可读；autofs 占位视为缺席。"""
+    if not path:
+        return False
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return False
+    if not os.path.isdir(real):
+        return False
+    if require_mount:
+        entry = _usb_mount_point(real)
+        if not entry or _usb_is_pseudo(entry):
+            return False
+    try:
+        os.statvfs(real)
+    except OSError:
+        return False
+    return True
+
+
+def _usb_scan_allowed(mount_path):
+    """自动寻盘只扫用户介质常驻的挂载点，跳过系统关键挂载。"""
+    path = os.path.abspath(mount_path or "/")
+    if path in ("/", "/boot", "/boot/firmware", "/home", "/var", "/usr",
+                "/proc", "/sys", "/dev", "/run"):
+        return False
+    if path.startswith(("/proc/", "/sys/", "/dev/", "/boot/")):
+        return False
+    if path.startswith("/run/") and not path.startswith("/run/media/"):
+        return False
+    return True
+
+
+def _usb_has_marker(mount_path):
+    try:
+        return os.path.isfile(os.path.join(mount_path, _USB_MARKER))
+    except OSError:
+        return False
+
+
+def _usb_label_mounts(label):
+    """按卷标找挂载点：Linux 走 /dev/disk/by-label，macOS 走 /Volumes。"""
+    label = str(label or "")
+    if not label:
+        return []
+    found = []
+    if sys.platform == "darwin":
+        candidate = os.path.join("/Volumes", label)
+        if _usb_present(candidate, True):
+            found.append(candidate)
+        return found
+    by_label = os.path.join("/dev/disk/by-label", label)
+    try:
+        device = os.path.realpath(by_label) if os.path.exists(by_label) else ""
+    except OSError:
+        device = ""
+    for entry in _usb_mounts():
+        if _usb_is_pseudo(entry):
+            continue
+        path = entry["path"]
+        if not _usb_scan_allowed(path):
+            continue
+        source = entry.get("source") or ""
+        same_device = False
+        if device and source:
+            try:
+                same_device = os.path.realpath(source) == device
+            except OSError:
+                same_device = source == device
+        if same_device or os.path.basename(path.rstrip("/")) == label:
+            if _usb_present(path, True):
+                found.append(path)
+    return sorted(set(found))
+
+
+def _usb_marker_mounts():
+    """无参自动寻盘：只认挂载点根部的 `.peekserver-usb` 标记。"""
+    found = []
+    for entry in _usb_mounts():
+        if _usb_is_pseudo(entry):
+            continue
+        path = entry["path"]
+        if not _usb_scan_allowed(path):
+            continue
+        if _usb_has_marker(path) and _usb_present(path, True):
+            found.append(path)
+    if sys.platform == "darwin":
+        for name in sorted(os.listdir("/Volumes")) if os.path.isdir("/Volumes") else ():
+            path = os.path.join("/Volumes", name)
+            if _usb_has_marker(path) and _usb_present(path, True):
+                found.append(path)
+    return sorted(set(found))
+
+
+def _usb_parse_size(raw):
+    if raw is None or str(raw).strip() == "":
+        return None
+    text = str(raw).strip().lower()
+    units = {"k": 1024, "m": 1024 ** 2, "g": 1024 ** 3, "t": 1024 ** 4}
+    mult = 1
+    if text[-1:] in units:
+        mult = units[text[-1:]]
+        text = text[:-1]
+    elif text[-2:] in ("kb", "mb", "gb", "tb"):
+        mult = units[text[-2]]
+        text = text[:-2]
+    try:
+        value = int(float(text) * mult)
+    except (TypeError, ValueError):
+        raise ValueError("--size 需要形如 32G / 512M 的容量")
+    return max(0, value)
+
+
+def _usb_space(root):
+    sv = os.statvfs(root)
+    return (int(sv.f_blocks) * int(sv.f_frsize),
+            int(sv.f_bavail) * int(sv.f_frsize))
+
+
+def _usb_usage(root):
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames
+                       if not os.path.islink(os.path.join(dirpath, name))]
+        for name in filenames:
+            try:
+                info = os.lstat(os.path.join(dirpath, name))
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    return total
+
+
+def _usb_capacity(size, total, free, require_mount):
+    reserve = max(_USB_RESERVE_MIN, int(total * 0.05))
+    base = total if require_mount else free
+    cap = max(0, base - reserve)
+    if size is not None:
+        cap = min(cap, int(size))
+    return cap
+
+
+def _usb_read_only(root, requested):
+    if requested:
+        return True
+    try:
+        if not os.access(root, os.W_OK):
+            return True
+    except OSError:
+        return True
+    entry = _usb_mount_point(root)
+    if entry:
+        opts = (entry.get("opts") or "").split(",")
+        if "ro" in opts:
+            return True
+    return False
+
+
+def _usb_udev_unescape(name):
+    """udev 的 by-label 名里空格等会写成 \\x20；还原成可显示字符串。"""
+    return re.sub(r"\\x([0-9a-fA-F]{2})",
+                  lambda m: chr(int(m.group(1), 16)), str(name or ""))
+
+
+def _usb_volume_label(root):
+    """读挂载点的文件系统卷标；读不到返回空串（调用方回退 basename）。
+
+    Linux 走 `/dev/disk/by-label` 反查 mountinfo 的 source；macOS 用 `/Volumes/<label>`
+    的 basename；Windows/纯目录没有稳定 stdlib 卷标 → 空串。**不挂载、不调外部命令**。
+    """
+    if sys.platform == "darwin":
+        return os.path.basename(str(root).rstrip("/\\")) or ""
+    entry = _usb_mount_point(root)
+    source = (entry or {}).get("source") or ""
+    if not source:
+        return ""
+    try:
+        source_real = os.path.realpath(source)
+    except OSError:
+        source_real = source
+    try:
+        names = os.listdir("/dev/disk/by-label")
+    except OSError:
+        return ""
+    for name in names:
+        try:
+            target = os.path.realpath(os.path.join("/dev/disk/by-label", name))
+        except OSError:
+            continue
+        if target == source_real:
+            return _usb_udev_unescape(name)
+    return ""
+
+
+def _usb_build_state(root, cfg):
+    """构建 USB 单根服务状态；复用 `_service_state` 的文件/目录索引。"""
+    read_only = _usb_read_only(root, cfg.get("read_only"))
+    label = _usb_volume_label(root)
+    root_name = ((cfg.get("name") or "").strip() or label
+                 or os.path.basename(root.rstrip("/\\")) or root)
+    roots = [{"path": root, "name": root_name, "read_only": read_only}]
+    st = _service_state(roots, show_hidden=False,
+                        protected_paths=[cfg.get("data_dir") or ""])
+    total, free = _usb_space(root)
+    used = _usb_usage(root)
+    cap = _usb_capacity(cfg.get("size"), total, free, bool(cfg.get("require_mount")))
+    st.update({
+        "usb": True,
+        "present": True,
+        "service": True,
+        "usb_root": root,
+        "usb_host": cfg.get("host") or "",
+        "usb_admin_url": cfg.get("admin_url") or "",
+        "usb_read_only": read_only,
+        "usb_capacity": cap,
+        "usb_used": used,
+        "usb_free": free,
+        "data_dir": cfg.get("data_dir") or "",
+        "name": root_name,
+        "upload": {"max_bytes": max(0, cap - used)},
+        "trash": {"retention_days": 0},
+        "plugins": [],
+    })
+    st["pv_secret"] = secrets.token_bytes(32)
+    if read_only:
+        print("[usb] %s 只读（手动 --read-only 或文件系统 ro）" % root,
+              file=sys.stderr, flush=True)
+    return st
+
+
+def _usb_update_usage(st):
+    """只重算容量/已用，不重扫文件索引。"""
+    try:
+        total, free = _usb_space(st.get("usb_root") or "")
+        used = _usb_usage(st.get("usb_root") or "")
+        st["usb_free"] = free
+        st["usb_used"] = used
+        st["upload"]["max_bytes"] = max(0, int(st.get("usb_capacity") or 0) - used)
+    except OSError:
+        pass
+
+
+def _usb_after_write(st):
+    """写后重扫索引与用量；U 盘可能已被拔掉，任何失败都只忽略。"""
+    try:
+        _service_refresh_files(st, force=True)
+    except Exception:
+        pass
+    _usb_update_usage(st)
+
+
+def _usb_host_name(host_header):
+    """从 Host 头取主机名（支持 [IPv6]:port）。"""
+    value = str(host_header or "").strip()
+    if not value:
+        return ""
+    if value.startswith("["):
+        end = value.find("]")
+        return value[1:end] if end > 0 else ""
+    return value.split(":", 1)[0]
+
+
+def _usb_host_ok(handler, st):
+    """Host 校验：允许 IP 字面量/localhost；域名需显式配置，挡 DNS rebinding。"""
+    host = handler.headers.get("Host", "")
+    if not host:
+        return True
+    name = _usb_host_name(host)
+    if name in ("localhost", "127.0.0.1", "::1"):
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        allowed = st.get("usb_allowed_hosts") or ()
+        return name in allowed
+
+
+def _usb_origin_ok(handler, st):
+    """无鉴权写请求的 Origin 校验；缺 Origin（curl/CLI）允许，null 拒绝。"""
+    origin = handler.headers.get("Origin") or handler.headers.get("Referer")
+    if not origin:
+        return True
+    if str(origin).strip().lower() == "null":
+        return False
+    try:
+        parsed = urlsplit(str(origin))
+    except ValueError:
+        return False
+    if not parsed.hostname:
+        return False
+    return parsed.netloc == handler.headers.get("Host", "")
+
+
+def _usb_absent_page(st):
+    """503 复用 share 的静态终端壳；不新增模板/CSS。"""
+    nonce = _csp_nonce()
+    data_dir = (st or {}).get("data_dir") or ""
+    accent = _accent_current(data_dir) if data_dir else _ACCENT_DEFAULT
+    hint = "USB 未插入，插入后自动刷新"
+    page = (_SHARE_UNLOCK_TEMPLATE
+            .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
+            .replace("__MODE__", "share")
+            .replace("__FORM_ACTION__", "#")
+            .replace("__FORM_CLASS__", " static")
+            .replace("__VERSION__", _PEEK_VERSION)
+            .replace("__CSRF__", "")
+            .replace("__NEXT__", "")
+            .replace("__FIELD__", "usb")
+            .replace("__INPUT_NAME__", "code")
+            .replace("__INPUT_ATTRS__", 'type="text" disabled')
+            .replace("__SUBMIT__", "open")
+            .replace("__ENDED__", "absent")
+            .replace("__FOOTER__", "no device")
+            .replace("__HINT__", hint)
+            .replace("__WAIT__", "0")
+            .replace("__HINT_CLASS__", " error")
+            .replace("__CSP_NONCE__", nonce))
+    return page.encode("utf-8"), nonce
+
+
+class _UsbHandler(_FileRoutes, _ServiceBase):
+    """USB 匿名路由：GET 复用 preview 页面/资源；POST 复用 fs/upload 处理器。"""
+
+    state = None
+
+    def _usb_state(self):
+        return type(self).state or {}
+
+    def _usb_send_absent(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/healthz":
+            body = json.dumps({"ok": False, "usb": "absent"}).encode("utf-8")
+            self._send_bytes(body, "application/json", status=503,
+                             extra={"Cache-Control": "no-store", "Retry-After": "5"})
+            return
+        body, nonce = _usb_absent_page(self._usb_state())
+        self._send_bytes(body, "text/html; charset=utf-8", status=503, extra={
+            "Cache-Control": "no-store",
+            "Retry-After": "5",
+            "Refresh": "5",
+            "Content-Security-Policy": _login_csp(nonce),
+            "X-Frame-Options": "DENY",
+            "X-Robots-Tag": "noindex, nofollow",
+        })
+
+    def _usb_health(self, present):
+        body = json.dumps({"ok": bool(present), "usb": "present" if present else "absent"}
+                          ).encode("utf-8")
+        self._send_bytes(body, "application/json", status=200 if present else 503,
+                         extra={"Cache-Control": "no-store",
+                                "Retry-After": "5" if not present else "0"})
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        st = self._usb_state()
+        if path == "/healthz":
+            self._usb_health(bool(st.get("present")))
+            return
+        if not st.get("present"):
+            self._usb_send_absent()
+            return
+        if not _usb_host_ok(self, st):
+            self.send_error(403)
+            return
+        self._request_state = st
+        if path.startswith("/fs/job/"):
+            self._handle_job_get(path[len("/fs/job/"):])
+            return
+        try:
+            _PreviewHandler.do_GET(self)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except OSError as exc:
+            if exc.errno in (errno.ENODEV, errno.EIO, errno.ENOENT, errno.ENOTCONN):
+                self._usb_send_absent()
+                return
+            raise
+
+    do_HEAD = do_GET
+
+    def _handle_usb_delete(self, st):
+        data = self._read_json()
+        files = data.get("files") or []
+        dirs = data.get("dirs") or []
+        try:
+            sources = _fs_sources(st, files, dirs)
+        except _FsError as exc:
+            self._send_json({"success": False, "error": exc.message}, status=exc.status)
+            return
+        root = os.path.realpath(st.get("usb_root") or "")
+        done, errors = 0, []
+        for src, is_dir in sources:
+            name = os.path.basename(src)
+            try:
+                if os.path.realpath(src) == root:
+                    raise _FsError(403, "不能删除 U 盘根目录")
+                _fs_write_guard(st, src)
+                if is_dir:
+                    shutil.rmtree(src)
+                else:
+                    os.unlink(src)
+                done += 1
+                _auth_audit(st.get("data_dir"), "usb_delete", ip=self._ip(st),
+                            rel=os.path.relpath(src, root), dir=bool(is_dir))
+            except _FsError as exc:
+                errors.append({"name": name, "status": exc.status, "error": exc.message})
+            except OSError as exc:
+                errors.append({"name": name, "status": 500, "error": str(exc)})
+        _usb_after_write(st)
+        self._send_json({"success": not errors, "done": done, "errors": errors,
+                         "trash_count": 0})
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        st = self._usb_state()
+        if not st.get("present"):
+            self._usb_send_absent()
+            return
+        if not _usb_host_ok(self, st) or not _usb_origin_ok(self, st):
+            self.send_error(403)
+            return
+        self._request_state = st
+        if st.get("usb_read_only") and path in _USB_WRITE_POST:
+            self._send_json({"success": False, "error": "U 盘为只读模式"}, status=403)
+            return
+        if path == "/hidden":
+            self._handle_hidden(st)
+            return
+        if path == "/upload/plan":
+            self._handle_upload_plan(st)
+            return
+        if path == "/upload/dirs":
+            self._handle_upload_dirs(st)
+            _usb_after_write(st)
+            return
+        if path == "/upload":
+            self._handle_upload(st)
+            _usb_after_write(st)
+            return
+        if path == "/fs/delete":
+            self._handle_usb_delete(st)
+            return
+        fs_handlers = {
+            "/fs/mkdir": self._handle_mkdir,
+            "/fs/newfile": self._handle_newfile,
+            "/fs/rename": self._handle_rename,
+            "/fs/write": self._handle_write,
+            "/fs/copy": self._handle_copy,
+            "/fs/move": self._handle_move,
+        }
+        handler = fs_handlers.get(path)
+        if handler is not None:
+            handler(st)
+            _usb_after_write(st)
+            return
+        if path.startswith("/fs/job/") and path.endswith("/cancel"):
+            self._handle_job_cancel(st, path[len("/fs/job/"):-len("/cancel")])
+            return
+        if path in ("/refresh", "/zip"):
+            # 复用 preview 的 refresh/zip；USB 无 session/CSRF，由上面的 Origin 校验兜底。
+            _PreviewHandler.do_POST(self)
+            if path == "/refresh":
+                _usb_update_usage(st)
+            return
+        self.send_error(404)
+
+    def log_message(self, fmt, *args):
+        line = fmt % args
+        line = line.replace("\n", " ").replace("\r", " ")
+        print("[usb-http] %s" % line, file=sys.stderr, flush=True)
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            return
+        if isinstance(exc, OSError) and exc.errno in (
+                errno.ENODEV, errno.EIO, errno.ENOENT, errno.ENOTCONN,
+                errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED,
+                errno.ESHUTDOWN):
+            return
+        super().handle_error(request, client_address)
+
+
+def _usb_is_public_bind(host):
+    try:
+        addr = ipaddress.ip_address(str(host).strip("[]"))
+    except ValueError:
+        return False
+    return bool(addr.is_global)
+
+
+def _usb_resolve(path, label, allow_plain):
+    """返回 (root, reason) 或 (None, 说明)。显式路径优先。"""
+    if path:
+        if _usb_present(path, not allow_plain):
+            return os.path.realpath(path), ""
+        return None, "waiting for %s" % path
+    if label:
+        found = _usb_label_mounts(label)
+        if len(found) == 1:
+            return found[0], ""
+        if len(found) > 1:
+            return None, "multiple mounts labeled %s: %s" % (label, ", ".join(found))
+        return None, "waiting for label %s" % label
+    found = _usb_marker_mounts()
+    if len(found) == 1:
+        return found[0], ""
+    if len(found) > 1:
+        return None, "multiple marked mounts: %s" % ", ".join(found)
+    return None, "waiting for a mount with %s" % _USB_MARKER
+
+
+def run_usb(path=None, label=None, host=None, port=None, size=None,
+            read_only=False, allow_plain_dir=False, allow_public=False,
+            admin_url="", data_dir=None, name="", poll=_USB_POLL_DEFAULT):
+    """前台监督进程：挂载点出现则服务，消失则 503；listener 常驻。"""
+    data_dir = _peekserver_data_dir(data_dir)
+    size_bytes = _usb_parse_size(size)
+    bind_host = str(host or "").strip() or (_detect_lan_ip() or "127.0.0.1")
+    if _usb_is_public_bind(bind_host) and not allow_public:
+        raise ValueError("拒绝把无鉴权的 U 盘服务绑到公网地址 %s；确需如此加 --allow-public"
+                         % bind_host)
+    if bind_host in ("0.0.0.0", "::"):
+        print("[usb] [WARN] 绑定所有接口：同网段任何人可读写，请用防火墙限制在 LAN",
+              file=sys.stderr, flush=True)
+    port = _USB_DEFAULT_PORT if port is None else int(port)
+    if not 1 <= port <= 65535:
+        raise ValueError("端口无效: %s" % port)
+    poll = max(0.2, min(60.0, float(poll or _USB_POLL_DEFAULT)))
+    cfg = {
+        "size": size_bytes,
+        "read_only": bool(read_only),
+        "data_dir": data_dir,
+        "admin_url": admin_url or "",
+        "host": bind_host,
+        "require_mount": not allow_plain_dir,
+        "name": name or "",
+    }
+    state = {
+        "present": False,
+        "data_dir": data_dir,
+        "name": name or "",
+        "usb_host": bind_host,
+        "usb_admin_url": admin_url or "",
+        "usb_read_only": bool(read_only),
+    }
+    _UsbHandler.state = state
+    try:
+        httpd = _BoundedThreadingHTTPServer((bind_host, port), _UsbHandler)
+    except OSError as exc:
+        raise ValueError(_bind_error_detail(bind_host, port, exc))
+    httpd.daemon_threads = True
+    thread = threading.Thread(target=httpd.serve_forever,
+                              kwargs={"poll_interval": 0.2}, daemon=True)
+    thread.start()
+    stop = threading.Event()
+
+    def _on_signal(_signum, _frame):
+        stop.set()
+
+    old_term = signal.signal(signal.SIGTERM, _on_signal)
+    old_int = signal.signal(signal.SIGINT, _on_signal)
+    shown = ""
+    serving = False
+    try:
+        print("[usb] listening on http://%s:%d/  (no auth; LAN only)" % (bind_host, port),
+              file=sys.stderr, flush=True)
+        if allow_plain_dir:
+            print("[usb] --allow-plain-dir：普通目录也可服务", file=sys.stderr, flush=True)
+        while not stop.is_set():
+            root, note = _usb_resolve(path, label, allow_plain_dir)
+            if root:
+                if not serving or (state.get("usb_root") != root):
+                    try:
+                        state = _usb_build_state(root, cfg)
+                        _UsbHandler.state = state
+                    except Exception as exc:
+                        if note != shown:
+                            print("[usb] %s 不可用：%s" % (root, exc),
+                                  file=sys.stderr, flush=True)
+                            shown = note or str(exc)
+                        stop.wait(poll)
+                        continue
+                    serving = True
+                    total, free = _usb_space(root)
+                    print("[usb] serving %s  (cap %.1f GiB, free %.1f GiB)"
+                          % (root, state["usb_capacity"] / float(1024 ** 3),
+                             free / float(1024 ** 3)), file=sys.stderr, flush=True)
+                    if state.get("usb_read_only"):
+                        print("[usb] read-only", file=sys.stderr, flush=True)
+                else:
+                    state["present"] = True
+            else:
+                if serving:
+                    state["present"] = False
+                    serving = False
+                    print("[usb] absent：服务暂停（等待下次插入）", file=sys.stderr, flush=True)
+                if note and note != shown:
+                    print("[usb] %s" % note, file=sys.stderr, flush=True)
+                    shown = note
+            stop.wait(poll)
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except OSError:
+            pass
+        print("[usb] stopped", file=sys.stderr, flush=True)
+
 # === peekserver module: server.py ===
 # server.py — 包模式 facade
 # 实现已按域拆到 core/auth/trash/upload/fs/settings/service_config/shares/hosting/
@@ -23771,6 +24682,7 @@ try:
     )
     from .shares import _share_create, _ShareError  # noqa: E402, F401
     from .trash import _trash_scan  # noqa: E402, F401
+    from .usb import run_usb  # noqa: E402, F401
 except ImportError:
     pass  # 合并模式：名字由先拼接的模块提供（build.sh ORDER）
 
@@ -23944,7 +24856,7 @@ def _cmd_accent(args):
 
 
 # 公开子命令名（未写子命令时据此判断"其实是 serve"）
-_SUBCOMMANDS = frozenset({"serve", "run", "user", "close", "status", "sweep",
+_SUBCOMMANDS = frozenset({"serve", "run", "usb", "user", "close", "status", "sweep",
                           "set", "unset", "sets", "accent",
                           "config", "trash", "link", "daemon"})
 
@@ -24135,6 +25047,22 @@ def _cmd_run(args):
     except ValueError as exc:
         print("[ERROR] %s" % exc, file=sys.stderr)
         return 1
+    return 0
+
+
+def _cmd_usb(args):
+    """网络 U 盘：前台监督进程（挂载点出现即服务，消失即 503）。"""
+    try:
+        run_usb(args.path, label=args.label, host=args.host, port=args.port,
+                size=args.size, read_only=args.read_only,
+                allow_plain_dir=args.allow_plain_dir,
+                allow_public=args.allow_public, admin_url=args.admin_url,
+                data_dir=args.data_dir, name=args.name, poll=args.poll)
+    except ValueError as exc:
+        print("[ERROR] %s" % exc, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 0
     return 0
 
 
@@ -24796,6 +25724,30 @@ def build_parser():
     rp.add_argument("--allow-root-user", action="store_true",
                     help="允许以 root 运行（默认拒绝；仅容器/受控环境）")
     rp.set_defaults(func=_cmd_run)
+
+    up = sub.add_parser("usb", help="网络 U 盘：匿名 LAN 读写一个挂载目录")
+    up.add_argument("path", nargs="?", default=None, metavar="DIR",
+                    help="U 盘挂载点；缺省时按 --label/标记自动寻盘")
+    up.add_argument("--label", default=None, metavar="LABEL",
+                    help="按卷标自动寻盘（Linux /dev/disk/by-label）")
+    up.add_argument("--host", default=None, metavar="HOST",
+                    help="绑定地址；默认自动探测 LAN 私网 IPv4")
+    up.add_argument("--port", type=int, default=None, metavar="PORT",
+                    help="监听端口（默认 8090）")
+    up.add_argument("--size", default=None, metavar="SIZE",
+                    help="逻辑容量上限（如 32G/512M）；缺省按设备/剩余空间推算")
+    up.add_argument("--read-only", action="store_true", help="只读模式")
+    up.add_argument("--allow-plain-dir", action="store_true",
+                    help="允许普通目录（默认必须挂载点）")
+    up.add_argument("--allow-public", action="store_true",
+                    help="允许绑定公网地址（不推荐）")
+    up.add_argument("--admin-url", default="", metavar="URL",
+                    help="USB 页品牌菜单里的登录入口（如 https://host/）")
+    up.add_argument("--name", default="", metavar="NAME", help="页面显示名")
+    up.add_argument("--data-dir", default=None, metavar="DIR")
+    up.add_argument("--poll", type=float, default=1.0, metavar="SEC",
+                    help="挂载点轮询秒数（默认 1.0）")
+    up.set_defaults(func=_cmd_usb)
 
     up = sub.add_parser("user", help="管理员账号维护")
     usub = up.add_subparsers(dest="user_command", metavar="{set-password,unlock}")

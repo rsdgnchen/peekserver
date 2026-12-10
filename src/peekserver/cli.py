@@ -71,6 +71,7 @@ try:
     )
     from .shares import _share_create, _ShareError  # noqa: E402, F401
     from .trash import _trash_scan  # noqa: E402, F401
+    from .usb import run_usb  # noqa: E402, F401
 except ImportError:
     pass  # 合并模式：名字由先拼接的模块提供（build.sh ORDER）
 
@@ -244,7 +245,7 @@ def _cmd_accent(args):
 
 
 # 公开子命令名（未写子命令时据此判断"其实是 serve"）
-_SUBCOMMANDS = frozenset({"serve", "run", "user", "close", "status", "sweep",
+_SUBCOMMANDS = frozenset({"serve", "run", "usb", "user", "close", "status", "sweep",
                           "set", "unset", "sets", "accent",
                           "config", "trash", "link", "daemon"})
 
@@ -435,6 +436,22 @@ def _cmd_run(args):
     except ValueError as exc:
         print("[ERROR] %s" % exc, file=sys.stderr)
         return 1
+    return 0
+
+
+def _cmd_usb(args):
+    """网络 U 盘：前台监督进程（挂载点出现即服务，消失即 503）。"""
+    try:
+        run_usb(args.path, label=args.label, host=args.host, port=args.port,
+                size=args.size, read_only=args.read_only,
+                allow_plain_dir=args.allow_plain_dir,
+                allow_public=args.allow_public, admin_url=args.admin_url,
+                data_dir=args.data_dir, name=args.name, poll=args.poll)
+    except ValueError as exc:
+        print("[ERROR] %s" % exc, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 0
     return 0
 
 
@@ -1096,6 +1113,30 @@ def build_parser():
     rp.add_argument("--allow-root-user", action="store_true",
                     help="允许以 root 运行（默认拒绝；仅容器/受控环境）")
     rp.set_defaults(func=_cmd_run)
+
+    up = sub.add_parser("usb", help="网络 U 盘：匿名 LAN 读写一个挂载目录")
+    up.add_argument("path", nargs="?", default=None, metavar="DIR",
+                    help="U 盘挂载点；缺省时按 --label/标记自动寻盘")
+    up.add_argument("--label", default=None, metavar="LABEL",
+                    help="按卷标自动寻盘（Linux /dev/disk/by-label）")
+    up.add_argument("--host", default=None, metavar="HOST",
+                    help="绑定地址；默认自动探测 LAN 私网 IPv4")
+    up.add_argument("--port", type=int, default=None, metavar="PORT",
+                    help="监听端口（默认 8090）")
+    up.add_argument("--size", default=None, metavar="SIZE",
+                    help="逻辑容量上限（如 32G/512M）；缺省按设备/剩余空间推算")
+    up.add_argument("--read-only", action="store_true", help="只读模式")
+    up.add_argument("--allow-plain-dir", action="store_true",
+                    help="允许普通目录（默认必须挂载点）")
+    up.add_argument("--allow-public", action="store_true",
+                    help="允许绑定公网地址（不推荐）")
+    up.add_argument("--admin-url", default="", metavar="URL",
+                    help="USB 页品牌菜单里的登录入口（如 https://host/）")
+    up.add_argument("--name", default="", metavar="NAME", help="页面显示名")
+    up.add_argument("--data-dir", default=None, metavar="DIR")
+    up.add_argument("--poll", type=float, default=1.0, metavar="SEC",
+                    help="挂载点轮询秒数（默认 1.0）")
+    up.set_defaults(func=_cmd_usb)
 
     up = sub.add_parser("user", help="管理员账号维护")
     usub = up.add_subparsers(dest="user_command", metavar="{set-password,unlock}")

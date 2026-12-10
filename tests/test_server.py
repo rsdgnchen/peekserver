@@ -2803,6 +2803,64 @@ class TestPreviewPageContract(PreviewTestBase):
             self.assertIn(tok, tpl, "类型桶配色应取 token：%s" % tok)
         self.assertIn(".ficon{ color: var(--color-warning); }", tpl)  # 目录主色
 
+    def test_brand_mark_and_favicon_are_unified(self):
+        """favicon 与顶栏/登录页同一 peek box；颜色由 token/accent 驱动。
+
+        旧 favicon 是深色块 + `>_`（误导成 CLI），顶栏是四格（像 Windows）。这里钉住：
+        两处同一几何（文件夹 10/22/44/32 + 文件 38/12/16/16）、不再有四格 `<i>`、
+        favicon 是内联 data URI 且没有写死绿色，颜色走 `--color-brand-folder` +
+        `--color-accent`，并由运行时 `syncBrandFavicon()` 在主题/accent 变化后重设。
+        """
+        tpl = ds._INDEX_TEMPLATE
+        login = ds._LOGIN_TEMPLATE
+        for page, cls in ((tpl, "logo"), (login, "login-logo")):
+            self.assertIn('class="%s"' % cls, page)
+            self.assertIn('viewBox="0 0 64 64"', page)
+            self.assertIn('class="folder"', page)
+            self.assertIn('class="gap"', page)
+            self.assertIn('class="file"', page)
+            self.assertIn('x="10" y="22" width="44" height="32"', page)
+            self.assertIn('x="38" y="12" width="16" height="16"', page)
+        self.assertNotIn('<span class="logo" aria-hidden="true"><i></i>', tpl)
+        self.assertNotIn('<span class="login-logo" aria-hidden="true"><i></i>', login)
+        for page in (tpl, login):
+            self.assertIn('id="brandIcon"', page)
+            self.assertIn("data:image/svg+xml", page)
+            self.assertNotIn("M16 22l11 10", page)      # 旧终端提示符
+            self.assertNotIn("%237ee787", page)         # 写死的绿色
+            self.assertIn("function syncBrandFavicon(", page)
+            self.assertIn('tok("--color-accent"', page)
+            self.assertIn('tok("--color-surface"', page)
+            self.assertIn("syncBrandFavicon();", page)
+        self.assertIn("--color-brand-folder:", tpl)
+        self.assertIn("fill: var(--color-brand-folder)", tpl)
+        self.assertIn("fill: var(--color-accent)", tpl)
+        self.assertIn(".login-logo .folder{fill:var(--color-brand-folder);}", login)
+        self.assertIn("if(j.accent){", tpl)
+        self.assertIn("dataset.accent=j.accent;", tpl)
+
+    def test_actionbar_keeps_list_actions_in_preview(self):
+        """预览打开时底栏仍显示列表操作；预览图标留在 `.pvfoot`。
+
+         三栏后桌面预览仍显示列表，但 `renderActionBar()` 还按 “预览替换
+        列表”逻辑：PV_VIEW 时隐藏 selBox/全部文件按钮并提前 return，底栏变空。这里钉住
+        PV_VIEW 分支不隐藏 selBox、不 return，且后续列表分支仍在。
+        """
+        tpl = ds._INDEX_TEMPLATE
+        start = tpl.index("function renderActionBar(){")
+        end = tpl.index("function syncButtonSeps(", start)
+        body = tpl[start:end]
+        pv_start = body.index("if(PV_VIEW){")
+        pv_end = body.index("\n  }", pv_start)
+        pv_block = body[pv_start:pv_end]
+        self.assertIn('$("pvActs").hidden=false', pv_block)
+        self.assertIn('$("pvInfo").hidden=false', pv_block)
+        self.assertNotIn('$("selBox").hidden=true', pv_block)
+        self.assertNotIn("return;", pv_block)
+        self.assertIn('if(UP.busy){$("upCancel").hidden=false;return;}\n  $("selBox").hidden=false;', body)
+        self.assertIn('$("pathsBtn").hidden=USB_VIEW||!n', body)
+        self.assertIn('$("copyBtn").hidden=false;$("cutBtn").hidden=false', body)
+
     def test_lightbox_iframe_backdrop_contract(self):
         """ / 网页预览的圆角白边——白底必须挪进文档内部，且只在页面没写背景时注入。
 
@@ -2924,7 +2982,7 @@ class TestPreviewPageContract(PreviewTestBase):
         self.assertIn(".win{ width:100%; }", tpl)
         self.assertIn("#actionbar{ position:static;", tpl)
         self.assertIn('class="ft" id="actionbar"', tpl)
-        self.assertIn('$("pathsBtn").disabled=!n', tpl)
+        self.assertIn('$("pathsBtn").disabled=USB_VIEW||!n', tpl)
         # type/size/modified 的表头与值都居中（C；NAME 左）
         self.assertIn("td.c-type{ color: var(--color-text-secondary); font-size: var(--text-xs); text-align:var(--align-num); }", tpl)
 
@@ -8546,7 +8604,8 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("height:var(--topbar-h);", page)
         self.assertIn("padding:0 var(--space-3);", page)
         self.assertIn(".login-logo{", page)
-        self.assertIn(".login-logo i{", page)
+        self.assertIn(".login-logo .folder{", page)
+        self.assertIn(".login-logo .file{", page)
         self.assertNotIn(".login-dot", page)
         # 密码命令行与 `.cmd` 同尺寸（38px / surface / text-md）
         self.assertRegex(page, r"\.login-cmd\{[^}]*height:var\(--cmdbar-h\)")
@@ -13246,8 +13305,11 @@ const puppeteer = require(CORE);
                      "renderSetsEditor", "saveFilterSets", "setsRemoveRow", "setsAddRow"):
             self.assertNotIn(gone, tpl)
         self.assertIn('state.filters.set=(f==="set"?v:"")', tpl)   # 互斥单选
-        # 筛选集也是"找文件"维度，激活时与 q/type 一样隐藏目录
-        self.assertIn("if(f.q||f.type||f.set)return [];", tpl)
+        # （supersedes 的隐藏口径）：目录不再因 q/type/set 清空；
+        # 搜索词复用 matchName 匹配目录名，type/set 保留目录供导航。
+        self.assertIn("function matchName", tpl)
+        self.assertIn("if(f.q&&!matchName(d.name,f.q))return false;", tpl)
+        self.assertNotIn("if(f.q||f.type||f.set)return [];", tpl)
         self.assertIn("SERVICE&&!SHARE_VIEW", tpl)                 # serve/分享不显示
         self.assertIn('"set: "', tpl)                              # chips
         # 当前目录没有匹配时行隐藏，当前 set 即使 0 也保留。
@@ -13404,6 +13466,24 @@ const puppeteer = require(CORE);
                 self.assertGreaterEqual(contrast(accent, bg), 4.5, name)
             self.assertIn("--color-selection-bg", light)
             self.assertIn("--color-selection-fg", dark)
+        # 用户截图确认暖色大面积来自 surface；canvas/surface 一并提白，
+        # muted/border 中性化；5 套 accent（含 green 默认）对白底仍须 ≥4.5。
+        paper = re.search(r'html\[data-theme="light"\]\{(.*?)\}', tpl, re.S)
+        self.assertIsNotNone(paper)
+        paper = paper.group(1)
+        self.assertEqual(value(paper, "canvas"), "#ffffff")
+        for token, expected in (("surface", "#ffffff"),
+                                ("surface-muted", "#f4f4f1"),
+                                ("border", "#d0d0cb"),
+                                ("text", "#" + "242422")):
+            self.assertEqual(value(paper, token), expected, token)
+        root = re.search(r":root\s*\{(.*?)\}", tpl, re.S)
+        self.assertIsNotNone(root)
+        green = value(root.group(1), "accent")
+        self.assertEqual(green, "#2d7d4f")
+        for accent in [green] + [value(block("light", n), "accent")
+                                 for n in ("blue", "violet", "teal", "rose")]:
+            self.assertGreaterEqual(contrast(accent, "#ffffff"), 4.5, accent)
         self.assertIn("color-mix(in srgb, var(--color-accent)", tpl)
 
     def test_accent_migration_and_bridge_contract(self):
@@ -13467,13 +13547,22 @@ const puppeteer = require(CORE);
   out.hasEdit = await p.evaluate(() => !!document.getElementById('setsEdit'));
   out.hasModal = await p.evaluate(() => !!document.getElementById('setsOv'));
   out.dirsAll = await dirs();
+  // 搜索词按目录名匹配（大小写不敏感），目录不再随搜索消失。
+  await setQ('SUB'); await wait(250);
+  out.dirsBySearch = await dirs();
+  out.rowsBySearch = await rows();
+  out.chipsBySearch = await chips();
+  await setQ(''); await wait(250);
   await p.click('#fSets [data-f="set"]'); await wait(200);
   out.rowsBySet = await rows();
   out.dirsBySet = await dirs();
+  out.countBySet = await p.$eval('#count', e => e.textContent);
   out.chipsBySet = await chips();
   out.setActive = await p.$eval('#fSets .frow', e => e.classList.contains('on'));
   await p.click('#fType [data-v="txt"]'); await wait(200);
   out.rowsByType = await rows();
+  out.dirsByType = await dirs();
+  out.countByType = await p.$eval('#count', e => e.textContent);
   out.chipsByType = await chips();
   out.typeActive = await p.$eval('#fType [data-v="txt"]', e => e.classList.contains('on'));
   out.setActiveAfterType = await p.$eval('#fSets .frow', e => e.classList.contains('on'));
@@ -13531,11 +13620,19 @@ const puppeteer = require(CORE);
         self.assertFalse(r["hasEdit"], "不再有 TYPE + 入口")
         self.assertFalse(r["hasModal"], "不再有 filter sets 弹层")
         self.assertEqual(r["dirsAll"], 1, "默认视图应显示目录")
-        self.assertEqual(r["dirsBySet"], 0, "筛选集激活时应隐藏目录")
-        self.assertEqual(r["rowsBySet"], ["a.gba", "b.gbc"])
+        # 搜索词匹配目录名（大小写不敏感；输入已 lowercase，仍显式用大写验）。
+        self.assertEqual(r["dirsBySearch"], 1, "搜索应保留命中的目录")
+        self.assertEqual(r["rowsBySearch"], ["sub"])
+        self.assertEqual(r["chipsBySearch"], ['search: "sub"'])
+        #  supersedes type/筛选集激活时目录保留供导航，但不参与文件过滤。
+        self.assertEqual(r["dirsBySet"], 1, "筛选集激活时目录保留")
+        self.assertEqual(r["countBySet"], "total 4 · dirs 1 · shown 3")
+        self.assertEqual(r["rowsBySet"], ["sub", "a.gba", "b.gbc"])
         self.assertEqual(r["chipsBySet"], ["set: roms"])
         self.assertTrue(r["setActive"])
-        self.assertEqual(r["rowsByType"], ["c.txt"])
+        self.assertEqual(r["dirsByType"], 1, "TYPE 激活时目录保留")
+        self.assertEqual(r["countByType"], "total 4 · dirs 1 · shown 2")
+        self.assertEqual(r["rowsByType"], ["sub", "c.txt"])
         self.assertEqual(r["chipsByType"], ["type: text"])
         self.assertTrue(r["typeActive"])
         self.assertFalse(r["setActiveAfterType"])
@@ -14883,3 +14980,197 @@ const puppeteer = require(%(core)r);
   console.log(JSON.stringify(out));
 })();
 """
+
+
+class TestUsbMode(unittest.TestCase):
+    """网络 U 盘（挂载点门控/匿名文件管理/503）。真起子进程 + 真 HTTP。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = os.path.join(self._tmp.name, "usb")
+        os.makedirs(self.root)
+        with open(os.path.join(self.root, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write("hello usb\n")
+        self.data = os.path.join(self._tmp.name, "data")
+        self.script = os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
+                                                   "peekserver.py"))
+        self.procs = []
+
+    @staticmethod
+    def _free_port():
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+        finally:
+            sock.close()
+
+    def _cleanup_proc(self, proc):
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        if proc.stderr is not None:
+            proc.stderr.close()
+
+    def _start(self, extra=(), plain=True, wait=200):
+        port = self._free_port()
+        cmd = [sys.executable, self.script, "usb", self.root,
+               "--port", str(port), "--host", "127.0.0.1",
+               "--data-dir", self.data, "--poll", "0.2"]
+        if plain:
+            cmd.append("--allow-plain-dir")
+        cmd.extend(extra)
+        proc = subprocess.Popen(cmd, cwd=os.path.dirname(self.script),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                text=True)
+        self.procs.append(proc)
+        self.addCleanup(self._cleanup_proc, proc)
+        status, _body, _headers = self._wait(port, wait)
+        self.assertEqual(status, wait, "USB 启动未达到预期状态")
+        return port, proc
+
+    def _request(self, port, path, method="GET", data=None, headers=None):
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path),
+                                     data=data, headers=headers or {}, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                return resp.status, resp.read().decode("utf-8", "replace"), dict(resp.headers)
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode("utf-8", "replace"), dict(exc.headers)
+
+    def _wait(self, port, want, timeout=8.0):
+        deadline = time.time() + timeout
+        last = (None, "", {})
+        while time.time() < deadline:
+            try:
+                last = self._request(port, "/healthz")
+                if last[0] == want:
+                    return last
+            except (urllib.error.URLError, OSError):
+                pass
+            time.sleep(0.1)
+        return last
+
+    def _json_post(self, port, path, payload, origin=None):
+        headers = {"Content-Type": "application/json"}
+        if origin is not None:
+            headers["Origin"] = origin
+        return self._request(port, path, "POST", json.dumps(payload).encode("utf-8"),
+                             headers)
+
+    def _multipart(self, port, path, content):
+        boundary = "----peekusb"
+        body = (("--%s\r\nContent-Disposition: form-data; name=\"file\"; "
+                 "filename=\"up.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                 % boundary).encode("utf-8") + content +
+                ("\r\n--%s--\r\n" % boundary).encode("utf-8"))
+        return self._request(port, path, "POST", body,
+                             {"Content-Type": "multipart/form-data; boundary=%s" % boundary})
+
+    @staticmethod
+    def _root_id(page):
+        match = re.search(r'DS_ROOT_IDS=\{".*?":\s*"([^"]+)"\}', page)
+        return match.group(1) if match else ""
+
+    def test_help_lists_usb(self):
+        proc = subprocess.run([sys.executable, self.script, "usb", "--help"],
+                              cwd=os.path.dirname(self.script), capture_output=True,
+                              text=True, timeout=15)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("--allow-plain-dir", proc.stdout)
+        self.assertIn("U 盘挂载点", proc.stdout)
+
+    def test_page_and_health(self):
+        port, _proc = self._start(["--name", "测试U盘", "--admin-url", "https://admin.example/"])
+        status, body, _headers = self._request(port, "/")
+        self.assertEqual(status, 200)
+        self.assertIn("DS_USB_VIEW=1", body)
+        self.assertIn("DS_SERVICE=1", body)
+        self.assertIn('DS_ADMIN_URL="https://admin.example/"', body)
+        self.assertIn("a.txt", body)
+        status, body, _headers = self._request(port, "/healthz")
+        self.assertEqual(status, 200)
+        self.assertIn('"usb": "present"', body)
+
+    def test_no_auth_mkdir_and_hard_delete(self):
+        port, _proc = self._start()
+        _status, page, _headers = self._request(port, "/")
+        rid = self._root_id(page)
+        self.assertTrue(rid)
+        status, body, _headers = self._json_post(port, "/fs/mkdir",
+                                                 {"dir": rid, "name": "sub"})
+        self.assertEqual(status, 200, body)
+        self.assertTrue(os.path.isdir(os.path.join(self.root, "sub")))
+        key = re.search(r'"k":\s*"([^"]+)"', page).group(1)
+        status, body, _headers = self._json_post(port, "/fs/delete",
+                                                 {"files": [key], "dirs": []})
+        self.assertEqual(status, 200, body)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "a.txt")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".trash")))
+
+    def test_origin_guard(self):
+        port, _proc = self._start()
+        _status, page, _headers = self._request(port, "/")
+        rid = self._root_id(page)
+        payload = {"dir": rid, "name": "x"}
+        self.assertEqual(self._json_post(port, "/fs/mkdir", payload, origin="null")[0], 403)
+        self.assertEqual(self._json_post(port, "/fs/mkdir", payload,
+                                         origin="http://evil.example")[0], 403)
+        self.assertEqual(self._json_post(port, "/fs/mkdir", payload,
+                                         origin="http://127.0.0.1:%d" % port)[0], 200)
+        self.assertEqual(self._request(port, "/", headers={"Host": "evil.example"})[0], 403)
+
+    def test_absent_503_and_reinsert(self):
+        port, _proc = self._start()
+        shutil.rmtree(self.root)
+        status, _body, _headers = self._wait(port, 503)
+        self.assertEqual(status, 503)
+        status, body, headers = self._request(port, "/")
+        self.assertEqual(status, 503)
+        self.assertIn("USB 未插入", body)
+        self.assertEqual(headers.get("Refresh"), "5")
+        os.makedirs(self.root)
+        status, _body, _headers = self._wait(port, 200)
+        self.assertEqual(status, 200)
+        _proc.terminate()
+        _out, err = _proc.communicate(timeout=5)
+        self.assertNotIn("Traceback", err)
+
+    def test_capacity_and_read_only(self):
+        port, _proc = self._start(["--size", "1K"])
+        status, _body, _headers = self._multipart(port, "/upload?dir=d1", b"x" * 2048)
+        self.assertEqual(status, 413)
+        port2, _proc2 = self._start(["--read-only"])
+        status, _body, _headers = self._multipart(port2, "/upload?dir=d1", b"x")
+        self.assertEqual(status, 403)
+
+    def test_requires_mountpoint_by_default(self):
+        port, _proc = self._start(plain=False, wait=503)
+        self.assertEqual(port, port)
+        status, body, _headers = self._request(port, "/healthz")
+        self.assertEqual(status, 503)
+        self.assertIn('"usb": "absent"', body)
+
+    def test_volume_name_defaults_to_label_or_basename(self):
+        cfg = {"data_dir": self.data, "require_mount": False, "size": None,
+               "read_only": False, "name": "", "host": "127.0.0.1",
+               "admin_url": ""}
+        with mock.patch.object(ds, "_usb_volume_label", return_value="Ventoy"):
+            st = ds._usb_build_state(self.root, cfg)
+        self.assertEqual(st["name"], "Ventoy")
+        self.assertEqual(st["root_names"][st["usb_root"]], "Ventoy")
+        with mock.patch.object(ds, "_usb_volume_label", return_value=""):
+            st = ds._usb_build_state(self.root, cfg)
+        self.assertEqual(st["name"], os.path.basename(self.root))
+
+    def test_size_parser(self):
+        self.assertEqual(ds._usb_parse_size("32G"), 32 * 1024 ** 3)
+        self.assertEqual(ds._usb_parse_size("512M"), 512 * 1024 ** 2)
+        self.assertIsNone(ds._usb_parse_size(None))
+        with self.assertRaises(ValueError):
+            ds._usb_parse_size("banana")

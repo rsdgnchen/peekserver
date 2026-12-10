@@ -7,7 +7,7 @@ _INDEX_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__PAGE_TITLE__</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230a0c0a'/%3E%3Cpath d='M16 22l11 10-11 10' fill='none' stroke='%237ee787' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M34 42h14' stroke='%237ee787' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
 <script nonce="__CSP_NONCE__">
 (function(){try{
   var t=localStorage.getItem('peek-theme')||localStorage.getItem('ds-preview-theme');
@@ -59,6 +59,9 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
+  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
+  --color-brand-folder:   #74a786;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -203,6 +206,9 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
+  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
+  --color-brand-folder:   #5ba065;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -298,15 +304,16 @@ _INDEX_TEMPLATE = r"""<!doctype html>
    半径归零、纹理关闭，配合无窗口壳的方形 pane。
    ============================================================*/
 html[data-theme="light"]{
-  --color-canvas:         #e7e3da;
-  --color-surface:        #f7f4ed;
-  --color-surface-muted:  #efe9dd;
-  --color-border:         #c9c0b0;
-  --color-border-subtle:  #ded6c8;
-  --color-text:           #25231f;
-  --color-text-secondary: #6f675a;
-  --color-text-tertiary:  #9b9284;
-  --color-overlay:        rgba(40,35,28,.30);
+  /* 用户截图确认暖色大面积来自 surface；canvas/surface 一并提白，muted/border 中性化。*/
+  --color-canvas:         #ffffff;
+  --color-surface:        #ffffff;
+  --color-surface-muted:  #f4f4f1;
+  --color-border:         #d0d0cb;
+  --color-border-subtle:  #e3e3df;
+  --color-text:           #242422;
+  --color-text-secondary: #6b6b66;
+  --color-text-tertiary:  #9a9a95;
+  --color-overlay:        rgba(30,30,28,.28);
   --texture-opacity:      0;
   --radius-sm: 0;
   --radius-md: 0;
@@ -1836,10 +1843,10 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   background:var(--color-surface-muted); color:var(--color-accent);
 }
 .tb .acct-item.danger{ color:var(--color-danger); }
-.tb .logo{ width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none; }
-.tb .logo i{ display:block; background: var(--color-text-tertiary); }
-.tb .logo i:nth-child(1){ background: var(--color-accent); }
-.tb .logo i:nth-child(4){ background: var(--color-text-secondary); }
+.tb .logo{ width:13px; height:13px; display:block; flex:none; }
+.tb .logo .folder{ fill: var(--color-brand-folder); }
+.tb .logo .gap{ fill: var(--color-surface-muted); }
+.tb .logo .file{ fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/
@@ -1915,7 +1922,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
     <header class="tb" id="appbar">
       <div class="brand-wrap">
         <button type="button" class="brand" id="acctBtn" aria-haspopup="menu" aria-expanded="false" title="账户">
-          <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b>peekserver</b>
+          <svg class="logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg><b>peekserver</b>
           <span class="caret" data-icon="chevron-right" data-icon-size="12" aria-hidden="true"></span>
         </button>
         <div class="acct" id="acctMenu" role="menu" hidden>
@@ -2206,8 +2213,8 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 
 <div class="modal" id="delOv">
   <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>移到回收站？<button type="button" class="mx" data-close="delOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将把选中的 <b id="delN">0</b> 项移到回收站。</div>
+    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="delTitle">移到回收站？</span><button type="button" class="mx" data-close="delOv" aria-label="关闭" title="关闭">×</button></div>
+    <div class="mbd" id="delBody">将把选中的 <b id="delN">0</b> 项移到回收站。</div>
     <div class="mft"><button type="button" class="b q" data-close="delOv">cancel</button><button type="button" class="b danger" id="delOk">confirm</button></div>
   </div>
 </div>
@@ -2287,6 +2294,8 @@ window.DS_DIRS=__DIRS__;
 window.DS_TOKEN='__TOKEN__';
 window.DS_BASE='__BASE__';
 window.DS_SERVICE=__SERVICE__;
+window.DS_USB_VIEW=__USB_VIEW__;
+window.DS_ADMIN_URL=__ADMIN_URL__;
 window.DS_UPLOAD=__UPLOAD__;
 window.DS_SHOW_HIDDEN=__SHOW_HIDDEN__;
 window.DS_ROOT_NAMES=__ROOT_NAMES__;
@@ -2318,6 +2327,8 @@ window.DS_USER='__USERNAME__';
 "use strict";
 var F=window.DS_FILES||[],ROOTS=window.DS_ROOTS||[];
 var BASE=window.DS_BASE||"",SERVICE=!!window.DS_SERVICE,SERVE_UPLOAD=!!window.DS_UPLOAD,ROOT_NAMES=window.DS_ROOT_NAMES||{},ROOT_IDS=window.DS_ROOT_IDS||{};
+var USB_VIEW=!!window.DS_USB_VIEW;
+var ADMIN_URL=window.DS_ADMIN_URL||"";
 var EPOCH=window.DS_EPOCH||"";   /* 0.41.1：索引代数；写请求带上，服务端重建后旧页面返回 409*/
 var TRASH_COUNT=parseInt(window.DS_TRASH_COUNT||"0",10)||0,TRASH_TOTAL=TRASH_COUNT;
 var TRASH_MATCHED=0;   /* 服务端分页/搜索*/
@@ -2713,8 +2724,10 @@ var SB_CSS="__SB_CSS__";
 __SB_JS__
 
 /* ---------- 过滤 / 排序（单一管线，//） ----------*/
+/* 搜索词是大小写不敏感的子串；目录也复用同一匹配口径（文件用 n，目录用 name）。*/
+function matchName(name,q){return !q||String(name==null?"":name).toLowerCase().indexOf(q)>=0;}
 function match(x,q,t,d){
-  if(q&&x.n.toLowerCase().indexOf(q)<0)return false;
+  if(!matchName(x.n,q))return false;
   if(t&&x.t!==t)return false;
   if(d&&x.dir!==d)return false;
   return true;
@@ -2737,7 +2750,7 @@ function _matchSetName(name,s){
 function matchesSet(x,id){if(!id)return true;var s=setById(id);if(!s)return true;
   return _matchSetName(x.n,s);}
 function loadFilterSets(){
-  if(!SERVICE||SHARE_VIEW)return;
+  if(!SERVICE||SHARE_VIEW||USB_VIEW)return;
   fetch(BASE+"/settings/filter-sets",{cache:"no-store"}).then(function(r){return r.json();})
     .then(function(j){
       if(!j||!j.success)return;
@@ -2789,9 +2802,11 @@ function syncRootRec(r){
 }
 function visibleDirs(){
   var f=state.filters;
-  /* 搜索/类型/筛选集都是"找文件"的维度，此时不混入目录条目。*/
-  if(f.q||f.type||f.set)return [];
+  /* （supersedes 的隐藏口径）：搜索词按目录名参与匹配；type/筛选集是
+     "文件维度"，目录没有类型/后缀，保留全部目录供导航（不参与 type/set 过滤）。
+     位置 f.dir 仍是导航而非筛选。*/
   return DIRS.filter(function(d){
+    if(f.q&&!matchName(d.name,f.q))return false;
     if(f.dir)return d.dir===f.dir;
     return ROOTS.length?ROOTS.indexOf(d.dir)>=0:false;
   }).sort(function(a,b){return cmpStr(a.name,b.name);});
@@ -3182,7 +3197,7 @@ function renderSidebar(){
   var f=state.filters,i,x,atRoot;
   /* 每行计数按"其余维度已生效"算——几遍单循环而不是每选项一遍 filter。
      "位置"（f.dir）也参与：空 f.dir = 各服务根的**直属**（与 inCwd 同口径）。*/
-  var setsAllowed=!!(SERVICE&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW
+  var setsAllowed=!!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW
                      &&!HOSTING_VIEW);
   var tc={},tAll=0,dc={},dcTop=0,sc={},setVisible={};
   for(i=0;i<F.length;i++){x=F[i];atRoot=ROOTS.length?ROOTS.indexOf(x.dir)>=0:true;
@@ -3291,8 +3306,9 @@ function renderSidebar(){
   /* 回收站/分享仍是独立栏目，但行构造与 DIR 一致（caret 槽 + 单击语义）；
      shares 仅在存在编辑归档时显示 caret，并把 edited 作为 depth=1 子行。*/
   var sys=$("fSys");sys.innerHTML="";
-  $("sysSep").hidden=!SERVICE;$("sysHead").hidden=!SERVICE;sys.hidden=!SERVICE;
-  if(SERVICE){
+  var sysOn=!!(SERVICE&&!USB_VIEW);
+  $("sysSep").hidden=!sysOn;$("sysHead").hidden=!sysOn;sys.hidden=!sysOn;
+  if(sysOn){
     var trRow=sysRow("trash",TRASH_VIEW,TRASH_COUNT,{f:"trash",v:""});
     trRow.setAttribute("data-trash","1");
     sys.appendChild(trRow);
@@ -3680,12 +3696,11 @@ function renderActionBar(){
    "hostCopyBtn","hostRotateBtn","hostResetBtn","hostUnpublishBtn"].forEach(function(id){var b=$(id);if(b)b.hidden=true;});
   $("pvActs").hidden=true;$("pvInfo").hidden=true;
   if(PV_VIEW){
-    $("selBox").hidden=true;$("pvActs").hidden=false;$("pvInfo").hidden=false;
+    $("pvActs").hidden=false;$("pvInfo").hidden=false;
     var pvx=_lbX();
     _pvInfo(LBED.on?(LBED.dirty?"modified":"editing"):("preview · "+(pvx?fmt(pvx.s):"")),
             !!(LBED.on&&LBED.dirty));
     $("lbClose").disabled=!!LBED.saving;
-    return;
   }
   if(RECV_VIEW){
     $("shareExp").hidden=false;
@@ -3764,8 +3779,9 @@ function renderActionBar(){
     $("clearSel").hidden=false;$("clearSel").disabled=!hsel.length;
     return;
   }
-  $("pathsBtn").hidden=!n;$("pathsBtn").disabled=!n;
+  $("pathsBtn").hidden=USB_VIEW||!n;$("pathsBtn").disabled=USB_VIEW||!n;
   if(!SERVICE){
+    if(!UP.busy&&!ZIP.busy)$("selBox").hidden=false;      /* 预览不替换列表，底栏继续显示选中操作*/
     $("zipDl").hidden=!nf;$("zipDl").disabled=!nf;
     $("serveUpBtn").hidden=!SERVE_UPLOAD;
     $("clearSel").hidden=false;$("clearSel").disabled=!n;
@@ -3773,6 +3789,7 @@ function renderActionBar(){
     return;
   }
   if(UP.busy){$("upCancel").hidden=false;return;}
+  $("selBox").hidden=false;      /* 预览不替换列表，底栏继续显示选中操作*/
   $("clearSel").hidden=false;$("clearSel").disabled=!n;
   if(CLIP){
     $("pasteBtn").hidden=false;
@@ -3782,13 +3799,13 @@ function renderActionBar(){
   if(n===0){
     $("newFolderBtn").hidden=false;$("newFileBtn").hidden=false;$("uploadBtn").hidden=false;
     _topWriteGuard(topMulti);
-    if(linkContext()){$("shareBtn").hidden=false;$("shareBtn").title="接收文件到此目录";}
+    if(!USB_VIEW&&linkContext()){$("shareBtn").hidden=false;$("shareBtn").title="接收文件到此目录";}
     return;
   }
   $("copyBtn").hidden=false;$("cutBtn").hidden=false;$("trashBtn").hidden=false;
-  $("hostingBtn").hidden=false;$("hostingBtn").title=n===1?"发布为公开链接":"发布选中的 "+n+" 项为公开链接";
+  $("hostingBtn").hidden=USB_VIEW;$("hostingBtn").title=n===1?"发布为公开链接":"发布选中的 "+n+" 项为公开链接";
   var lc=linkContext();
-  if(lc){
+  if(!USB_VIEW&&lc){
     $("shareBtn").hidden=false;
     $("shareBtn").title=lc.mode==="receive"?"接收文件到此目录":"创建发送链接";
   }
@@ -3962,6 +3979,31 @@ function upStart(files,opts){
   UP.lastT=Date.now();UP.lastB=0;UP.strategy=null;UP.oneStrategy=null;
   UP.waiting=false;UP.ok=0;UP.skip=0;UP.folder=false;UP.batch=false;upShow();upNext();
 }
+/* USB 页支持剪贴板粘贴文件/截图（不拦截输入框内的文本粘贴）。*/
+function _usbPastedName(file, n){
+  var ext=(file.type||"").split("/")[1]||"bin";
+  if(ext==="jpeg")ext="jpg";
+  var d=new Date(),p=function(v){return String(v).padStart(2,"0");};
+  return "pasted-"+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+
+    p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+"-"+n+"."+ext;
+}
+document.addEventListener("paste",function(e){
+  if(!USB_VIEW||!SERVICE||SHARE_VIEW||RECV_VIEW||!e.clipboardData)return;
+  var t=e.target;
+  if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;
+  var items=e.clipboardData.items||[],files=[];
+  for(var i=0;i<items.length;i++){
+    if(items[i].kind!=="file")continue;
+    var f=items[i].getAsFile();if(!f)continue;
+    if(!f.name)f=new File([f],_usbPastedName(f,i+1),{type:f.type||"application/octet-stream"});
+    files.push(f);
+  }
+  if(!files.length)return;
+  e.preventDefault();
+  if(UP.busy){toast("正在上传，稍后再粘贴");return;}
+  upStart(files,{});
+  toast("已粘贴 "+files.length+" 个文件");
+});
 function upNext(){
   if(UP.idx>=UP.queue.length){
     var folder=UP.folder,okN=UP.ok,skipN=UP.skip;
@@ -5026,12 +5068,12 @@ function _syncReflowBtn(x,used){
 /* 预览头尾部的 share；编辑态/分享接收页/预览模式关闭时不显示。*/
 function _syncShareBtn(x){
   var b=$("lbShare");if(!b)return;
-  b.hidden=!(SERVICE&&!SHARE_VIEW&&PV_VIEW&&x&&!LBED.on);
+  b.hidden=!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&PV_VIEW&&x&&!LBED.on);
 }
 /* 预览头 hosting；与 link 同条件，但覆盖所有预览类型。*/
 function _syncHostingBtn(x){
   var b=$("lbHosting");if(!b)return;
-  b.hidden=!(SERVICE&&!SHARE_VIEW&&PV_VIEW&&x&&!LBED.on);
+  b.hidden=!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&PV_VIEW&&x&&!LBED.on);
 }
 /* online 开关——只在服务模式、非接收页、HTML、非编辑态显示；默认关。*/
 function _syncNetBtn(x){
@@ -5687,6 +5729,13 @@ function acctClose(refocus){
 function syncAcctAction(){
   var b=$("acctBtn"),a=$("acctAction");
   if(!b||!a)return;
+  if(USB_VIEW){
+    var ulabel=ADMIN_URL?"login":"";
+    a.textContent=ulabel;a.hidden=!ADMIN_URL;a.classList.remove("danger");
+    b.disabled=!ADMIN_URL;b.setAttribute("aria-disabled",ADMIN_URL?"false":"true");
+    b.title=ADMIN_URL?"登录管理后台":"网络 U 盘";
+    return;
+  }
   var label=HOST_VIEW?"":(SHARE_VIEW?(RECV_VIEW?"end receive":"end share")
     :(SERVICE?"logout":"close preview"));
   a.textContent=label;
@@ -5704,6 +5753,7 @@ $("acctBtn").addEventListener("click",function(e){
 $("acctAction").addEventListener("click",function(e){
   e.preventDefault();e.stopPropagation();
   acctClose(true);
+  if(USB_VIEW){if(ADMIN_URL)location.href=ADMIN_URL;return;}
   if(SHARE_VIEW){openShareClose();return;}
   if(PV_VIEW&&!_pvCanLeave())return;
   if(SERVICE){var w=$("logoutWho");if(w)w.textContent=USER||"当前账号";
@@ -6107,9 +6157,50 @@ document.addEventListener("keydown",function(e){
   if(e.key==="ArrowRight")stepLb(1);});
 
 /* ---------- 主题 / 视图 / 初始化 ----------*/
+/* 品牌 favicon：同一 peek box 几何，按当前主题/accent 生成 data URI；
+   不写死颜色，切主题与 Web accent 命令后立即重设。*/
+function _brandHex(v,fallback){
+  v=String(v||"").trim();
+  var m=/^#([0-9a-f]{6})$/i.exec(v);
+  if(m)return m[1].toLowerCase();
+  m=/^#([0-9a-f]{3})$/i.exec(v);
+  if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
+  return fallback;
+}
+function _brandMix(a,b,t){
+  var x=parseInt(a,16),y=parseInt(b,16),out=[];
+  for(var i=16;i>=0;i-=8){
+    out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
+  }
+  return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
+}
+function brandFaviconHref(){
+  var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
+  function tok(name,fallback){
+    return _brandHex(cs?cs.getPropertyValue(name):"",fallback);
+  }
+  var accent=tok("--color-accent","2d7d4f");
+  var surface=tok("--color-surface","ffffff");
+  var border=tok("--color-border","d0d0cb");
+  var folder=_brandMix(accent,surface,0.65);
+  var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+    +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
+    +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
+    +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
+    +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
+    +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
+    +"</svg>";
+  return "data:image/svg+xml,"+encodeURIComponent(svg);
+}
+function syncBrandFavicon(){
+  var l=document.getElementById("brandIcon");
+  if(!l)return;
+  try{l.href=brandFaviconHref();}catch(e){}
+}
 function applyTheme(light,persist){
   document.documentElement.dataset.theme=light?"light":"dark";
   if(persist)lsSet(LS.theme,light?"light":"dark");
+  syncBrandFavicon();
   if(typeof PLUGIN_BRIDGE!=="undefined"&&PLUGIN_BRIDGE.setTheme)
     PLUGIN_BRIDGE.setTheme(light?"light":"dark");}
 function syncView(){
@@ -6421,7 +6512,7 @@ function endCmd(){
    输入以 peekserver 开头时不再当搜索词；Esc 恢复原搜索；提交失败保留文本。*/
 function webCmdEligible(v){return /^peekserver(?:\s|$)/.test(String(v||""));}
 function webCmdAllowed(){
-  return !!(SERVICE&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW&&!HOSTING_VIEW&&!RECV_VIEW);
+  return !!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW&&!HOSTING_VIEW&&!RECV_VIEW);
 }
 function _webCmdHint(html){var h=$("cmdHint");if(h)h.innerHTML=html;}
 function beginWebCmd(){
@@ -6454,6 +6545,7 @@ function submitWebCmd(){
     }
     if(j.accent){
       document.documentElement.dataset.accent=j.accent;
+      syncBrandFavicon();
       endWebCmd(true);toast(j.message||("accent: "+j.accent));
       return;
     }
@@ -6499,12 +6591,16 @@ function openDelete(){
   if(TRASH_VIEW||SHARES_VIEW)return;
   var n=selCount();if(!n){toast("没有选中项");return;}
   $("delN").textContent=n;
+  if(USB_VIEW){
+    $("delTitle").textContent="永久删除？";
+    $("delBody").innerHTML='将永久删除选中的 <b id="delN">'+n+'</b> 项，不可恢复。';
+  }
   openModal("delOv",$("trashBtn"));
 }
 function deleteSelected(){
   if(MOV.busy)return;
   post("/fs/delete",selPayload()).then(function(j){
-    if(fsAfter(j,"moved "+((j&&j.done)||0)+" to trash")){
+    if(fsAfter(j,(USB_VIEW?"deleted ":"moved ")+((j&&j.done)||0)+(USB_VIEW?"":" to trash"))){
       closeModal("delOv");clearSelection();rescan(true);
     }
   }).catch(function(){toast("失败：无法连接服务");});
@@ -7687,6 +7783,15 @@ function initRecv(){
   fi.onchange=function(){upStart(fi.files,{recv:true});fi.value="";};
   recvSync();
 }
+function initUsb(){
+  if(!USB_VIEW)return;
+  ["ttl","sysSep","sysHead","fSys","pluginsSep","pluginsHead","fPlugins","fSets",
+   "pathsBtn","hostingBtn","shareBtn","lbHosting","lbShare"].forEach(function(id){
+    var e=$(id);if(e)e.hidden=true;});
+  var del=$("trashBtn");
+  if(del){del.textContent="delete";del.title="永久删除";}
+  var fs=$("fSets");if(fs)fs.hidden=true;
+}
 function init(){
   var sv=lsGet(LS.view);state.view=(sv==="grid")?"grid":"list";
   var ss=lsGet(LS.sort);
@@ -7698,6 +7803,7 @@ function init(){
   if(st!=="light"&&st!=="dark")st=document.documentElement.dataset.theme||"light";
   applyTheme(st==="light",false);
   applyShareMode();
+  initUsb();
   syncAcctAction();
   paintIcons();
   initRecv();
@@ -7859,7 +7965,7 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230a0c0a'/%3E%3Cpath d='M16 22l11 10-11 10' fill='none' stroke='%237ee787' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M34 42h14' stroke='%237ee787' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
 <title>PeekServer · __MODE__</title>
 <script nonce="__CSP_NONCE__">
 (function(){
@@ -7905,6 +8011,9 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
+  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
+  --color-brand-folder:   #74a786;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -8049,6 +8158,9 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
+  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
+  --color-brand-folder:   #5ba065;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -8144,15 +8256,16 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
    半径归零、纹理关闭，配合无窗口壳的方形 pane。
    ============================================================*/
 html[data-theme="light"]{
-  --color-canvas:         #e7e3da;
-  --color-surface:        #f7f4ed;
-  --color-surface-muted:  #efe9dd;
-  --color-border:         #c9c0b0;
-  --color-border-subtle:  #ded6c8;
-  --color-text:           #25231f;
-  --color-text-secondary: #6f675a;
-  --color-text-tertiary:  #9b9284;
-  --color-overlay:        rgba(40,35,28,.30);
+  /* 用户截图确认暖色大面积来自 surface；canvas/surface 一并提白，muted/border 中性化。*/
+  --color-canvas:         #ffffff;
+  --color-surface:        #ffffff;
+  --color-surface-muted:  #f4f4f1;
+  --color-border:         #d0d0cb;
+  --color-border-subtle:  #e3e3df;
+  --color-text:           #242422;
+  --color-text-secondary: #6b6b66;
+  --color-text-tertiary:  #9a9a95;
+  --color-overlay:        rgba(30,30,28,.28);
   --texture-opacity:      0;
   --radius-sm: 0;
   --radius-md: 0;
@@ -8239,10 +8352,10 @@ body{
   background:var(--color-surface-muted);
   flex:none;
 }
-.login-logo{width:13px; height:13px; display:grid; grid-template-columns:1fr 1fr; gap:2px; flex:none;}
-.login-logo i{display:block; background:var(--color-text-tertiary);}
-.login-logo i:nth-child(1){background:var(--color-accent);}
-.login-logo i:nth-child(4){background:var(--color-text-secondary);}
+.login-logo{width:13px; height:13px; display:block; flex:none;}
+.login-logo .folder{fill:var(--color-brand-folder);}
+.login-logo .gap{fill:var(--color-surface-muted);}
+.login-logo .file{fill:var(--color-accent);}
 .login-path{
   font-size:var(--text-sm);
   color:var(--color-text-secondary);
@@ -8495,7 +8608,7 @@ body{
 <div class="login-wrap">
   <main class="login-win" aria-label="登录">
     <header class="login-tb">
-      <span class="login-logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <svg class="login-logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg>
       <span class="login-path">peekserver@local:~/$ <b>__MODE__</b></span>
       <button type="button" class="login-theme" id="loginTheme" title="切换深浅色" aria-label="切换深浅色"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></button>
     </header>
@@ -8552,9 +8665,49 @@ body{
 <script nonce="__CSP_NONCE__">
 (function(){
   "use strict";
+  /* 品牌 favicon：与主壳同一 peek box，按当前主题/accent 生成*/
+  function _brandHex(v,fallback){
+    v=String(v||"").trim();
+    var m=/^#([0-9a-f]{6})$/i.exec(v);
+    if(m)return m[1].toLowerCase();
+    m=/^#([0-9a-f]{3})$/i.exec(v);
+    if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
+    return fallback;
+  }
+  function _brandMix(a,b,t){
+    var x=parseInt(a,16),y=parseInt(b,16),out=[];
+    for(var i=16;i>=0;i-=8){
+      out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
+    }
+    return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
+  }
+  function brandFaviconHref(){
+    var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
+    function tok(name,fallback){
+      return _brandHex(cs?cs.getPropertyValue(name):"",fallback);
+    }
+    var accent=tok("--color-accent","2d7d4f");
+    var surface=tok("--color-surface","ffffff");
+    var border=tok("--color-border","d0d0cb");
+    var folder=_brandMix(accent,surface,0.65);
+    var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+      +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
+      +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
+      +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
+      +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
+      +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
+      +"</svg>";
+    return "data:image/svg+xml,"+encodeURIComponent(svg);
+  }
+  function syncBrandFavicon(){
+    var l=document.getElementById("brandIcon");
+    if(!l)return;
+    try{l.href=brandFaviconHref();}catch(e){}
+  }
   var theme=document.getElementById("loginTheme");
   function apply(t){
     document.documentElement.dataset.theme=t;
+    syncBrandFavicon();
   }
   function current(){
     return document.documentElement.dataset.theme==="dark"?"dark":"light";
@@ -8614,6 +8767,9 @@ _TOOL_CSS = r"""/* ============================================================
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
+  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
+  --color-brand-folder:   #74a786;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -8758,6 +8914,9 @@ _TOOL_CSS = r"""/* ============================================================
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
+  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
+  --color-brand-folder:   #5ba065;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -8853,15 +9012,16 @@ _TOOL_CSS = r"""/* ============================================================
    半径归零、纹理关闭，配合无窗口壳的方形 pane。
    ============================================================*/
 html[data-theme="light"]{
-  --color-canvas:         #e7e3da;
-  --color-surface:        #f7f4ed;
-  --color-surface-muted:  #efe9dd;
-  --color-border:         #c9c0b0;
-  --color-border-subtle:  #ded6c8;
-  --color-text:           #25231f;
-  --color-text-secondary: #6f675a;
-  --color-text-tertiary:  #9b9284;
-  --color-overlay:        rgba(40,35,28,.30);
+  /* 用户截图确认暖色大面积来自 surface；canvas/surface 一并提白，muted/border 中性化。*/
+  --color-canvas:         #ffffff;
+  --color-surface:        #ffffff;
+  --color-surface-muted:  #f4f4f1;
+  --color-border:         #d0d0cb;
+  --color-border-subtle:  #e3e3df;
+  --color-text:           #242422;
+  --color-text-secondary: #6b6b66;
+  --color-text-tertiary:  #9a9a95;
+  --color-overlay:        rgba(30,30,28,.28);
   --texture-opacity:      0;
   --radius-sm: 0;
   --radius-md: 0;
@@ -8909,6 +9069,9 @@ button,input,select,textarea{font:inherit;color:inherit}
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
+  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
+  --color-brand-folder:   #5ba065;
+  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;

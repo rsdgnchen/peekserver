@@ -1887,15 +1887,18 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         roots_json = _json_for_script(roots)  # B46：同上
         root_names_json = _json_for_script(root_names)
         root_ids_json = _json_for_script(st.get("root_ids") or {})
-        trash_count = _trash_count(st) if st.get("service") else 0
-        if st.get("service"):
+        # USB 是独立匿名面：不读 shares/hosting/edited，也不扫 .trash。
+        usb_view = bool(st.get("usb"))
+        trash_count = _trash_count(st) if st.get("service") and not usb_view else 0
+        if st.get("service") and not usb_view:
             _counts = _service_counts(st)       # shares/hosting/edited 一次连接
             share_count = _counts["shares"]
             hosting_count = _counts["hosting"]
             edited_count = _counts["edited"]
         else:
             share_count = hosting_count = edited_count = 0
-        hosting_cap = _hosting_cap_mode(st.get("data_dir") or "") if st.get("service") else 0
+        hosting_cap = (_hosting_cap_mode(st.get("data_dir") or "")
+                       if st.get("service") and not usb_view else 0)
         plugins = _resolve_plugins(st.get("plugins") or [], st.get("pv_secret"))
         plugins_json = _json_for_script(plugins)
         trash_retention = (int((st.get("trash") or {}).get("retention_days", 0))
@@ -1925,6 +1928,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 .replace("__USERNAME__", _html_escape(st.get("username") or ""))
                 .replace("__BASE__", url_base)
                 .replace("__SERVICE__", service_flag)
+                .replace("__USB_VIEW__", "1" if st.get("usb") else "0")
+                .replace("__ADMIN_URL__", _json_for_script(st.get("usb_admin_url") or ""))
                 .replace("__UPLOAD__", "1" if (not st.get("service") and st.get("upload")) else "0")
                 .replace("__WATCH_SIG__", (_serve_watch_sig(st)
                           if (not st.get("service") and st.get("upload")) else ""))
