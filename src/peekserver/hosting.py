@@ -12,6 +12,7 @@ try:
         _VIDEO_EXTS,
         _display_path,
         _index_type,
+        _is_protected,
         _raw_parts,
         _within_roots,
     )
@@ -122,15 +123,38 @@ def _hosting_resolve(st, entry):
     path = os.path.join(root, rel) if rel else root
     try:
         real = os.path.realpath(path)
+        if real != os.path.normpath(os.path.abspath(path)):
+            return None
         if os.path.commonpath([root, real]) != root:
             return None
     except (OSError, ValueError):
         return None
     if os.path.islink(path):
         return None
+    # 配置变更后旧 file token 也不能读到后来成为保留目录的文件。
+    if _is_protected(st, real):
+        return None
     if entry.get("kind") == "dir":
         return real if os.path.isdir(real) else None
     return real if os.path.isfile(real) else None
+
+
+def _hosting_under_protected(path, protected_paths):
+    """realpath 后判断路径是否落在某个保留命名空间目录之下。
+
+    `protected_paths` 是 `_service_state` 产出的 realpath 列表；无法 realpath 的条目
+    保守视为受保护（跳过比泄露安全）。
+    """
+    if not protected_paths:
+        return False
+    try:
+        real = os.path.realpath(path)
+    except (OSError, ValueError):
+        return True
+    for protected in protected_paths:
+        if protected and (real == protected or real.startswith(protected + os.sep)):
+            return True
+    return False
 
 
 def _hosting_folder_file(st, entry, rel):
@@ -148,13 +172,25 @@ def _hosting_folder_file(st, entry, rel):
             return None
     except (OSError, ValueError):
         return None
+    # folder 已是 realpath、clean 不含 `.`/`..`，因此拼接路径已是规范形式；
+    # realpath 必须严格相等，否则说明中间某段是软链（会穿透到文件夹外的隐藏目录）。
+    if real != path:
+        return None
     if os.path.islink(path) or not os.path.isfile(real):
+        return None
+    # 保留命名空间（数据/配置/插件目录）即使发布祖先文件夹也不可读取。
+    if _is_protected(st, real):
         return None
     return real
 
 
-def _hosting_scan(dir_path):
-    """文件夹公开列表：递归平铺、跳过隐藏/软链/`.trash`/`.peek`；有上限。"""
+def _hosting_scan(dir_path, protected_paths=()):
+    """文件夹公开列表：递归平铺、跳过隐藏/软链/`.trash`/`.peek`；有上限。
+
+    `protected_paths`（realpath 列表）是服务自身数据/配置/插件目录；位于其下的
+    文件不进列表，命中的目录也直接从 `dirs[:]` 剔除、不再下降。
+    """
+    protected = [p for p in (protected_paths or ()) if p]
     items = []
     truncated = False
     for root, dirs, files in os.walk(dir_path, followlinks=False):
@@ -163,13 +199,16 @@ def _hosting_scan(dir_path):
         dirs[:] = sorted(
             d for d in dirs
             if not d.startswith(".") and d not in (".trash", ".peek")
-            and not os.path.islink(os.path.join(root, d)))
+            and not os.path.islink(os.path.join(root, d))
+            and not _hosting_under_protected(os.path.join(root, d), protected))
         if depth >= _HOSTING_MAX_DEPTH:
             dirs[:] = []
         for name in sorted(files):
             if name.startswith(".") or name in (".trash", ".peek"):
                 continue
             path = os.path.join(root, name)
+            if _hosting_under_protected(path, protected):
+                continue
             if os.path.islink(path) or not os.path.isfile(path):
                 continue
             try:
@@ -260,6 +299,10 @@ def _hosting_wanted(st, kind, path, cap_mode):
         real = os.path.realpath(path)
     except OSError:
         raise _HostingError(404, "文件或目录不存在")
+    # 服务自身数据/配置/插件目录是保留命名空间，不能发布；
+    # 祖先目录可以发布，但其下的受保护项会在列表/扫描时被过滤。
+    if _is_protected(st, real):
+        raise _HostingError(403, "服务自身目录不能发布")
     if kind == "file":
         if os.path.islink(path) or not os.path.isfile(real):
             raise _HostingError(404, "文件不存在或已移出允许根")
@@ -283,7 +326,9 @@ def _hosting_wanted(st, kind, path, cap_mode):
         if clean is None:
             raise _HostingError(403, "隐藏目录不能发布")
         name = _display_path(st, real) or os.path.basename(real) or "root"
-        items, _truncated = _hosting_scan(real)
+        # 目录大小扫描同样过滤保留命名空间（祖先目录发布时不能把它算进列表）。
+        items, _truncated = _hosting_scan(
+            real, protected_paths=st.get("protected_paths") or ())
         size = sum(int(it[2]) for it in items)
         return ("dir", _share_root_hash(root), clean, name, size,
                 _hosting_cap_for(size, cap_mode))

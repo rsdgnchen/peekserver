@@ -3,6 +3,7 @@
 # 错误基类、预览状态文件、网络/主机探测。业务域（auth/fs/shares/...）应依赖本模块，
 # 反方向禁止；合并顺序见 build.sh 的 ORDER（config → core → ... → server）。
 
+import http.server
 import ipaddress
 import json
 import os
@@ -109,6 +110,8 @@ _WRITE_BODY_MAX = _EDIT_MAX_BYTES + 64 * 1024
 # htmldata/data 已退役，这里只保留 `.peek` 安全守卫。
 _PV_DATA_DIRNAME = ".peek"
 _TRASH_DIR = ".trash"
+# USB 自动寻盘标记；USB 面把它当保留只读名，不发布、不可删/改名。
+_USB_MARKER = ".peekserver-usb"
 # 内部临时名（上传/复制/目录移动/编辑）；服务启动时只清理**带标记**的遗留。
 _TEMP_PREFIXES = (".peek-upload-", ".peek-copy-", ".peek-move-", ".peek-write-")
 _TEMP_MARK_SUFFIX = ".owner"
@@ -122,6 +125,21 @@ _TEMP_RUN_ID = secrets.token_hex(8)
 _UPLOAD_FREE_MARGIN = 16 * 1024 * 1024
 # 索引取号/目录 id 的共享 state 写锁（并发 /ls、上传、刷新）
 _STATE_LOCK = threading.RLock()
+
+
+def _bump_index_rev(st):
+    """索引修订号单调递增；所有改索引的写路径都调用，客户端用 rev 判变更。
+
+    只在 `_STATE_LOCK` 内自增，保证 `/refresh` 在锁内取到的 rev 与 files 快照一致；
+    不持久化——进程重启后 rev 归零，页面重新加载会拿到新值。
+    """
+    if not isinstance(st, dict):
+        return
+    with _STATE_LOCK:
+        try:
+            st["index_rev"] = int(st.get("index_rev") or 0) + 1
+        except (TypeError, ValueError):
+            st["index_rev"] = 1
 
 
 # ---- 根/路径判定 ----
@@ -151,6 +169,28 @@ def _is_protected(st, path):
         if real == protected or real.startswith(protected + os.sep):
             return True
     return False
+def _contains_protected_path(st, path):
+    """`path`（realpath）是否等于或包含某个服务保留路径。
+
+    `_is_protected` 只回答“该路径自身是否在保留路径下”；这里回答的是
+    “该路径的后代里是否有保留路径”，供复制/移动/重命名/删除目录时拒绝整棵子树。
+    """
+    if not path:
+        return False
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        real = str(path)
+    for protected in (st or {}).get("protected_paths") or []:
+        if not protected:
+            continue
+        try:
+            target = os.path.realpath(protected)
+        except OSError:
+            target = str(protected)
+        if target == real or target.startswith(real + os.sep):
+            return True
+    return False
 def _cached_target_ok(st, target):
     """缓存路径（files/dir_paths）在服务前复查，拒绝被换成根外软链。"""
     try:
@@ -158,6 +198,11 @@ def _cached_target_ok(st, target):
             return False
         real = os.path.realpath(target)
     except OSError:
+        return False
+    # 祖先目录被换成软链时 realpath 会与缓存路径不同；拒绝一切祖先软链。
+    if real != os.path.normpath(os.path.abspath(target)):
+        return False
+    if _is_protected(st, real):
         return False
     roots = st.get("roots_real") or []
     if roots and not _within_roots(real, roots):
@@ -171,6 +216,77 @@ def _root_alias(roots_real, root):
         return "r%d" % (list(roots_real or []).index(root) + 1)
     except ValueError:
         return ""
+
+
+# ---- 有界 HTTP server ----
+
+_SERVICE_MAX_CONNECTIONS = 128
+
+
+class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """有界连接槽的 ThreadingHTTPServer。
+
+    `ThreadingMixIn` 每 accept 一个连接就起一个线程；`timeout` 只能让单连接在
+    60s 空闲后断开，挡不住“同时开 N 条连接保持慢发”的匿名耗尽。这里用
+    `BoundedSemaphore` 限制同时处理的连接数，满时直接 503 + close，不进入排队。
+    """
+
+    def __init__(self, addr, handler, max_connections=_SERVICE_MAX_CONNECTIONS):
+        self.max_connections = max(1, int(max_connections))
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(addr, handler)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
+                                b"Connection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+# ---- 访问日志脱敏 ----
+
+_ACCESS_PCT = r"(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})"
+_ACCESS_DOT = r"(?:\.|%2[Ee])"
+
+
+def _redact_access_log(line):
+    """访问日志里的 bearer token / 私有 id 一律替换。
+
+    路由侧会 `_unquote`，所以 `%2E` 编码的分隔符也必须识别；blob/session id
+    同属 capability，不能只覆盖字面字符。
+    """
+    line = re.sub(r"/s/" + _ACCESS_PCT + r"{12,}", "/s/<redacted>", line)
+    line = re.sub(r"/h/" + _ACCESS_PCT + r"{12,}", "/h/<redacted>", line)
+    line = re.sub(
+        r"/pv/" + _ACCESS_PCT + r"+" + _ACCESS_DOT + _ACCESS_PCT + r"+(?:"
+        + _ACCESS_DOT + _ACCESS_PCT + r"+)*",
+        "/pv/<redacted>", line)
+    line = re.sub(
+        r"/apps/([^/\s\"']+)/" + _ACCESS_PCT + r"+(?:" + _ACCESS_DOT
+        + _ACCESS_PCT + r"+)+",
+        r"/apps/\1/<redacted>", line)
+    line = re.sub(
+        r"/api/plugins/([^/\s\"']+)/blob/session/" + _ACCESS_PCT + r"+",
+        r"/api/plugins/\1/blob/session/<redacted>", line)
+    line = re.sub(
+        r"/api/plugins/([^/\s\"']+)/blob/(?!session(?:/|$))" + _ACCESS_PCT + r"+",
+        r"/api/plugins/\1/blob/<redacted>", line)
+    return line
 
 
 # ---- 错误基类 ----

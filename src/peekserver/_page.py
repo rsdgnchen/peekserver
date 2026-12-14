@@ -7,7 +7,7 @@ _INDEX_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__PAGE_TITLE__</title>
-<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2712%27%20fill%3D%27%23fdfdfb%27%2F%3E%3Csvg%20x%3D%276%27%20y%3D%276%27%20width%3D%2752%27%20height%3D%2752%27%20viewBox%3D%27249%2040%20500%20920%27%20preserveAspectRatio%3D%27xMidYMid%20meet%27%3E%3Cpath%20fill%3D%27%232d7d4f%27%20d%3D%27M462.2%20942.6c49.2%2014.5%20123.3%204.6%20116-3.5-6.2-7-102.2-15-116%203.4m238-430.4c-14.2-14.4%2010.8-50.3%2017.1-65.7%203.6-8.7%2025.5-69.9%2022.5-73.2-.3-.4-7.1%202-9.6%202-32.4-.4%203.3-87.6.9-89.8-2.2-2-15%205.6-20.6-13.7s1.3-37.4%201.2-56.6c-25.7%2013.6-31.4-18.7-31.7-37.8%200-5.8%204.7-29.7%203.6-30.8-1.3-1.2-11.1%204.7-17.3-4.6-10-15-5.3-72.9-2-92-13.2%2013.5-64%2047-81.6%2044-4.8-.9-9.3-8.8-10.6-8.8-2.6%200-32.4%2029.7-43%2023.7-2.4-1.4-5.2-9.8-6.2-9.7-5.8.5-44.6%2046.6-56.3%2038.8-4.6-1.1-5.2-13.9-8.7-12.4-16.8%206.8-43.7%2075-68.5%2070.2-6.1-1.1-10-12.2-14.2-8.8-16.8%2022-32%2086.5-53.6%20101-11.7%207.8-14.2%201-20.2%201.5-9.2.9-14.3%2049.6-15%2058.2-.9%2012.9%204.4%2048.2-10.4%2054.6-12.3%205.2-17.6-8.3-15.8%2014%203.4%2042.7%2038%2091.6%2019.4%20105.6-4.3%203.2-7.5%202.5-11.7%204-6.5%202.4%204%207%207%2011%2020.3%2024.7%2027.7%2053%2054.7%2075.3%2032.4%2026.7%2081.3%2030.7%20108%2055.4%2016.6%2015.2%2070.4%20139.5%2072%20188%20.4%209-3.7%2026.5-1.4%2033.1.7%202.2%2010.5%206.1%2013%206.4%206.2.9%209.8-46.7-9-101.8-7.2-21.1-37.2-76.8-36-94%202.6-33.2%2067-33.2%2091.5-38.7%2045.5-10.3%2093.1-41.6%2098.3-47.5%205.7-6.4-4.4-8.3-5.3-14.1-2-14.5%2037.7-41.8%2047.5-54.4%203-4%2015.8-25.3%2012.3-29-.7-.8-12%205-20.3-3.4m-226.6%2022.7c-6%208.7-7%2029.9-5.2%2040.5%2039.7-35.9%2096.4-37.4%20144.5-55.9l5.7%201.4c-40.6%2016.9-99.8%2021.6-134.4%2049.2-16.1%2013-17.2%2021.8-18.4%2042.2%2046.6-36.9%20109.4-22.8%20162.5-43.9l37.7-15c-66%2039.7-116.4%2032.5-158.5%2045.3-13%204-35.8%2012.4-39.6%2027.2-5.5%2022.2%207%208.3%2017.2%204.9%2034.6-11.6%2076%201%20107.1%209.6-35-5.8-70.6-13.8-104.2%202-29%2013.6-18.4%2029-21.4%2056-13.2-18.7-12.4-45.9-19.8-66.3-14.3-39.4-86.2-38.3-118-56.8-.7-5.5%2015.1%204%2027.3%207%2026.4%206.5%2063.7%208%2084%2028.4%202.6%202.6%203%207.5%206.3%208.6C453%20579.9%20365%20550%20327%20536.7c-1-6.7%2077%2016.3%20111.6%2047.3%204.6%204%208.4%2015.7%207.9-.9-1.5-49-74.6-73-110-95.7-4.4-2.8-37.8-24-34.1-28.1%201.6-1.9%2035.5%2027.8%2041.6%2027.8%2010.5%201.2%2072.8%2038.1%2076%2035.4%202-1.6-26-36.2-28.8-40.5-29.8-46.5-55.4-120.5-46.7-119.3%2023.3%2090.8%2064%20135.2%20103.7%20188l5-48.4c-38-116.8-83.4-126.6-96.4-195.9%2030%2075.1%2060.6%2092.8%2085.2%20147.7%205.3%2011.7%2012%2042.1%2016.7%2036.8%202.3-2.6%2011-60.2%2015-68.8-19.7-55.1-50.7-109-55.5-168.3%2016.7%2067%2054.8%20159.1%2059.7%20161.7%201.6-15%2021-41.7%2019.3-55.2-2.2-17.9-39.5-64.9-49.1-136.3%208-1.3.8%2038.2%2053.6%20130%202.7-1.4%2016.9-32.2%2016.6-36-16.6-36.5-34-74-35-115.1%205.7-1%200%2038.1%2038.6%20108.9%201.4-15.4%2017.2-37.3%2018.6-51%201.5-14.2-14.4-28-13.3-86%206.8-.4.4%2043.1%2015.6%2076.6%203.1%206.8%202.5%205.4%2019.2-35.7L618.6%20115c2.2%209.8-40.1%2071.2-36.9%2073.8%203%202.4%2019.8-9.4%2024.6-7.9-6%206.8-21.5%207.5-27.1%2013.3-3.1%203-18.3%2035.3-16.8%2036.8%202.4%202.3%2041-12.1%2044-13.2a96%2096%200%200%201-19.4%2010.5c-5.6%202-23.1%205-25.9%206.7-2.4%201.5-16.1%2031.3-14.5%2032.9%204.5%204.3%2052.3-16.8%2056.2-18.5-10.3%2012.7-49.8%2017.9-58%2024.7-1.2%201-11.9%2031.4-10.5%2032.4%202.7%202.1%2052.7-17.8%2054.4-18.4-9.4%2010.7-47.7%2018-55%2025.4-1.7%201.7-14.9%2035.6-13.5%2037%2099-32.7%2070.7-21.4%20128.3-50.1-45.3%2034.5-122.3%2050.5-132.3%2058.8-4.3%203.5-17.1%2041.5-15.3%2044%2027.1-14.1%2058.4-17.8%2087-28%2033.4-12%2065.7-34.4%2067.6-30.9-37%2029.4-84.6%2037.3-127%2054-28.4%2011.3-38.3%2019.2-39.9%2052.3%2033.7-20.4%2077.1-15%20113.8-29.4L659%20397c-68.8%2047.2-149.4%2039.2-171%2062.3-5%205.5-17.9%2061.5-15.2%2065.1.5.7%2011.2-8.3%2014-9.7%2047.7-24.9%20122-27.8%20171.7-55l35.7-17c-87%2058.5-200.8%2063.5-220.6%2092.2%27%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E">
 <script nonce="__CSP_NONCE__">
 (function(){try{
   var t=localStorage.getItem('peek-theme')||localStorage.getItem('ds-preview-theme');
@@ -59,9 +59,6 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
-  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
-  --color-brand-folder:   #74a786;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -89,8 +86,14 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --shadow-lightbox: 0 0 0 1px rgba(0,0,0,.06), 0 32px 80px rgba(28,28,26,.22);
 
   /* ---------- type ----------*/
-  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New", monospace;
-  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
+  /* 中文 fallback；各平台系统中文，不引入像素/打包字体*/
+  --font-cjk:  "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+               "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+               "Noto Sans SC", "WenQuanYi Micro Hei";
+  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New",
+               var(--font-cjk), monospace;
+  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk),
+               "Helvetica Neue", sans-serif;
 
   --text-xs:  10.5px;
   --text-sm:  12px;
@@ -206,9 +209,6 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -454,6 +454,20 @@ svg{ display:block; }
   white-space:nowrap;
 }
 .cmd .k b{ color: var(--color-text); font-weight:400; }
+/* 命令栏 confirm 模式——问句占满输入位，右侧 cancel · confirm；沿用 .b 文本按钮*/
+#cmdAsk{
+  flex:1; min-width:0; display:block;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color: var(--color-text);
+}
+#cmdAsk[hidden]{ display:none; }
+#cmdAsk.danger{ color: var(--color-danger); }
+#cmdActs{ display:flex; align-items:baseline; gap: var(--space-1); flex:none; }
+#cmdActs[hidden]{ display:none; }
+#cmdActs .sep{
+  color:var(--color-text-tertiary); font-size:var(--text-xs); line-height:1;
+  margin:0 2px; user-select:none; pointer-events:none;
+}
 
 /* ===== 主体 =====*/
 .bd{
@@ -654,11 +668,25 @@ svg{ display:block; }
 /* 编辑态不再用整框 accent outline；模式由 preview 头的 editing 标签表达*/
 .mn.pv-mode .pv{ display:flex; flex-direction:column; }
 /* ===== app 插件视图 =====*/
-.pluginview{ display:none; flex:1; min-height:0; min-width:0; background:var(--color-surface); }
+.pluginview{ display:none; flex:1; flex-direction:column; min-height:0; min-width:0; background:var(--color-surface); }
 .mn.plugin-mode .pluginview{ display:flex; }
 .mn.plugin-mode .stat, .mn.plugin-mode .chips, .mn.plugin-mode #content,
 .mn.plugin-mode #pager, .mn.plugin-mode .ft, .mn.plugin-mode .pv{ display:none; }
-.pluginview iframe{ width:100%; height:100%; border:0; background:var(--color-surface); }
+/* 旧版浏览器数据导入提示——插件 pane 内横幅，不再是弹层*/
+.plugin-banner{
+  flex:none; display:flex; align-items:center; gap: var(--space-2);
+  min-height: var(--foot-h); padding:0 var(--space-3);
+  background: var(--color-surface-muted);
+  border-bottom: var(--border-w) solid var(--color-border);
+  font-size: var(--text-sm); color: var(--color-text-secondary);
+}
+.plugin-banner[hidden]{ display:none; }
+.plugin-banner #pluginBannerText{
+  flex:1; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.plugin-banner .sp{ flex:none; display:flex; align-items:baseline; gap: var(--space-1); }
+.pluginview iframe{ flex:1; min-height:0; width:100%; height:auto; border:0; background:var(--color-surface); }
 html.plugin-mode .cmd{ display:none; }
 /* #actionbar 的 ID 规则在下方覆盖类选择器，需用更高的 ID+class 选择器隐藏。*/
 html.plugin-mode #actionbar{ display:none; }
@@ -881,14 +909,8 @@ html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
 .sd .frow:hover{ background: var(--color-accent-soft); color: var(--color-accent); }
 .sd .frow.on{ color: var(--color-accent); font-weight:500; }
 .sd .frow .dot{ width:var(--dot-sm); height:var(--dot-sm); border-radius:50%; background:currentColor; opacity:.55; flex:none; }
-/* SYSTEM 行用 16px 线性图标替代圆点；与树/文件类型同一套 24 grid / 1.7*/
+/* SYSTEM 行只留 caret 槽的 3px 暗点；隐藏 frow 默认圆点，避免双标记*/
 .sd .frow.sys .dot{ display:none; }
-.sd .frow .sico{
-  width:16px; height:16px; flex:0 0 16px; display:inline-flex; align-items:center;
-  justify-content:center; color:var(--color-text-tertiary);
-}
-.sd .frow .sico svg{ width:16px; height:16px; }
-.sd .frow.on .sico{ color:var(--color-accent); }
 /* 目录树的展开箭头（复用 chevron-right，展开时旋转 90°；空位保持对齐）*/
 .sd .frow .car{
   width:14px; height:14px; flex:none; color: var(--color-text-tertiary);
@@ -1199,6 +1221,9 @@ html.sd-off .sd-resizer, html.pv-full .sd-resizer, html.share-mode .sd-resizer{ 
 @media (max-width:820px){ #pvBody .md{ padding: var(--space-2); } }
 @media (max-width:820px){ .pvhead{ gap: var(--space-2); } .pvh-facts #lbMeta{ display:none; } }
 @media (max-width:820px){ #pvBody .lb-ta{ font-size:16px; } }
+/* iOS Safari 聚焦 <16px 输入框会自动放大；命令栏输入框在手机上固定 16px。
+   保留双指缩放，不改 viewport；桌面仍 13px。*/
+@media (max-width:820px){ .cmd input{ font-size:16px; } }
 
 /* 手机详情：当前 .xsheet 套 sheet 外观*/
 .xsheet{ position:fixed; left:0; right:0; bottom:0; z-index:var(--z-sheet); max-height:var(--sheet-max); display:flex; flex-direction:column; background: var(--color-surface); border-top: var(--border-w) solid var(--color-border); box-shadow: var(--shadow-drawer); transform:translateY(100%); transition: transform var(--dur-base) var(--ease-out); }
@@ -1699,10 +1724,7 @@ html.host-view #content tr > :first-child{ display:none; }
 html.host-view #selBox{ display:none !important; }
 html.host-view #content .cbx{ display:none !important; }
 
-/* 手机 dock 多一个 hosting 后隐藏文本按钮间的中点分隔，保证单行不溢出。*/
-@media (max-width:820px){
-  #actionbar .sp .sep{ display:none; }
-}
+/* 手机 dock 恢复文本按钮间的中点； 已支持横向滑动，不再靠隐藏分隔保证单行。*/
 
 /* hosting 管理视图的流量上限 ∞——绿色下划线，点击切 8/16G。*/
 .hostlist .host-cap{
@@ -1843,10 +1865,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   background:var(--color-surface-muted); color:var(--color-accent);
 }
 .tb .acct-item.danger{ color:var(--color-danger); }
-.tb .logo{ width:13px; height:13px; display:block; flex:none; }
-.tb .logo .folder{ fill: var(--color-brand-folder); }
-.tb .logo .gap{ fill: var(--color-surface-muted); }
-.tb .logo .file{ fill: var(--color-accent); }
+.tb .logo{ width:16px; height:16px; display:block; flex:none; fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/
@@ -1922,11 +1941,15 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
     <header class="tb" id="appbar">
       <div class="brand-wrap">
         <button type="button" class="brand" id="acctBtn" aria-haspopup="menu" aria-expanded="false" title="账户">
-          <svg class="logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg><b>peekserver</b>
+          <!-- 品牌叶片：TinyVectors.com（https://www.tinyvectors.com/license/）；非原创，仅作 PeekServer 品牌标识-->
+<svg class="logo" viewBox="249 40 500 920" width="16" height="16" aria-hidden="true" focusable="false"><path data-brand="leaf" d="M462.2 942.6c49.2 14.5 123.3 4.6 116-3.5-6.2-7-102.2-15-116 3.4m238-430.4c-14.2-14.4 10.8-50.3 17.1-65.7 3.6-8.7 25.5-69.9 22.5-73.2-.3-.4-7.1 2-9.6 2-32.4-.4 3.3-87.6.9-89.8-2.2-2-15 5.6-20.6-13.7s1.3-37.4 1.2-56.6c-25.7 13.6-31.4-18.7-31.7-37.8 0-5.8 4.7-29.7 3.6-30.8-1.3-1.2-11.1 4.7-17.3-4.6-10-15-5.3-72.9-2-92-13.2 13.5-64 47-81.6 44-4.8-.9-9.3-8.8-10.6-8.8-2.6 0-32.4 29.7-43 23.7-2.4-1.4-5.2-9.8-6.2-9.7-5.8.5-44.6 46.6-56.3 38.8-4.6-1.1-5.2-13.9-8.7-12.4-16.8 6.8-43.7 75-68.5 70.2-6.1-1.1-10-12.2-14.2-8.8-16.8 22-32 86.5-53.6 101-11.7 7.8-14.2 1-20.2 1.5-9.2.9-14.3 49.6-15 58.2-.9 12.9 4.4 48.2-10.4 54.6-12.3 5.2-17.6-8.3-15.8 14 3.4 42.7 38 91.6 19.4 105.6-4.3 3.2-7.5 2.5-11.7 4-6.5 2.4 4 7 7 11 20.3 24.7 27.7 53 54.7 75.3 32.4 26.7 81.3 30.7 108 55.4 16.6 15.2 70.4 139.5 72 188 .4 9-3.7 26.5-1.4 33.1.7 2.2 10.5 6.1 13 6.4 6.2.9 9.8-46.7-9-101.8-7.2-21.1-37.2-76.8-36-94 2.6-33.2 67-33.2 91.5-38.7 45.5-10.3 93.1-41.6 98.3-47.5 5.7-6.4-4.4-8.3-5.3-14.1-2-14.5 37.7-41.8 47.5-54.4 3-4 15.8-25.3 12.3-29-.7-.8-12 5-20.3-3.4m-226.6 22.7c-6 8.7-7 29.9-5.2 40.5 39.7-35.9 96.4-37.4 144.5-55.9l5.7 1.4c-40.6 16.9-99.8 21.6-134.4 49.2-16.1 13-17.2 21.8-18.4 42.2 46.6-36.9 109.4-22.8 162.5-43.9l37.7-15c-66 39.7-116.4 32.5-158.5 45.3-13 4-35.8 12.4-39.6 27.2-5.5 22.2 7 8.3 17.2 4.9 34.6-11.6 76 1 107.1 9.6-35-5.8-70.6-13.8-104.2 2-29 13.6-18.4 29-21.4 56-13.2-18.7-12.4-45.9-19.8-66.3-14.3-39.4-86.2-38.3-118-56.8-.7-5.5 15.1 4 27.3 7 26.4 6.5 63.7 8 84 28.4 2.6 2.6 3 7.5 6.3 8.6C453 579.9 365 550 327 536.7c-1-6.7 77 16.3 111.6 47.3 4.6 4 8.4 15.7 7.9-.9-1.5-49-74.6-73-110-95.7-4.4-2.8-37.8-24-34.1-28.1 1.6-1.9 35.5 27.8 41.6 27.8 10.5 1.2 72.8 38.1 76 35.4 2-1.6-26-36.2-28.8-40.5-29.8-46.5-55.4-120.5-46.7-119.3 23.3 90.8 64 135.2 103.7 188l5-48.4c-38-116.8-83.4-126.6-96.4-195.9 30 75.1 60.6 92.8 85.2 147.7 5.3 11.7 12 42.1 16.7 36.8 2.3-2.6 11-60.2 15-68.8-19.7-55.1-50.7-109-55.5-168.3 16.7 67 54.8 159.1 59.7 161.7 1.6-15 21-41.7 19.3-55.2-2.2-17.9-39.5-64.9-49.1-136.3 8-1.3.8 38.2 53.6 130 2.7-1.4 16.9-32.2 16.6-36-16.6-36.5-34-74-35-115.1 5.7-1 0 38.1 38.6 108.9 1.4-15.4 17.2-37.3 18.6-51 1.5-14.2-14.4-28-13.3-86 6.8-.4.4 43.1 15.6 76.6 3.1 6.8 2.5 5.4 19.2-35.7L618.6 115c2.2 9.8-40.1 71.2-36.9 73.8 3 2.4 19.8-9.4 24.6-7.9-6 6.8-21.5 7.5-27.1 13.3-3.1 3-18.3 35.3-16.8 36.8 2.4 2.3 41-12.1 44-13.2a96 96 0 0 1-19.4 10.5c-5.6 2-23.1 5-25.9 6.7-2.4 1.5-16.1 31.3-14.5 32.9 4.5 4.3 52.3-16.8 56.2-18.5-10.3 12.7-49.8 17.9-58 24.7-1.2 1-11.9 31.4-10.5 32.4 2.7 2.1 52.7-17.8 54.4-18.4-9.4 10.7-47.7 18-55 25.4-1.7 1.7-14.9 35.6-13.5 37 99-32.7 70.7-21.4 128.3-50.1-45.3 34.5-122.3 50.5-132.3 58.8-4.3 3.5-17.1 41.5-15.3 44 27.1-14.1 58.4-17.8 87-28 33.4-12 65.7-34.4 67.6-30.9-37 29.4-84.6 37.3-127 54-28.4 11.3-38.3 19.2-39.9 52.3 33.7-20.4 77.1-15 113.8-29.4L659 397c-68.8 47.2-149.4 39.2-171 62.3-5 5.5-17.9 61.5-15.2 65.1.5.7 11.2-8.3 14-9.7 47.7-24.9 122-27.8 171.7-55l35.7-17c-87 58.5-200.8 63.5-220.6 92.2"/></svg><b>peekserver</b>
           <span class="caret" data-icon="chevron-right" data-icon-size="12" aria-hidden="true"></span>
         </button>
         <div class="acct" id="acctMenu" role="menu" hidden>
           <button type="button" class="acct-item" id="acctAction" role="menuitem">logout</button>
+          <!-- 顶栏确认改菜单内两步-->
+          <button type="button" class="acct-item danger" id="acctConfirm" role="menuitem" hidden>confirm logout</button>
+          <button type="button" class="acct-item" id="acctCancel" role="menuitem" hidden>cancel</button>
         </div>
       </div>
       <div class="path" title="__SCOPE_ROOTS__"><b>__SCOPE_TITLE__</b></div>
@@ -1945,6 +1968,12 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
       <span class="p" aria-hidden="true">$</span>
       <span class="mode" id="cmdMode" hidden></span>
       <input id="q" placeholder="filter files…" autocomplete="off" aria-label="过滤文件名">
+      <!-- 命令栏 confirm 模式——短确认不再开弹层-->
+      <span id="cmdAsk" role="alert" aria-live="assertive" hidden></span>
+      <span id="cmdActs" hidden>
+        <button type="button" class="b q" id="confirmCancel">cancel</button>
+        <button type="button" class="b p" id="confirmOk">confirm</button>
+      </span>
       <span class="k" id="cmdHint"><b>↵</b> filter</span>
     </div>
 
@@ -1992,6 +2021,14 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
         <div class="chips" id="chips" hidden></div>
         <div class="list" id="content"></div>
         <div class="pluginview" id="pluginView" hidden>
+          <!-- 旧版浏览器数据导入提示从弹层改为插件 pane 内横幅-->
+          <div class="plugin-banner" id="pluginBanner" hidden>
+            <span id="pluginBannerText"></span>
+            <span class="sp">
+              <button type="button" class="b q" id="pluginImportLater" hidden>later</button>
+              <button type="button" class="b p" id="pluginImportOk" hidden>import</button>
+            </span>
+          </div>
           <iframe id="pluginFrame" title="plugin" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-downloads allow-popups"></iframe>
         </div>
         <div class="foot" id="pager"></div>
@@ -2019,6 +2056,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
           <input type="file" id="serveUpFiles" multiple hidden>
           <span class="uppct" id="serveUpStat" hidden></span>
           <div class="sp">
+            <button type="button" class="b" id="pasteBtn" title="粘贴到当前目录" hidden>paste</button>
             <button type="button" class="b" id="newFolderBtn" title="新建文件夹">new folder</button>
             <button type="button" class="b" id="newFileBtn" title="新建空文件">new file</button>
             <button type="button" class="b" id="uploadBtn" title="上传文件到当前目录">upload</button>
@@ -2026,7 +2064,6 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
             <button type="button" class="b" id="pathsBtn" title="复制选中项的绝对路径（换行分隔）" hidden>paths</button>
             <button type="button" class="b" id="copyBtn" title="复制选中" hidden>copy</button>
             <button type="button" class="b" id="cutBtn" title="剪切选中" hidden>cut</button>
-            <button type="button" class="b" id="pasteBtn" title="粘贴到当前目录" hidden>paste</button>
             <button type="button" class="b" id="renameBtn" title="重命名" hidden>rename</button>
             <button type="button" class="b" id="shareCurlBtn" title="复制 curl 命令" hidden>curl</button>
             <button type="button" class="b" id="zipDl" title="打包下载选中项（文件夹递归，跳过隐藏项）" hidden>download</button>
@@ -2069,6 +2106,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
         <div class="pvfoot">
           <span class="pvinfo" id="pvInfo" hidden></span>
           <div class="sp pvacts" id="pvActs" role="group" aria-label="预览操作" hidden>
+            <button type="button" class="pvi" id="lbCopy" title="copy text" aria-label="copy text" data-icon="copy" data-icon-size="16" hidden></button>
             <button type="button" class="pvi" id="lbEdit" title="edit" aria-label="edit" data-icon="edit" data-icon-size="16" hidden></button>
             <a class="pvi" id="lbDl" href="#" download title="download" aria-label="download" data-icon="download" data-icon-size="16"></a>
             <button type="button" class="pvi" id="lbPrev" title="previous" aria-label="previous" data-icon="chevron-left" data-icon-size="16"></button>
@@ -2175,92 +2213,8 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   </div>
 </aside>
 
-<div class="modal" id="closeOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>关闭预览服务？<button type="button" class="mx" data-close="closeOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">关闭后本链接立即失效，预览服务停止；文件本身不受影响，需要时可重新预览。</div>
-    <div class="mft"><button type="button" class="b q" data-close="closeOv">取消</button><button type="button" class="b danger" id="closeOk">确认关闭</button></div>
-  </div>
-</div>
-
-<!-- 分享接收方的退出/撤销确认；文案与动作由 allow_revoke 决定-->
-<div class="modal" id="shareCloseOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="shareCloseTitle">结束分享？</span><button type="button" class="mx" data-close="shareCloseOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd" id="shareCloseBody"></div>
-    <div class="mft"><button type="button" class="b q" data-close="shareCloseOv">cancel</button><button type="button" class="b danger" id="shareCloseOk">end</button></div>
-  </div>
-</div>
-
-<!-- 分享编辑历史（版本/恢复/删除）-->
-<!-- A1 旧浏览器数据（peek-plugin-storage）一次性导入；旧库保留不删-->
-<div class="modal" id="pluginImportOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>导入 v1 数据？<button type="button" class="mx" data-close="pluginImportOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">发现 <b id="pluginImportN">0</b> 条旧版浏览器数据，导入当前插件的服务端存储。</div>
-    <div class="mft"><button type="button" class="b q" id="pluginImportLater">later</button><button type="button" class="b p" id="pluginImportOk">import</button></div>
-  </div>
-</div>
-
-<!-- 确认按钮用 form 属性直接提交顶栏隐藏的 logout 表单（CSRF 随表单提交，不新增监听器）-->
-<div class="modal" id="logoutOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>退出登录？<button type="button" class="mx" data-close="logoutOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将结束 <b id="logoutWho">当前账号</b> 的会话并返回登录页。</div>
-    <div class="mft"><button type="button" class="b q" data-close="logoutOv">cancel</button><button type="submit" class="b p" id="logoutOk" form="logoutForm">logout</button></div>
-  </div>
-</div>
-
-<div class="modal" id="delOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="delTitle">移到回收站？</span><button type="button" class="mx" data-close="delOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd" id="delBody">将把选中的 <b id="delN">0</b> 项移到回收站。</div>
-    <div class="mft"><button type="button" class="b q" data-close="delOv">cancel</button><button type="button" class="b danger" id="delOk">confirm</button></div>
-  </div>
-</div>
-
-<div class="modal" id="emptyOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>empty trash?<button type="button" class="mx" data-close="emptyOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将永久删除 <b id="emptyN">0</b> 项<span id="emptyRoots"></span>，<b>不可恢复</b>。</div>
-    <div class="mft"><button type="button" class="b q" data-close="emptyOv">cancel</button><button type="button" class="b danger" id="emptyOk">empty</button></div>
-  </div>
-</div>
-
-<div class="modal" id="shareDelOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>revoke link?<button type="button" class="mx" data-close="shareDelOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将停用 <b id="shareDelName"></b> 的链接；已拿到链接的人也无法再访问。</div>
-    <div class="mft"><button type="button" class="b q" data-close="shareDelOv">cancel</button><button type="button" class="b danger" id="shareDelOk">revoke</button></div>
-  </div>
-</div>
-
-<div class="modal" id="shareRegenOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>regenerate link?<button type="button" class="mx" data-close="shareRegenOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将换一个新链接；<b>旧链接立即失效</b>，需要重新发送。到期时间不变。</div>
-    <div class="mft"><button type="button" class="b q" data-close="shareRegenOv">cancel</button><button type="button" class="b p" id="shareRegenOk">regenerate</button></div>
-  </div>
-</div>
-
-<div class="modal" id="shareCleanOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>clean links?<button type="button" class="mx" data-close="shareCleanOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将删除 <b id="shareCleanN">0</b> 条已停用/过期记录；链接变为 404，<b>文件不受影响</b>。</div>
-    <div class="mft"><button type="button" class="b q" data-close="shareCleanOv">cancel</button><button type="button" class="b danger" id="shareCleanOk">clean</button></div>
-  </div>
-</div>
-
-<!-- edited 归档的批量清理；删除 revision，不碰当前文件-->
-<div class="modal" id="editDelOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>delete revisions?<button type="button" class="mx" data-close="editDelOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将永久删除 <b id="editDelN">0</b> 个文件的全部编辑归档；<b>文件本身不受影响</b>。</div>
-    <div class="mft"><button type="button" class="b q" data-close="editDelOv">cancel</button><button type="button" class="b danger" id="editDelOk">delete</button></div>
-  </div>
-</div>
-
-<!-- 上传同名冲突——默认 rename；overwrite 会把旧文件移到回收站-->
+<!-- 上传同名冲突——默认 rename；overwrite 会把旧文件移到回收站。
+     唯一保留的确认类弹层——四选一 + 应用到全部是选择而不是 yes/no。-->
 <div class="modal" id="conflictOv">
   <div class="mbox">
     <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>同名文件已存在<button type="button" class="mx" data-close="conflictOv" aria-label="关闭" title="关闭">×</button></div>
@@ -2321,6 +2275,7 @@ window.DS_EDITED_COUNT=__EDITED_COUNT__;
 window.DS_SHARE_TTL=__SHARE_TTL__;
 window.DS_CSRF='__CSRF__';
 window.DS_EPOCH='__EPOCH__';
+window.DS_REV=__REV__;
 window.DS_WATCH_SIG='__WATCH_SIG__';
 window.DS_USER='__USERNAME__';
 (function(){
@@ -2330,6 +2285,7 @@ var BASE=window.DS_BASE||"",SERVICE=!!window.DS_SERVICE,SERVE_UPLOAD=!!window.DS
 var USB_VIEW=!!window.DS_USB_VIEW;
 var ADMIN_URL=window.DS_ADMIN_URL||"";
 var EPOCH=window.DS_EPOCH||"";   /* 0.41.1：索引代数；写请求带上，服务端重建后旧页面返回 409*/
+var SERVICE_REV=(window.DS_REV===null||window.DS_REV===undefined||isNaN(Number(window.DS_REV)))?null:Number(window.DS_REV);   /* 索引修订号*/
 var TRASH_COUNT=parseInt(window.DS_TRASH_COUNT||"0",10)||0,TRASH_TOTAL=TRASH_COUNT;
 var TRASH_MATCHED=0;   /* 服务端分页/搜索*/
 var TRASH_RETENTION=parseInt(window.DS_TRASH_RETENTION||"0",10)||0;
@@ -2338,6 +2294,9 @@ var TRASH_RETENTION_SRC=window.DS_TRASH_RETENTION_SRC||"default";
 /* 保留期只看「一段时间」，UI 提供四挡点击循环；config 仍可写任意 0-365*/
 var RET_STOPS=[0,30,180,365];
 var TRASH_VIEW=false,TRASH_ITEMS=[],CLIP=null;
+/* 触屏/无 hover 设备没有 Ctrl+V，需要常驻 paste 按钮；桌面仍可只用快捷键。*/
+var TOUCH_UI=!!(window.matchMedia&&window.matchMedia("(hover: none)").matches)||
+             (navigator.maxTouchPoints||0)>0;
 var SHARE_COUNT=parseInt(window.DS_SHARE_COUNT||"0",10)||0;
 var HOSTING_COUNT=parseInt(window.DS_HOSTING_COUNT||"0",10)||0;
 var HOSTING_CAP=parseInt(window.DS_HOSTING_CAP||"0",10)||0;
@@ -2688,7 +2647,7 @@ var LS={view:"ds-preview-mode",sort:"ds-preview-sort",theme:"peek-theme",size:"d
 var TYPES=[["","all"],["img","image"],["txt","text"],["html","html"],["video","video"],
   ["audio","audio"],["disk","disk"],["other","other"]];
 var SORT_DEFAULT={name:"asc",type:"asc",size:"desc",mtime:"desc"};
-var UP={busy:false,queue:[],idx:0,xhr:null,loaded:0,total:0,speed:0,lastT:0,lastB:0,timer:null,dir:"",strategy:null,oneStrategy:null,waiting:false,ok:0,skip:0,recv:false,folder:false,batch:false};
+var UP={busy:false,queue:[],idx:0,xhr:null,loaded:0,total:0,speed:0,lastT:0,lastB:0,timer:null,dir:"",strategy:null,oneStrategy:null,waiting:false,ok:0,skip:0,recv:false,folder:false,batch:false,note:""};
 var BATCH=null;   /* 文件夹整批预检后的冲突策略等待态*/
 var ZIP={busy:false};   /* 文件夹打包的 busy 状态（不确定动画，无百分比）*/
 /* 移动/复制的轻量操作态。busy 立即设置，visible 延迟 150ms 才显示，避免同盘快路径闪烁。*/
@@ -2905,6 +2864,7 @@ function openPlugin(id){
   if(PV_VIEW){if(!_pvCanLeave())return;closeLb(true);}
   TRASH_VIEW=false;SHARES_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;
   PLUGIN_VIEW=id;_pluginViewRemember(id);clearSelection();
+  _pluginBannerHide();                       /* 切插件先收起上一条导入横幅*/
   /* launch token 1h，长开页面/重开插件前先换新鲜 URL；失败则用旧 URL。*/
   var stale=!p.expires||(Date.now()/1000>(p.expires-120));
   if(stale){
@@ -2936,6 +2896,7 @@ function _leavePluginDom(){
   PLUGIN_VIEW="";
   _pluginViewRemember("");
   PLUGIN_BRIDGE.reset();
+  _pluginBannerHide();
   var fr=$("pluginFrame");if(fr){fr.removeAttribute("data-src");fr.src="about:blank";}
   var host=$("pluginView");if(host)host.hidden=true;
   _pluginChrome(false);
@@ -3006,6 +2967,10 @@ function _legacyRows(pid){
 }
 function _legacySeenKey(pid){return "peek-legacy-import:"+pid;}
 function _legacyLaterKey(pid){return "peek-legacy-import-later:"+pid;}
+/* 旧数据导入提示改为插件 pane 内横幅，不再开弹层*/
+function _pluginBannerHide(){
+  var b=$("pluginBanner");if(b)b.hidden=true;
+}
 function maybeOfferLegacyImport(pid){
   try{
     if(localStorage.getItem(_legacySeenKey(pid)))return;
@@ -3014,25 +2979,25 @@ function maybeOfferLegacyImport(pid){
   _legacyRows(pid).then(function(rows){
     if(!rows.length||PLUGIN_VIEW!==pid)return;
     IMPORT_PID=pid;IMPORT_ROWS=rows;
-    $("pluginImportN").textContent=String(rows.length);
+    var txt=$("pluginBannerText");
+    if(txt)txt.textContent="发现 "+rows.length+" 条旧版浏览器数据，导入当前插件的服务端存储。";
     $("pluginImportOk").textContent="import";
     $("pluginImportOk").hidden=false;
     $("pluginImportOk").disabled=false;
     $("pluginImportLater").hidden=false;
     $("pluginImportLater").disabled=false;
     IMPORT_PHASE="";
-    openModal("pluginImportOv");
+    var banner=$("pluginBanner");if(banner)banner.hidden=false;
   },function(){});
 }
 function _importBody(text){
-  var ov=$("pluginImportOv");
-  var body=ov&&ov.querySelector(".mbd");
-  if(body)body.textContent=text;
+  var txt=$("pluginBannerText");
+  if(txt)txt.textContent=text;
 }
 function pluginImportClick(){
   if(IMPORT_BUSY)return;
   if(IMPORT_PHASE==="done"||IMPORT_PHASE==="fail"){
-    closeModal("pluginImportOv");return;
+    _pluginBannerHide();return;
   }
   runLegacyImport();
 }
@@ -3040,7 +3005,7 @@ function pluginImportLater(){
   if(IMPORT_PID){
     try{sessionStorage.setItem(_legacyLaterKey(IMPORT_PID),"1");}catch(e){}
   }
-  closeModal("pluginImportOv");
+  _pluginBannerHide();
 }
 function runLegacyImport(){
   if(IMPORT_BUSY||!IMPORT_PID)return;
@@ -3086,7 +3051,7 @@ function render(){
   /* filters 的 clear 只服务搜索词——类型用 TYPE 的 all 行重置。
      只在 q 非空时出现；放在眼睛左侧，出现/消失时眼睛固定在右端不横跳。*/
   var qEl=$("q");
-  if(qEl&&!CMD)qEl.placeholder=TRASH_VIEW?"search trash…":"filter files…";   /**/
+  if(qEl&&!CMD&&!CONFIRM)qEl.placeholder=TRASH_VIEW?"search trash…":"filter files…";   /**/
   $("clearFilters").hidden=!state.filters.q;
   _pvChrome();
   if(PLUGIN_VIEW){renderSidebar();renderPluginView();return;}
@@ -3130,6 +3095,7 @@ var ICONS={
   "chevron-right":'<path d="M9 5l7 7-7 7"/>',
   close:'<path d="M6 6l12 12M18 6L6 18"/>',
   external:'<path d="M14 4h6v6M20 4l-8 8"/><path d="M20 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4"/>',
+  copy:'<rect x="8" y="9" width="11" height="11" rx="2"/><path d="M16 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/><path d="M11 13h5M13.5 13v4"/>',
   download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   folder:'<path d="M3 7a2 2 0 0 1 2-2h3.7l1.8 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
   img:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4.5 17l4.5-4.5 3.5 3.5 3-3 4.5 4.5"/>',
@@ -3171,8 +3137,8 @@ function frow(label,on,count,attrs){
   b.appendChild(lb);b.appendChild(el("span","n",String(count)));
   return b;
 }
-/* SYSTEM 行沿用 DIR 的 caret 槽与缩进；叶子显示暗点，shares 可展开 edited。*/
-var SYS_ICON={trash:"wastebasket",shares:"link",edited:"edited",hosting:"hosting",plugin:"plugins"};
+/* SYSTEM 行沿用 DIR 的 caret 槽与缩进；叶子显示暗点，shares 可展开 edited。
+   不再加 16px 系统图标，只保留与 DIR 叶子一致的 3px 暗点。*/
 function sysRow(label,on,count,attrs,opts){
   var o=opts||{},kids=!!o.kids,open=!!o.open;
   var row=frow(label,on,count,attrs);
@@ -3184,12 +3150,6 @@ function sysRow(label,on,count,attrs,opts){
   }
   row.insertBefore(car,row.firstChild);
   row.classList.add("sys");
-  var icn=SYS_ICON[attrs.f];
-  if(icn){
-    var si=el("span","sico");
-    si.innerHTML=svgIcon(icn,16);
-    row.insertBefore(si,row.querySelector(".lb2"));
-  }
   row.style.paddingLeft=(9+(o.depth||0)*14)+"px";
   return row;
 }
@@ -3686,6 +3646,8 @@ function _topWriteGuard(top){
     b.disabled=!!top;b.title=top?"select a root in DIR":titles[id];});
 }
 function renderActionBar(){
+  /* 选择/视图/目录变化即让确认失效；5s 轮询的同签名 render 不取消。*/
+  if(CONFIRM&&CONFIRM.sig!==confirmSig())cancelConfirm();
   var nf=nKeys(state.selected),nd=nKeys(state.selectedDirs),n=nf+nd;
   var topMulti=!!(SERVICE&&!state.filters.dir&&ROOTS.length>1);
   $("selN").textContent="["+n+"]";
@@ -3791,10 +3753,14 @@ function renderActionBar(){
   if(UP.busy){$("upCancel").hidden=false;return;}
   $("selBox").hidden=false;      /* 预览不替换列表，底栏继续显示选中操作*/
   $("clearSel").hidden=false;$("clearSel").disabled=!n;
-  if(CLIP){
+  var sysPaste=!!(SERVICE&&!SHARE_VIEW&&!RECV_VIEW&&!HOST_VIEW&&!TRASH_VIEW&&
+                  !SHARES_VIEW&&!EDITED_VIEW&&!HOSTING_VIEW&&!PLUGIN_VIEW&&
+                  _pasteDirWritable()&&(TOUCH_UI||_canReadClipboard()));
+  if(CLIP||sysPaste){
     $("pasteBtn").hidden=false;
-    $("pasteBtn").disabled=topMulti||!fsTarget();
-    $("pasteBtn").title=topMulti?"select a root in DIR":"粘贴到当前目录";
+    $("pasteBtn").disabled=topMulti||!fsTarget()||UP.busy;
+    $("pasteBtn").title=topMulti?"select a root in DIR":
+      (CLIP?"粘贴内部剪贴板到当前目录":"粘贴系统剪贴板中的图片/文件");
   }
   if(n===0){
     $("newFolderBtn").hidden=false;$("newFileBtn").hidden=false;$("uploadBtn").hidden=false;
@@ -3873,13 +3839,13 @@ function upShow(){
   clearInterval(UP.timer);UP.timer=setInterval(upPaint,200);renderActionBar();
 }
 function upReset(){
-  clearInterval(UP.timer);UP.timer=null;UP.recv=false;UP.folder=false;UP.batch=false;
+  clearInterval(UP.timer);UP.timer=null;UP.recv=false;UP.folder=false;UP.batch=false;UP.note="";
   $("selBox").hidden=false;$("upBox").hidden=true;$("upCancel").hidden=true;
   $("upFill").style.width="0%";$("upPct").textContent="0%";$("upSpd").textContent="";
   $("upName").textContent="";$("upCnt").textContent="";
 }
 function upFail(msg){
-  UP.busy=false;UP.xhr=null;UP.folder=false;UP.batch=false;clearInterval(UP.timer);UP.timer=null;
+  UP.busy=false;UP.xhr=null;UP.folder=false;UP.batch=false;UP.note="";clearInterval(UP.timer);UP.timer=null;
   $("upBox").classList.add("err");$("upName").textContent=msg;
   $("upPct").textContent="";$("upSpd").textContent="";$("upCnt").textContent="";
   $("upCancel").hidden=true;toast(msg);renderActionBar();
@@ -3977,38 +3943,83 @@ function upStart(files,opts){
   if(!list.length)return;
   UP.busy=true;UP.recv=recv;UP.queue=list;UP.idx=0;UP.dir=target||"";UP.loaded=0;UP.total=0;UP.speed=0;
   UP.lastT=Date.now();UP.lastB=0;UP.strategy=null;UP.oneStrategy=null;
-  UP.waiting=false;UP.ok=0;UP.skip=0;UP.folder=false;UP.batch=false;upShow();upNext();
+  UP.waiting=false;UP.ok=0;UP.skip=0;UP.folder=false;UP.batch=false;
+  UP.note=(opts&&opts.note)||"";upShow();upNext();
 }
-/* USB 页支持剪贴板粘贴文件/截图（不拦截输入框内的文本粘贴）。*/
-function _usbPastedName(file, n){
-  var ext=(file.type||"").split("/")[1]||"bin";
-  if(ext==="jpeg")ext="jpg";
+/* 系统剪贴板文件/图片统一上传（run + USB；原  仅 USB）。
+   内部 copy/cut 的 CLIP 不在这里处理，见 pasteClip()。*/
+function _pastedName(file, n){
+  var mime=String((file&&file.type)||"").toLowerCase();
+  var m=/^image\/(png|jpe?g|gif|webp|bmp|svg\+xml)$/.exec(mime);
+  var ext=m?m[1].replace("jpeg","jpg").replace("svg+xml","svg"):"bin";
+  if(mime==="application/pdf")ext="pdf";
   var d=new Date(),p=function(v){return String(v).padStart(2,"0");};
   return "pasted-"+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+
     p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+"-"+n+"."+ext;
 }
-document.addEventListener("paste",function(e){
-  if(!USB_VIEW||!SERVICE||SHARE_VIEW||RECV_VIEW||!e.clipboardData)return;
-  var t=e.target;
-  if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;
-  var items=e.clipboardData.items||[],files=[];
+function _clipboardFiles(dt){
+  var out=[],items=(dt&&dt.items)||[];
   for(var i=0;i<items.length;i++){
     if(items[i].kind!=="file")continue;
-    var f=items[i].getAsFile();if(!f)continue;
-    if(!f.name)f=new File([f],_usbPastedName(f,i+1),{type:f.type||"application/octet-stream"});
-    files.push(f);
+    var f=items[i].getAsFile();if(f)out.push(f);
   }
-  if(!files.length)return;
+  if(!out.length&&dt&&dt.files)out=Array.prototype.slice.call(dt.files);
+  return out;
+}
+/* 纯文本剪贴板自动落成 Markdown 文件；复用 /upload 的冲突/只读/容量校验。*/
+function _pastedMdName(){
+  var d=new Date(),p=function(v){return String(v).padStart(2,"0");};
+  return "pasted-"+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+
+    p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+".md";
+}
+function _savePastedText(text){
+  if(MOV.busy||UP.busy){toast("正在上传/移动，稍后再粘贴");return;}
+  if(!fsTarget()){toast("请先进入某个目录");return;}
+  if(!_pasteDirWritable()){toast("当前目录不可写");return;}
+  text=String(text||"");
+  if(!text.trim()){toast("剪贴板没有文本");return;}
+  var name=_pastedMdName();
+  var blob=new Blob([text],{type:"text/markdown;charset=utf-8"});
+  if(blob.size>2*1024*1024){toast("文本超过 2 MiB，未保存");return;}
+  upStart([new File([blob],name,{type:"text/markdown;charset=utf-8"})],
+          {note:"saved "+name});
+}
+document.addEventListener("paste",function(e){
+  if(!(SERVICE&&!SHARE_VIEW&&!RECV_VIEW&&!HOST_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&
+       !EDITED_VIEW&&!HOSTING_VIEW&&!PLUGIN_VIEW))return;
+  var t=e.target;
+  if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;
+  var files=_clipboardFiles(e.clipboardData);
+  if(!files.length){
+    var text=(e.clipboardData&&e.clipboardData.getData)?
+      e.clipboardData.getData("text/plain"):"";
+    if(text&&text.trim()){
+      e.preventDefault();
+      _savePastedText(text);
+    }
+    return;
+  }
+  if(!fsTarget())return;
   e.preventDefault();
   if(UP.busy){toast("正在上传，稍后再粘贴");return;}
+  files=files.map(function(f,i){
+    return f.name?f:new File([f],_pastedName(f,i+1),{type:f.type||"application/octet-stream"});
+  });
   upStart(files,{});
   toast("已粘贴 "+files.length+" 个文件");
 });
+function noteRev(j){
+  /* 上传响应带服务端当前 rev；只前进不后退。*/
+  if(!j||j.rev===undefined||j.rev===null)return;
+  var rv=Number(j.rev);
+  if(isNaN(rv))return;
+  if(SERVICE_REV===null||rv>SERVICE_REV)SERVICE_REV=rv;
+}
 function upNext(){
   if(UP.idx>=UP.queue.length){
-    var folder=UP.folder,okN=UP.ok,skipN=UP.skip;
+    var folder=UP.folder,okN=UP.ok,skipN=UP.skip,note=UP.note;
     UP.busy=false;UP.xhr=null;upReset();renderActionBar();
-    var msg="已上传 "+okN+" 个文件"+(skipN?"，跳过 "+skipN+" 个":"");
+    var msg=(note&&okN)?note:("已上传 "+okN+" 个文件"+(skipN?"，跳过 "+skipN+" 个":""));
     toast(msg);
     if(folder)rescan(true,true);       /* 嵌套文件不在当前层，整目录重拉*/
     return;
@@ -4036,6 +4047,7 @@ function upNext(){
     if(UP.xhr!==xhr)return;
     var j=null;try{j=JSON.parse(xhr.responseText||"{}");}catch(e){j=null;}
     if(xhr.status>=200&&xhr.status<300&&j&&j.success){
+      noteRev(j);
       if(UP.recv){
         var t=recvType(j.name);
         F.push({k:"r"+(++RECV_SEQ),n:j.name,s:j.size,t:t,mt:Date.now()/1000,dl:1});
@@ -4274,7 +4286,19 @@ function zipDownload(){
     }
     if(!j.files&&!j.dirs){zipHide();toast("没有可下载的文件");return;}
     var msg=j.files+" 个文件"+(j.bytes?"，约 "+fmt(j.bytes):"");
-    if(j.warn&&!confirm("将打包 "+msg+"，可能需要较长时间。继续？")){zipHide();return;}
+    if(j.warn){
+      /* 计划过大改命令栏确认；取消回 zipHide，确认才真正打包*/
+      startConfirm({mode:"zip:",text:"将打包 "+msg+"，可能需要较长时间。继续？",
+        danger:false,ok:"zip",trigger:$("zipDl"),
+        onOk:function(){
+          zipShow("正在打包 "+j.files+" 个文件…");
+          if(!zipSubmit(ks,ds,j.plan)){zipHide();return true;}
+          setTimeout(zipHide,600);   /* 服务端已缓存路径，响应头立即到；浏览器下载界面接管*/
+          return true;
+        },
+        onCancel:zipHide});
+      return;
+    }
     zipShow("正在打包 "+j.files+" 个文件…");
     if(!zipSubmit(ks,ds,j.plan)){zipHide();return;}
     setTimeout(zipHide,600);   /* 服务端已缓存路径，响应头立即到；浏览器下载界面接管*/
@@ -4287,6 +4311,70 @@ function zipDownload(){
    安全：所有节点 createElement/textContent；URL 只允许 http(s)/mailto/相对路径，
    javascript:/data:/协议相对一律丢弃；相对图片按 `rb`（raw 基址）解析。*/
 var MD_MAX=1024*1024;
+
+/* Markdown 内联解析的 O(n²) 收敛。不可信 md 可含大量未闭合 `[`/
+   反引号，旧实现每个 `[` 都向段尾重扫配对 `]`、每个反引号都重数 run，1 MiB 级可
+   卡死预览标签页。这里两层处理：
+   ① `_mdBracketIndex`/`_mdBacktickIndex` 每段内联文本只预扫描一次，`_mdLinkAt`/
+      `_mdRefAt`/行内代码改查表 O(1)；索引只加速，输出与旧逐字符扫描逐字节一致。
+   ② `_mdSpend` 是兜底工作量预算：其余扫描（链接目标括号、强调、自动链接、引用
+      标签归一化）仍可能按段长重复，累计扫描字符超预算即抛 mdOver；`_lbRender`
+      捕获后降级为 textContent 纯文本并 toast，绝不执行 HTML。*/
+var _MD_WORK=0,_MD_BUDGET=4000000;
+function _mdSpend(n){
+  _MD_WORK+=n;
+  if(_MD_WORK>_MD_BUDGET){
+    var err=new Error("markdown work budget exceeded");
+    err.mdOver=true;throw err;
+  }
+}
+function _mdFind(text,needle,from){       /* indexOf + 计费：扫描工作量进预算*/
+  var p=text.indexOf(needle,from);
+  _mdSpend(p<0?text.length-from:p-from+needle.length);
+  return p;
+}
+/* `[`→`]` 配对表：m[i] 存匹配 `]` 的下标+1（0=未闭合）。语义与旧扫描一致：
+   `\` 跳过下一个字符，方括号按深度配对（栈的 LIFO 结果即从该 `[` 起深度归零处）。*/
+function _mdBracketIndex(text){
+  var n=text.length,m=new Int32Array(n),st=[],j;
+  for(j=0;j<n;j++){
+    var c=text.charAt(j);
+    if(c==="\\"){j++;continue;}
+    if(c==="[")st.push(j);
+    else if(c==="]"&&st.length)m[st.pop()]=j+1;
+  }
+  return m;
+}
+/* 反引号 run 索引：起点/长度 + 区间最大值的段树，用来 O(log R) 查“之后第一个长度
+   ≥ n 的 run”。旧实现用 indexOf(n 个反引号) 从每个反引号位置重扫，是全函数热点。*/
+function _mdBacktickIndex(text){
+  var n=text.length,st=[],ln=[],i=0,j;
+  while(i<n){
+    i=text.indexOf("`",i);
+    if(i<0)break;
+    j=i+1;
+    while(j<n&&text.charAt(j)==="`")j++;
+    st.push(i);ln.push(j-i);i=j;
+  }
+  var R=st.length,sz=1,k;
+  while(sz<R)sz<<=1;
+  var tree=new Int32Array(sz*2);
+  for(k=0;k<R;k++)tree[sz+k]=ln[k];
+  for(k=sz-1;k>0;k--)tree[k]=tree[k*2]>tree[k*2+1]?tree[k*2]:tree[k*2+1];
+  var suf=new Int32Array(R+1);            /* suf[k]=k..R-1 的最大 run 长度，快速判无解*/
+  for(k=R-1;k>=0;k--)suf[k]=ln[k]>suf[k+1]?ln[k]:suf[k+1];
+  return {st:st,ln:ln,R:R,sz:sz,tree:tree,suf:suf};
+}
+function _mdRunSearch(b,node,nl,nr,ql,thr){
+  if(nr<=ql||b.tree[node]<thr)return -1;
+  if(nr-nl===1)return nl<b.R?nl:-1;
+  var mid=(nl+nr)>>1,p=_mdRunSearch(b,node*2,nl,mid,ql,thr);
+  return p>=0?p:_mdRunSearch(b,node*2+1,mid,nr,ql,thr);
+}
+function _mdNextRun(b,ql,thr){
+  if(ql>=b.R||b.suf[ql]<thr)return -1;
+  return _mdRunSearch(b,1,0,b.sz,ql,thr);
+}
 function _mdDecode(s){
   return String(s==null?"":s)
     .replace(/&(amp|lt|gt|quot||nbsp);/g,function(m,k){
@@ -4309,17 +4397,13 @@ function _mdUrl(raw,base){
   try{var a=document.createElement("a");a.href=base+u;return a.getAttribute("href");}
   catch(e){return null;}
 }
-function _mdLinkAt(text,i){
+function _mdLinkAt(text,i,ix){
   if(text.charAt(i)!=="[")return null;
-  var depth=0,j=i;
-  for(;j<text.length;j++){
-    var c=text.charAt(j);
-    if(c==="\\"){j++;continue;}
-    if(c==="[")depth++;
-    else if(c==="]"){depth--;if(depth===0)break;}
-  }
-  if(j>=text.length||text.charAt(j+1)!=="(")return null;
-  var k=j+2,depth2=0,end=-1,quote="";
+  /* 配对 `]` 直接查预扫描表，不再从 i 扫到段尾（未闭合 `[` 时旧版 O(n²)）。*/
+  var j=(ix&&ix.br?ix.br[i]:0)-1;
+  if(j<0)return null;
+  if(text.charAt(j+1)!=="(")return null;
+  var from=j+2,k=from,depth2=0,end=-1,quote="";
   for(;k<text.length;k++){
     var ch=text.charAt(k);
     if(ch==="\\"){k++;continue;}
@@ -4328,34 +4412,33 @@ function _mdLinkAt(text,i){
     if(ch==="(")depth2++;
     else if(ch===")"){if(depth2===0){end=k;break;}depth2--;}
   }
+  _mdSpend(k-from);                       /* 链接目标的括号扫描仍可能很长，计费*/
   if(end<0)return null;
-  var inner=text.slice(j+2,end).trim(),url=inner,title=null;
+  var inner=text.slice(from,end).trim(),url=inner,title=null;
   var m=inner.match(/^(\S+)(?:\s+["'](.*)["'])?$/);
   if(m){url=m[1];title=m[2]||null;}
   return {label:text.slice(i+1,j),url:url,title:title,end:end+1};
 }
 
 /* Markdown P1/P2——脚注、引用式链接、语言角标、轻量高亮。全部 DOM/textContent。*/
-var _MD_REFS={},_MD_FOOT={},_MD_FOOT_ORDER=[];
+var _MD_REFS={},_MD_REFS_ANY=false,_MD_FOOT={},_MD_FOOT_ORDER=[];
 function _mdKey(s){return String(s==null?"":s).trim().toLowerCase().replace(/\s+/g," ");}
 function _mdFootNum(key){
   var f=_MD_FOOT[key];if(!f)return 0;
   if(!f.num){f.num=_MD_FOOT_ORDER.length+1;_MD_FOOT_ORDER.push(key);}
   return f.num;
 }
-function _mdRefAt(text,i){
+function _mdRefAt(text,i,ix){
   if(text.charAt(i)!=="[")return null;
-  var j=i,depth=0;
-  for(;j<text.length;j++){
-    var c=text.charAt(j);
-    if(c==="\\"){j++;continue;}
-    if(c==="[")depth++;
-    else if(c==="]"){depth--;if(depth===0)break;}
-  }
-  if(j>=text.length)return null;
+  /* 全文没有任何引用定义时直接失败——否则每个已闭合 `[` 都要对大段 label
+     做 trim/lowercase 归一化，平衡嵌套方括号会再次 O(n²)。*/
+  if(!_MD_REFS_ANY)return null;
+  var j=(ix&&ix.br?ix.br[i]:0)-1;
+  if(j<0)return null;
   var label=text.slice(i+1,j),key=_mdKey(label),end=j+1,ref=null;
+  _mdSpend(j-i+1);                        /* label 归一化按步计费*/
   if(text.charAt(end)==="["){
-    var close=text.indexOf("]",end+1);
+    var close=_mdFind(text,"]",end+1);
     if(close<0)return null;
     var id=_mdKey(text.slice(end+1,close))||key;
     ref=_MD_REFS[id];end=close+1;
@@ -4382,7 +4465,7 @@ function _mdPrepare(lines){
     var rm=line.match(/^ {0,3}\[([^\]^][^\]]*)\]:\s*(\S+)(?:\s+["'(](.*)["')])?\s*$/);
     if(rm){
       var rk=_mdKey(rm[1]);
-      if(rk&&!_MD_REFS[rk])_MD_REFS[rk]={url:rm[2],title:rm[3]||null};
+      if(rk&&!_MD_REFS[rk]){_MD_REFS[rk]={url:rm[2],title:rm[3]||null};_MD_REFS_ANY=true;}
       out.push("");continue;
     }
     out.push(line);
@@ -4480,15 +4563,34 @@ function _mdAppendFootnotes(root,base){
 }
 
 function _mdInline(text,base){
-  var frag=document.createDocumentFragment(),buf="",i=0;
+  var frag=document.createDocumentFragment(),buf="",i=0,ix=null,btRun=-1,spent=0;
   function flush(){if(buf){frag.appendChild(document.createTextNode(_mdDecode(buf)));buf="";}}
+  /* 按需建索引（纯文本段落不分配）；同一段内所有查表共用一份。
+     没有 `]` 时任何 `[` 都不可能配对，跳过配对表（1 MiB 全是 `[` 的恶意文本省 4 MB/一次扫描）。*/
+  function mdIx(){
+    if(!ix){
+      ix={br:null,bt:null};
+      if(text.indexOf("[")>=0&&text.indexOf("]")>=0)ix.br=_mdBracketIndex(text);
+      if(text.indexOf("`")>=0)ix.bt=_mdBacktickIndex(text);
+    }
+    return ix;
+  }
+  function btRunAt(pos){                  /* pos 单调递增 → 游标只前进，总计 O(run 数)*/
+    var b=ix.bt;
+    while(btRun+1<b.R&&b.st[btRun+1]<=pos)btRun++;
+    if(btRun>=0&&pos<b.st[btRun]+b.ln[btRun])return btRun;
+    return -1;
+  }
   while(i<text.length){
+    /* 预算兜底（本地累计，每 1024 步同步一次，避免每字符写全局/函数调用开销）。*/
+    spent++;
+    if((spent&1023)===0){_mdSpend(spent);spent=0;}
     var c=text.charAt(i);
     if(c==="\\"&&i+1<text.length&&/[\\`*_{}\[\]()#+\-.!>~|]/.test(text.charAt(i+1))){
       buf+=text.charAt(i+1);i+=2;continue;
     }
     if(c==="["&&text.charAt(i+1)==="^"){
-      var fend=text.indexOf("]",i+2);
+      var fend=_mdFind(text,"]",i+2);
       if(fend>i+2){
         var fkey=_mdKey(text.slice(i+2,fend));
         if(_MD_FOOT[fkey]){
@@ -4502,16 +4604,21 @@ function _mdInline(text,base){
       }
     }
     if(c==="`"){
-      var n=1;while(text.charAt(i+n)==="`")n++;
-      var close=text.indexOf(new Array(n+1).join("`"),i+n);
-      if(close>=0){
+      mdIx();
+      var btr=btRunAt(i);
+      if(btr<0){buf+=c;i++;continue;}
+      var bt=ix.bt,n=bt.ln[btr]-(i-bt.st[btr]);
+      var btNext=_mdNextRun(bt,btr+1,n);  /* 旧版每个反引号都 indexOf 重扫*/
+      if(btNext>=0){
+        var btClose=bt.st[btNext];
         flush();var code=document.createElement("code");
-        code.textContent=_mdDecode(text.slice(i+n,close).replace(/\n/g," "));
-        frag.appendChild(code);i=close+n;continue;
+        code.textContent=_mdDecode(text.slice(i+n,btClose).replace(/\n/g," "));
+        frag.appendChild(code);i=btClose+n;continue;
       }
     }
     if(c==="!"&&text.charAt(i+1)==="["){
-      var pic=_mdLinkAt(text,i+1);if(!pic)pic=_mdRefAt(text,i+1);
+      mdIx();
+      var pic=_mdLinkAt(text,i+1,ix);if(!pic)pic=_mdRefAt(text,i+1,ix);
       if(pic){
         flush();var pu=_mdUrl(pic.url,base);
         if(pu){
@@ -4525,7 +4632,8 @@ function _mdInline(text,base){
       }
     }
     if(c==="["){
-      var lk=_mdLinkAt(text,i);if(!lk)lk=_mdRefAt(text,i);
+      mdIx();
+      var lk=_mdLinkAt(text,i,ix);if(!lk)lk=_mdRefAt(text,i,ix);
       if(lk){
         flush();var href=_mdUrl(lk.url,base);
         if(href){
@@ -4537,7 +4645,7 @@ function _mdInline(text,base){
       }
     }
     if(c==="<"){
-      var gt=text.indexOf(">",i+1);
+      var gt=_mdFind(text,">",i+1);
       if(gt>i){
         var inner=text.slice(i+1,gt);
         if(/^(https?:\/\/|mailto:)/i.test(inner)){
@@ -4552,8 +4660,8 @@ function _mdInline(text,base){
       if(c==="~"){
         if(text.charAt(i+1)!=="~"){buf+=c;i++;continue;}mark="~~";
       }else if(text.charAt(i+1)===c){mark=c+c;}
-      var close2=text.indexOf(mark,i+mark.length);
-      while(close2>=0&&text.charAt(close2-1)==="\\")close2=text.indexOf(mark,close2+mark.length);
+      var close2=_mdFind(text,mark,i+mark.length);
+      while(close2>=0&&text.charAt(close2-1)==="\\")close2=_mdFind(text,mark,close2+mark.length);
       if(close2>i+mark.length){
         flush();var e=document.createElement(mark==="~~"?"del":(mark.length===2?"strong":"em"));
         e.appendChild(_mdInline(text.slice(i+mark.length,close2),base));frag.appendChild(e);
@@ -4570,6 +4678,7 @@ function _mdInline(text,base){
     }
     buf+=c;i++;
   }
+  if(spent)_mdSpend(spent);
   flush();return frag;
 }
 function _mdSplitRow(line){
@@ -4733,8 +4842,12 @@ function _mdBlocks(lines,start,end,parent,base){
   }
 }
 function mdRender(src,base){
-  var lines=String(src==null?"":src).replace(/\r\n?/g,"\n").split("\n");
-  _MD_REFS={};_MD_FOOT={};_MD_FOOT_ORDER=[];
+  var s=String(src==null?"":src),
+      lines=s.replace(/\r\n?/g,"\n").split("\n");
+  /* 预算与文档大小成正比（下限保护小文档），把最坏工作量收敛到 O(n)；
+     超限抛 mdOver → _lbRender 降级纯文本。正常 md 不会触达（见  自测）。*/
+  _MD_WORK=0;_MD_BUDGET=Math.max(4000000,s.length*8);
+  _MD_REFS={};_MD_REFS_ANY=false;_MD_FOOT={};_MD_FOOT_ORDER=[];
   lines=_mdPrepare(lines);
   var root=document.createElement("div");root.className="md";
   _mdBlocks(lines,0,lines.length,root,base||"");
@@ -4864,9 +4977,30 @@ function _lbEditBtn(on,label){
   b.setAttribute("aria-label",label);b.title=label;
   b.setAttribute("aria-pressed",on?"true":"false");
 }
+/* 文本预览复制整份源文本（不复制文件、不复制渲染后的 md/reflow）。*/
+function _syncLbCopy(x){
+  var b=$("lbCopy");if(!b)return;
+  var isText=!!(x&&x.t==="txt"&&!LBED.on);
+  b.hidden=!isText;
+  if(!isText)return;
+  var ready=LBED.key===x.k&&typeof LBED.orig==="string";
+  b.disabled=!ready;
+  b.title=ready?"copy text":"copy text (loading)";
+  b.setAttribute("aria-label",b.title);
+}
+function copyLbText(){
+  var x=_lbX();
+  if(!PV_VIEW||!x||x.t!=="txt"||LBED.on||LBED.key!==x.k)return;
+  var text=LBED.orig||"";
+  _copyText(text,function(){toast("copied "+text.length+" chars");},
+            function(){toast("失败：无法复制文本");});
+}
 function _lbResetEdit(){LBED={on:false,dirty:false,orig:"",buf:"",saving:false,key:null};}
 function openLb(k,trigger){
   endCmd();                                  /* 进入预览即取消未提交的命令*/
+  /* 编辑缓冲保护——编辑未保存时点另一个文件不静默丢弃 textarea 缓冲；
+     同文件重开（LBED.key===k）与非编辑态不拦。*/
+  if(PV_VIEW&&LBED.on&&LBED.dirty&&LBED.key&&LBED.key!==k){toast("先保存或退出编辑");return;}
   var _dlx=byKey(k);
   /* 服务模式 html/svg 点击进灯箱默认沙箱渲染；disk/其它下载专用仍直接下载。*/
   if(_dlx&&_dlx.dl&&!_dlx.tx){location.href=_dlx.d||_dlx.u;return;}
@@ -5191,7 +5325,10 @@ function _lbRender(x,text){
       _mdWireTasks(x,root,text);
       _syncReflowBtn(x);_syncLinesBtn(x);
       return;
-    }catch(e){}
+    }catch(e){
+      /* 畸形 md 触发工作量预算时，降级为纯文本（textContent）并提示。*/
+      if(e&&e.mdOver)toast("文档过大，已按纯文本显示");
+    }
   }
   var shown=(!LINES&&_lbReflowable(x)&&_lbReflowOn(x))?_reflowText(text):text;
   if(LINES&&_lbLineable(x)&&shown.split("\n").length>LINES_MAX){
@@ -5208,20 +5345,23 @@ function _lbText(x){
   var body=$("pvBody"),ed=$("lbEdit"),gen=++_lbGen;
   if((x.s||0)>2097152){
     body.appendChild(el("pre","txt","文件较大（"+fmt(x.s)+"），行内不加载，请下载查看。"));
-    ed.hidden=true;return;
+    ed.hidden=true;$("lbCopy").hidden=true;return;
   }
   var pre=el("pre","txt","加载中…");body.appendChild(pre);
   fetch(x.u).then(function(r){return r.arrayBuffer();}).then(function(buf){
     if(gen!==_lbGen)return;                 /* 已切到别的文件：丢弃过期响应*/
     var t;
     try{t=new TextDecoder("utf-8",{fatal:true}).decode(buf);}
-    catch(e){pre.textContent="该文件不是 UTF-8，无法行内预览/编辑，请下载查看。";ed.hidden=true;return;}
+    catch(e){pre.textContent="该文件不是 UTF-8，无法行内预览/编辑，请下载查看。";ed.hidden=true;
+      $("lbCopy").hidden=true;return;}
     LBED.key=x.k;LBED.orig=t;LBED.buf=t;LBED.dirty=false;
     _lbRender(x,t);
+    _syncLbCopy(x);
     if(_lbEditable(x)){ed.hidden=false;ed.disabled=false;}
   }).catch(function(){
     if(gen!==_lbGen)return;
     pre.textContent="读取失败，请下载查看。";ed.hidden=true;
+    $("lbCopy").hidden=true;
   });
 }
 function _lbEditor(x){
@@ -5249,6 +5389,7 @@ function _lbEditor(x){
   });
   wrap.appendChild(ta);body.appendChild(wrap);
   LBED.on=true;
+  $("lbCopy").hidden=true;
   $("pv").classList.add("editing");         /* 状态类保留，整框 outline 已移除*/
   $("pvhMode").hidden=false;                /* 模式由 editing 标签表达*/
   $("pvhDirty").hidden=true;                /* 干净编辑不显示 **/
@@ -5282,6 +5423,7 @@ function _lbPreview(){
   renderActionBar();
   if(x&&x.pv){showLb();return;}             /* 保存后回沙箱渲染*/
   _lbRender(x,LBED.buf||"");
+  _syncLbCopy(x);
 }
 function _lbFetchSourceForEdit(x){
   var eb=$("lbEdit"),gen=_lbGen;
@@ -5367,6 +5509,7 @@ function showLb(){
   var x=lbSet[lbIdx],body=$("pvBody");body.innerHTML="";
   _lbGen++;                                  /* 作废上一文件的异步文本读取*/
   _lbResetEdit();
+  $("lbCopy").hidden=true;
   $("lbCap").textContent=x.n;$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
   _syncLbRename();                          /* 可写根显示点击改名入口*/
   $("lbDl").href=x.d;$("lbDl").setAttribute("download",x.n);
@@ -5459,6 +5602,7 @@ function showLb(){
   var meta=$("lbMeta");
   meta.textContent=typeName(x.t)+((x.tx&&!x.pv)?" · 源码":"")+" · "+fmt(x.s)+" · "+fmtTime(x.mt);
   meta.title=x.p?disp(x.p):"";
+  _syncLbCopy(x);
   renderActionBar();
 }
 function closeLb(skipFocus){
@@ -5467,7 +5611,7 @@ function closeLb(skipFocus){
   PV_VIEW=false;
   _pvFullSet(false);                        /* 退出预览自动退全屏*/
   $("pv").classList.remove("editing");
-  $("pvBody").innerHTML="";$("lbEdit").hidden=true;
+  $("pvBody").innerHTML="";$("lbEdit").hidden=true;$("lbCopy").hidden=true;
   $("lbReflow").hidden=true;$("lbLines").hidden=true;
   $("lbNet").hidden=true;
   $("lbHosting").hidden=true;
@@ -5507,6 +5651,7 @@ function _utilHideIfClosed(){
   var mn=document.querySelector(".mn");if(mn)mn.classList.remove("util-mode");
 }
 function openModal(id,trigger){
+  if(CONFIRM)cancelConfirm();                 /* 打开其它 modal 时先收确认*/
   if(id==="shareOv"||id==="hostingOv"||id==="shareHistoryOv")_utilShow(id);
   _rememberFocus(trigger);$(id).classList.add("open");
   var f=$(id).querySelector(".danger,.x,button");if(f&&f.focus)f.focus();
@@ -5586,21 +5731,23 @@ var SERVICE_WATCH_WARNED=false;
 function _rescanDrain(){
   if(!RESCAN_PENDING)return;
   var p=RESCAN_PENDING;RESCAN_PENDING=null;
-  rescan(p.silent,p.forceFiles,p.keepPath);
+  rescan(p.silent,p.forceFiles,p.keepPath,p.onlyIfChanged,p.keepPreview);
 }
-function rescan(silent,forceFiles,keepPath,onlyIfChanged){
+function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
   if(PV_VIEW&&!forceFiles&&!_pvCanLeave())return;
   var b=$("refresh");
   if(TRASH_VIEW&&!forceFiles){loadTrash();return;}
   if(HOSTING_VIEW){loadHosting();return;}
   if(SHARES_VIEW){loadShares();return;}
-  if(b.disabled){RESCAN_PENDING={silent:silent,forceFiles:forceFiles,keepPath:keepPath};return;}
+  if(b.disabled){RESCAN_PENDING={silent:silent,forceFiles:forceFiles,keepPath:keepPath,
+    onlyIfChanged:onlyIfChanged,keepPreview:keepPreview};return;}
   b.disabled=true;
   var pvk=PV_VIEW&&_lbX()?_lbX().k:null;      /* 刷新后仍停在当前文件*/
   /* 服务模式的写接口要 CSRF；旧版漏了这个 header，POST /refresh 收到 403 HTML，
      r.json() 抛错 → 页面报"无法连接预览服务"，只能重启服务（真机反馈）。
      5s 轮询只请求签名；手动/写后强制 full，兜住内容-only 修改。*/
   var rurl=BASE+"/refresh"+(onlyIfChanged?"":"?full=1");
+  if(onlyIfChanged&&SERVICE_REV!==null)rurl+="?since="+encodeURIComponent(SERVICE_REV);
   fetch(rurl,{method:"POST",headers:{"X-CSRF-Token":CSRF,"X-State-Epoch":EPOCH}})
   .then(function(r){
     if(r.status===409)return r.json().then(function(j){
@@ -5608,6 +5755,12 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged){
     if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}).then(function(j){
     b.disabled=false;
     SERVICE_WATCH_WARNED=false;
+    if(j&&j.success&&typeof j.rev==="number"){
+      /* 只丢弃“更旧的空响应”；带全量 files 的响应以服务端为准
+         （USB 重启后 rev 归零，不能因为本地 rev 更大就永远拒绝）。*/
+      if(j.changed===false&&SERVICE_REV!==null&&j.rev<SERVICE_REV){_rescanDrain();return;}
+      SERVICE_REV=j.rev;
+    }
     if(!j||!j.success){
       if(!silent)toast((j&&j.error)||"重新扫描失败");
       _rescanDrain();return;
@@ -5652,7 +5805,9 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged){
           var ent=byKey(targetKey);
           if(ent){lbSet=[ent];lbIdx=0;}   /* 新名不在当前筛选时仍保留预览*/
         }
-        if(lbIdx<0)closeLb(true);else showLb();
+        if(lbIdx<0)closeLb(true);
+        else if(keepPreview)$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
+        else showLb();
       }
     }else{
       render();
@@ -5711,17 +5866,50 @@ $("filterBtn").addEventListener("click",function(){
 $("filterClose").addEventListener("click",function(){var sb=$("sidebar");
   sb.classList.remove("sheet","open");$("scrim").classList.remove("show");syncSidebarBtn();});
 $("theme").addEventListener("click",function(){applyTheme(document.documentElement.dataset.theme!=="light",true);});
-$("ttl").addEventListener("click",function(){openModal("closeOv",$("ttl"));});
-var ACCT_OPEN=false;
+$("ttl").addEventListener("click",function(e){
+  if(e&&e.stopPropagation)e.stopPropagation();   /* 别让 document 的“点外部关菜单”立刻收起*/
+  acctAsk("close",$("ttl"));
+});
+var ACCT_OPEN=false,ACCT_CONFIRM=null;
 function acctSet(open){
   var b=$("acctBtn"),m=$("acctMenu"),a=$("acctAction");
   if(!b||!m)return;
   ACCT_OPEN=!!open;
   m.hidden=!ACCT_OPEN;
   b.setAttribute("aria-expanded",ACCT_OPEN?"true":"false");
-  if(ACCT_OPEN&&a&&a.focus)a.focus();
+  if(!ACCT_OPEN)acctReset();                 /* 直接收起菜单也结束两步态*/
+  if(ACCT_OPEN&&a&&!a.hidden&&a.focus)a.focus();
+}
+/* 顶栏确认改菜单内两步——先隐藏动作项，显示 confirm/cancel*/
+function acctReset(){
+  if(!ACCT_CONFIRM)return;
+  ACCT_CONFIRM=null;
+  var a=$("acctAction"),c=$("acctConfirm"),x=$("acctCancel");
+  if(a)a.hidden=false;
+  if(c){c.hidden=true;c.classList.remove("danger");}
+  if(x)x.hidden=true;
+  syncAcctAction();                         /* 恢复当前视图的动作名（share/close/logout）*/
+}
+function acctAsk(action,trigger){
+  var a=$("acctAction"),c=$("acctConfirm"),x=$("acctCancel");
+  if(!a||!c||!x)return;
+  ACCT_CONFIRM={action:action,trigger:trigger||$("acctBtn")};
+  c.textContent=action==="logout"?"confirm logout":
+    (action==="share"?(RECV_VIEW?"confirm end receive":"confirm end share"):"confirm close");
+  c.classList.add("danger");c.hidden=false;x.hidden=false;a.hidden=true;
+  acctSet(true);
+  /* 默认焦点 cancel：回车不误确认；不移焦输入框、移动端不弹键盘*/
+  try{x.focus();}catch(e){}
+}
+function acctRun(){
+  var act=ACCT_CONFIRM?ACCT_CONFIRM.action:null;
+  acctReset();acctClose(true);
+  if(act==="logout"){$("logoutForm").submit();return;}
+  if(act==="share"){closeShare();return;}
+  if(act==="close")closePreviewService();
 }
 function acctClose(refocus){
+  acctReset();
   if(!ACCT_OPEN)return;
   acctSet(false);
   if(refocus!==false){var b=$("acctBtn");if(b&&b.focus)b.focus();}
@@ -5729,6 +5917,7 @@ function acctClose(refocus){
 function syncAcctAction(){
   var b=$("acctBtn"),a=$("acctAction");
   if(!b||!a)return;
+  if(ACCT_CONFIRM)return;                    /* 两步确认期间不改动作项*/
   if(USB_VIEW){
     var ulabel=ADMIN_URL?"login":"";
     a.textContent=ulabel;a.hidden=!ADMIN_URL;a.classList.remove("danger");
@@ -5752,13 +5941,10 @@ $("acctBtn").addEventListener("click",function(e){
 });
 $("acctAction").addEventListener("click",function(e){
   e.preventDefault();e.stopPropagation();
-  acctClose(true);
-  if(USB_VIEW){if(ADMIN_URL)location.href=ADMIN_URL;return;}
-  if(SHARE_VIEW){openShareClose();return;}
-  if(PV_VIEW&&!_pvCanLeave())return;
-  if(SERVICE){var w=$("logoutWho");if(w)w.textContent=USER||"当前账号";
-    openModal("logoutOv",$("acctBtn"));return;}
-  openModal("closeOv",$("acctBtn"));
+  if(USB_VIEW){acctClose(true);if(ADMIN_URL)location.href=ADMIN_URL;return;}
+  if(SHARE_VIEW){acctAsk("share",$("acctBtn"));return;}
+  if(PV_VIEW&&!_pvCanLeave()){acctClose(true);return;}
+  acctAsk(SERVICE?"logout":"close",$("acctBtn"));
 });
 /* 手机端全屏无缩放——绿点仍显示，但语义上不可用：
    aria-hidden + 不可聚焦 + disabled，读屏/Tab/点击都不会把它当可用控件。*/
@@ -5783,6 +5969,7 @@ $("q").addEventListener("focus",function(){
   if(!_pvKeepOnListChange()){this.blur();return;}
 });
 $("q").addEventListener("blur",function(){
+  if(CONFIRM)return;                         /* 确认模式收起输入不结束命令态*/
   if(CMD)endCmd();                          /* 离开输入即放弃未提交的命令*/
   if(WCMD&&!WCMD.busy)endWebCmd(true);      /* 离开命令输入恢复原搜索*/
 });
@@ -5995,6 +6182,15 @@ $("actionbar").addEventListener("change",function(e){
 document.addEventListener("click",function(e){
   var t=e.target;
   if(ACCT_OPEN&&(!t||!t.closest||!t.closest("#acctBtn,#acctMenu")))acctClose(false);
+  /* 命令栏确认与顶栏菜单两步都走这一条委托（不新增事件绑定）*/
+  if(t&&t.id==="confirmOk"){confirmAccept(true);return;}
+  if(t&&t.id==="confirmCancel"){cancelConfirm();return;}
+  if(t&&t.id==="acctConfirm"){acctRun();return;}
+  if(t&&t.id==="acctCancel"){
+    acctReset();
+    var aa=$("acctAction");if(aa&&aa.focus)aa.focus();
+    return;
+  }
   var htb=t&&t.closest?t.closest("#hostingTrafficTok"):null;
   if(htb){cycleHostingTraffic();return;}
   var sb=t&&t.closest?t.closest("#shareTtlTok,#shareEditTok,#shareSizeTok,#shareSpeedTok"):null;
@@ -6005,16 +6201,10 @@ document.addEventListener("click",function(e){
     else if(sb.id==="shareSpeedTok")cycleShareSpeed();
     return;
   }
-  if(t.id==="delOk"){deleteSelected();return;}
-  if(t.id==="emptyOk"){emptyTrash();return;}
   if(t.id==="retTok"){cycleRetention();return;}
   if(t.id==="retReset"){applyReset();return;}
   if(t.id==="pluginImportOk"){pluginImportClick();return;}
   if(t.id==="pluginImportLater"){pluginImportLater();return;}
-  if(t.id==="shareDelOk"){revokeShare();return;}
-  if(t.id==="shareCleanOk"){cleanShares();return;}
-  if(t.id==="shareRegenOk"){regenerateShare();return;}
-  if(t.id==="editDelOk"){deleteEditedRevisions();return;}
   if(t.id==="shareCreate"){createShare();return;}
   if(t.id==="hostingCreate"){submitHostingPublish();return;}
   if(t.id==="shareCopy"){copyShare();return;}
@@ -6026,8 +6216,6 @@ document.addEventListener("click",function(e){
   var se=t.closest?t.closest("[data-share-edit]"):null;
   if(se){shareEditAdmin(se.getAttribute("data-share-edit"),se.getAttribute("data-share-act"));return;}
   if(t.id==="shareHistoryClear"){clearShareHistory();return;}
-  if(t.id==="shareCloseOk"){closeShare();return;}
-  if(t.id==="shareEditorOk"){applyShareEditor();return;}
   if(t.id==="lbCap"){                        /* 点预览头文件名 → 顶部命令行改名*/
     var nx=_lbX();
     if(_lbRenameOK(nx)){
@@ -6063,11 +6251,17 @@ $("hiddenToggle").addEventListener("click",function(){
     if(j&&j.success){location.reload();return;}
     toast((j&&j.error)||"切换失败");}).catch(function(){toast("切换失败：无法连接服务");});
 });
-$("closeOk").addEventListener("click",function(){
-  post("/close",{}).then(function(j){closeModal("closeOv");
-    toast(j&&j.success?"预览服务已关闭，链接失效":"关闭失败，请重试");})
-    .catch(function(){closeModal("closeOv");toast("已关闭或无法连接（服务已停止）");});});
+/* 从原 #closeOk 提炼——供顶栏菜单两步与 TTL 共用*/
+function closePreviewService(){
+  post("/close",{}).then(function(j){
+    toast(j&&j.success?"预览服务已关闭，链接失效":"关闭失败，请重试");
+  }).catch(function(){toast("已关闭或无法连接（服务已停止）");});
+}
 $("lbClose").addEventListener("click",requestCloseLb);
+/* F5/关标签前提示，避免编辑未保存的 textarea 缓冲被静默丢弃。*/
+window.addEventListener("beforeunload",function(e){
+  if(LBED&&LBED.dirty){e.preventDefault();e.returnValue="";}
+});
 $("utilClose").addEventListener("click",function(){closeModal("shareOv");closeModal("hostingOv");closeModal("shareHistoryOv");});
 Array.prototype.forEach.call(document.querySelectorAll(".util-tabs .ut"),function(b){
   b.addEventListener("click",function(){
@@ -6094,6 +6288,7 @@ $("conflictOv").addEventListener("click",function(e){
   if(c){_chooseConflict(c.getAttribute("data-conflict"));return;}
   if(t.closest("[data-close]"))_cancelConflict();
 });
+$("lbCopy").addEventListener("click",function(e){e.stopPropagation();copyLbText();});
 $("lbPrev").addEventListener("click",function(e){e.stopPropagation();if(LBED.on)return;stepLb(-1);});
 $("lbNext").addEventListener("click",function(e){e.stopPropagation();if(LBED.on)return;stepLb(1);});
 /* 卡片式外壳：滚动容器是卡片内的 #content。固定框架（顶栏、左侧筛选栏、
@@ -6111,6 +6306,23 @@ document.addEventListener("wheel",function(e){
   e.preventDefault();_contentBox.scrollTop+=e.deltaY;},{passive:false});
 document.addEventListener("keydown",function(e){
   if(e.isComposing)return;                    /* 输入法组合期间不抢 Enter/Esc*/
+  /* 命令栏确认模式优先处理——y 确认、n/Esc 取消、空 Enter 取消、
+     Enter 仅在焦点 #confirmOk 时确认、Delete 忽略。*/
+  if(CONFIRM){
+    var ck=String(e.key||"");
+    if(ck==="y"||ck==="Y"){e.preventDefault();confirmAccept(false);return;}
+    if(ck==="n"||ck==="N"||ck==="Escape"){e.preventDefault();cancelConfirm();return;}
+    /* 确认条内左右键按空间位置移焦，Enter 激活当前焦点*/
+    if(ck==="ArrowLeft"){e.preventDefault();$("confirmCancel").focus();return;}
+    if(ck==="ArrowRight"){e.preventDefault();$("confirmOk").focus();return;}
+    if(ck==="Enter"){
+      e.preventDefault();
+      if(document.activeElement===$("confirmOk"))confirmAccept(false);
+      else cancelConfirm();
+      return;
+    }
+    if(ck==="Delete"){e.preventDefault();return;}
+  }
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"&&LBED.on){
     e.preventDefault();_lbSave(false);return;      /* 保存并留在编辑*/
   }
@@ -6127,9 +6339,7 @@ document.addEventListener("keydown",function(e){
     if(CMD&&CMD.fromPreview){e.preventDefault();endCmd();return;}  /* 只取消命令*/
     endCmd();
     if($("conflictOv").classList.contains("open")){_cancelConflict();return;}
-    closeModal("closeOv");closeModal("xsheet");closeModal("delOv");
-    closeModal("emptyOv");closeModal("logoutOv");
-    closeModal("editDelOv");
+    closeModal("xsheet");
     lbEsc();return;
   }
   if(WCMD&&e.target&&e.target.id==="q"){
@@ -6146,7 +6356,11 @@ document.addEventListener("keydown",function(e){
     var mod=e.ctrlKey||e.metaKey;
     if(mod&&e.key.toLowerCase()==="c"){e.preventDefault();clipSelection("copy");return;}
     if(mod&&e.key.toLowerCase()==="x"){e.preventDefault();clipSelection("cut");return;}
-    if(mod&&e.key.toLowerCase()==="v"){e.preventDefault();pasteClip();return;}
+    if(mod&&e.key.toLowerCase()==="v"){
+      if(e.shiftKey)return;   /* Ctrl+Shift+V 跳过内部 CLIP，强制系统剪贴板*/
+      if(CLIP){e.preventDefault();pasteClip();return;}   /* 内部剪贴板仍优先*/
+      return;                  /* CLIP 为空时放行原生 paste（系统文件/图片）*/
+    }
     if(mod&&e.shiftKey&&e.key.toLowerCase()==="n"){e.preventDefault();startCmd("mkdir");return;}
     if(e.key==="F2"){e.preventDefault();startCmd("rename");return;}
     if(e.key==="Delete"){e.preventDefault();openDelete();return;}
@@ -6157,7 +6371,7 @@ document.addEventListener("keydown",function(e){
   if(e.key==="ArrowRight")stepLb(1);});
 
 /* ---------- 主题 / 视图 / 初始化 ----------*/
-/* 品牌 favicon：同一 peek box 几何，按当前主题/accent 生成 data URI；
+/* 品牌 favicon：叶片 path 从页面内联 mark 读取，按当前主题/accent 生成 data URI；
    不写死颜色，切主题与 Web accent 命令后立即重设。*/
 function _brandHex(v,fallback){
   v=String(v||"").trim();
@@ -6167,13 +6381,6 @@ function _brandHex(v,fallback){
   if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
   return fallback;
 }
-function _brandMix(a,b,t){
-  var x=parseInt(a,16),y=parseInt(b,16),out=[];
-  for(var i=16;i>=0;i-=8){
-    out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
-  }
-  return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
-}
 function brandFaviconHref(){
   var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
   function tok(name,fallback){
@@ -6181,21 +6388,28 @@ function brandFaviconHref(){
   }
   var accent=tok("--color-accent","2d7d4f");
   var surface=tok("--color-surface","ffffff");
-  var border=tok("--color-border","d0d0cb");
-  var folder=_brandMix(accent,surface,0.65);
+  var p=document.querySelector(".tb .logo path,.login-logo path");
+  if(!p)return "";
+  var d=p.getAttribute("d")||"";
+  if(!d)return "";
+  var vb="249 40 500 920";
+  try{
+    if(p.getBBox){
+      var b=p.getBBox();
+      if(b&&b.width>0&&b.height>0)vb=(b.x-10)+" "+(b.y-10)+" "+(b.width+20)+" "+(b.height+20);
+    }
+  }catch(e){}
   var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
     +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
-    +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
-    +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
-    +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
-    +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
-    +"</svg>";
+    +"<svg x='6' y='6' width='52' height='52' viewBox='"+vb+"' preserveAspectRatio='xMidYMid meet'>"
+    +"<path fill='#"+accent+"' d='"+d+"'/></svg></svg>";
   return "data:image/svg+xml,"+encodeURIComponent(svg);
 }
 function syncBrandFavicon(){
   var l=document.getElementById("brandIcon");
   if(!l)return;
-  try{l.href=brandFaviconHref();}catch(e){}
+  var href=brandFaviconHref();
+  if(href)try{l.href=href;}catch(e){}
 }
 function applyTheme(light,persist){
   document.documentElement.dataset.theme=light?"light":"dark";
@@ -6292,6 +6506,82 @@ function clearAllFilters(){
   $("q").value="";state.page=1;render();}
 /* ---------- M5 文件管理 / 回收站 ----------*/
 var CMD=null,WCMD=null;   /* WCMD=Web 命令态（peekserver ...）*/
+/* ---------- 命令栏 confirm 模式 ----------
+   短确认不再开弹层：`.cmd` 显示 `动作名 问句 … cancel · confirm`。
+   状态机保存/恢复原搜索词（沿用 startCmd 语义）；Esc/n 取消，y/Enter 确认；
+   默认焦点 cancel（不聚焦输入框，移动端不弹键盘）；指针确认有 220ms 臂延迟。*/
+var CONFIRM=null;
+function confirmSig(){
+  var sel=Object.keys(state.selected||{}).sort().join("\n");
+  var dirs=Object.keys(state.selectedDirs||{}).sort().join("\n");
+  return [TRASH_VIEW?"trash":"",SHARES_VIEW?"shares":"",EDITED_VIEW?"edited":"",
+          HOSTING_VIEW?"hosting":"",state.filters.dir||"",sel,dirs].join("\u0000");
+}
+function _confirmArm(on){
+  var okBtn=$("confirmOk"),noBtn=$("confirmCancel");
+  if(okBtn)okBtn.disabled=!!on;
+  if(noBtn)noBtn.disabled=!!on;
+}
+function cancelConfirm(skipCancel){
+  if(!CONFIRM)return;
+  var st=CONFIRM;CONFIRM=null;
+  var q=$("q"),ask=$("cmdAsk"),acts=$("cmdActs"),hint=$("cmdHint"),mode=$("cmdMode");
+  if(q){q.hidden=false;q.value=st.savedValue;q.placeholder=st.savedPlaceholder;
+        q.inputMode=st.savedInputMode||"";}
+  if(ask){ask.hidden=true;ask.classList.remove("danger");ask.textContent="";}
+  if(acts)acts.hidden=true;
+  if(hint)hint.hidden=false;
+  if(mode){mode.hidden=true;mode.textContent="";}
+  _confirmArm(false);
+  if(!skipCancel&&st.onCancel){try{st.onCancel();}catch(e){}}
+  var tr=st.trigger;
+  if(tr&&tr.isConnected&&!tr.hidden&&tr.offsetParent!==null&&tr.focus){
+    try{tr.focus();return;}catch(e){}
+  }
+  /* 触屏不主动聚焦 #q，避免取消确认后弹出软键盘*/
+  var touch=window.matchMedia&&window.matchMedia("(hover:none)").matches;
+  if(q&&q.focus&&!touch){try{q.focus();}catch(e){}}
+}
+function startConfirm(opts){
+  if(!opts)return;
+  if(CONFIRM)cancelConfirm();
+  endCmd();
+  endWebCmd(true);
+  var q=$("q"),ask=$("cmdAsk"),acts=$("cmdActs"),hint=$("cmdHint"),mode=$("cmdMode"),
+      okBtn=$("confirmOk"),noBtn=$("confirmCancel");
+  if(!q||!ask||!acts||!hint||!mode||!okBtn||!noBtn)return;
+  var savedValue=q.value,savedPlaceholder=q.placeholder,savedInputMode=q.inputMode||"";
+  mode.textContent=opts.mode||"confirm:";mode.hidden=false;
+  ask.textContent=opts.text||"";
+  ask.title=opts.text||"";                    /* 窄屏截断时悬浮看完整问句*/
+  ask.classList.toggle("danger",!!opts.danger);
+  okBtn.textContent=opts.ok||"confirm";
+  okBtn.className="b"+(opts.danger?" danger":" p");
+  noBtn.className="b q";
+  ask.hidden=false;acts.hidden=false;q.hidden=true;hint.hidden=true;
+  CONFIRM={mode:opts.mode||"",text:opts.text||"",danger:!!opts.danger,ok:opts.ok||"",
+    onOk:opts.onOk||null,onCancel:opts.onCancel||null,trigger:opts.trigger||null,
+    savedValue:savedValue,savedPlaceholder:savedPlaceholder,savedInputMode:savedInputMode,
+    sig:confirmSig(),armed:Date.now()+220,busy:false};
+  _confirmArm(false);
+  /* 默认焦点 cancel：Enter（未聚焦 confirm）即取消；移动端不弹键盘*/
+  try{noBtn.focus();}catch(e){}
+}
+function confirmAccept(fromPointer){
+  var st=CONFIRM;if(!st||st.busy)return;
+  if(fromPointer&&Date.now()<st.armed)return;
+  st.busy=true;_confirmArm(true);
+  function done(okFlag){
+    if(CONFIRM!==st)return;      /* 期间已取消/被新确认替换*/
+    st.busy=false;
+    if(okFlag===false){_confirmArm(false);return;}
+    cancelConfirm(true);         /* 成功不触发 onCancel（如 zip 的收尾动画）*/
+  }
+  var r=null;
+  try{r=st.onOk?st.onOk():true;}catch(e){r=false;}
+  if(r&&typeof r.then==="function")r.then(function(v){done(v!==false);},function(){done(false);});
+  else done(r!==false);
+}
 function baseName(p){var a=String(p||"").split("/");return a[a.length-1]||p;}
 function fsTarget(){return (TRASH_VIEW||SHARES_VIEW)?null:uploadTarget();}
 function selPayload(){return {files:Object.keys(state.selected),dirs:Object.keys(state.selectedDirs)};}
@@ -6437,9 +6727,96 @@ function resumeMoveJob(){
   renderActionBar();
   movPoll();
 }
+/* 系统剪贴板读取（仅 HTTPS + 用户手势；手机 paste 按钮与 Ctrl+Shift+V 走这里）。
+   只认图片/PDF；Safari 的 read() 不保证暴露文件管理器里的任意文件，读不到时提示 upload。*/
+function _canReadClipboard(){
+  return !!(navigator.clipboard&&navigator.clipboard.read&&window.isSecureContext);
+}
+function _pasteDirWritable(){
+  var id=fsTarget();if(!id)return false;
+  var d=dirById(id);
+  /* 单根顶层没有 DIR 记录（syncRootRec 只在多根时建），回退用当前路径/根名。*/
+  var p=d?d.path:(state.filters.dir||(ROOTS.length===1?ROOTS[0]:""));
+  return !!p&&writableDir(p);
+}
+function _clipboardErr(err){
+  /* HTTPS 只在非安全上下文提示；其余按浏览器错误分流。*/
+  if(!window.isSecureContext)return "读取剪贴板需要 HTTPS；请用 upload";
+  var name=(err&&err.name)||"";
+  try{if(window.console)console.warn("[paste]",name||err,(err&&err.message)||"");}catch(e){}
+  if(name==="NotAllowedError"||name==="SecurityError"){
+    return "失败：无法读取剪贴板，请允许 Safari 粘贴或再点一次";
+  }
+  return "失败：无法读取剪贴板"+(name?("（"+name+"）"):"");
+}
+function _clipboardEmptyToast(){
+  toast("失败：剪贴板为空或已被系统清理，请重新复制后再粘贴");
+}
+function _clipboardTextFallback(err){
+  if(!(navigator.clipboard&&navigator.clipboard.readText)){
+    toast(_clipboardErr(err));return;
+  }
+  navigator.clipboard.readText().then(function(text){
+    if(text&&text.trim()){_savePastedText(text);return;}
+    _clipboardEmptyToast();
+  }).catch(function(err2){toast(_clipboardErr(err2));});
+}
+function pasteFromClipboard(){
+  if(MOV.busy||UP.busy){toast("正在上传/移动，稍后再粘贴");return;}
+  if(!fsTarget()){toast("请先进入某个目录");return;}
+  if(!_pasteDirWritable()){toast("当前目录不可写");return;}
+  var secure=!!window.isSecureContext;
+  var canRead=!!(navigator.clipboard&&navigator.clipboard.read&&secure);
+  var canText=!!(navigator.clipboard&&navigator.clipboard.readText&&secure);
+  if(!canRead&&!canText){
+    toast(secure?"当前浏览器不支持读取剪贴板":"读取剪贴板需要 HTTPS；请用 upload");
+    return;
+  }
+  if(canRead){
+    navigator.clipboard.read().then(function(items){
+      var jobs=[],seq=0,textJob=null;
+      (items||[]).forEach(function(it){
+        var types=(it&&it.types)||[],pick=null;
+        for(var i=0;i<types.length;i++){
+          if(/^image\/(png|jpe?g|gif|webp|bmp|svg\+xml)$/i.test(types[i])||
+             types[i]==="application/pdf"){pick=types[i];break;}
+        }
+        if(pick){
+          seq++;
+          var n=seq;
+          jobs.push(it.getType(pick).then(function(blob){
+            return new File([blob],_pastedName({type:pick},n),
+                            {type:blob.type||pick});
+          }));
+        }else if(!textJob&&types.indexOf("text/plain")>=0){
+          textJob=it.getType("text/plain").then(function(blob){return blob.text();});
+        }
+      });
+      return Promise.all([Promise.all(jobs),textJob]);
+    }).then(function(res){
+      var files=(res&&res[0])||[],text=(res&&res[1])||"";
+      if(files.length){
+        if(UP.busy){toast("正在上传，稍后再粘贴");return;}
+        upStart(files,{});
+        toast("已粘贴 "+files.length+" 个图片/文件");
+        return;
+      }
+      if(text&&text.trim()){_savePastedText(text);return;}
+      _clipboardEmptyToast();
+    }).catch(function(err){
+      /* 富读取被拒（iOS 权限/清空剪贴板）时，文字仍可用 readText 取回。*/
+      _clipboardTextFallback(err);
+    });
+    return;
+  }
+  navigator.clipboard.readText().then(function(text){
+    if(text&&text.trim())_savePastedText(text);
+    else _clipboardEmptyToast();
+  }).catch(function(err){toast(_clipboardErr(err));});
+}
 function pasteClip(){
   if(MOV.busy){toast("正在移动…");return;}
-  if(!CLIP){toast("剪贴板为空");return;}
+  if(!CLIP){pasteFromClipboard();return;}
   var target=fsTarget();
   if(!target){toast("请先进入某个目录");return;}
   var clip=CLIP;
@@ -6465,6 +6842,7 @@ function pasteClip(){
 }
 function startPageCmd(pages){
   /* 点 1/2 → 命令栏 `page:` 模式（沿用 startCmd 的 saved/恢复语义），只收 0-9*/
+  if(CONFIRM)cancelConfirm();                 /**/
   if(WCMD)endWebCmd(true);
   if(CMD)endCmd();
   if(!(pages>1))return;
@@ -6477,6 +6855,7 @@ function startPageCmd(pages){
   $("q").focus();$("q").select();
 }
 function startCmd(kind,target){
+  if(CONFIRM)cancelConfirm();                 /* 进入 CMD 即取消确认*/
   if(TRASH_VIEW||SHARES_VIEW||!SERVICE)return;
   if(WCMD)endWebCmd(true);
   if(CMD)endCmd();                           /* 先收掉上一条命令，避免 saved 被覆盖*/
@@ -6516,6 +6895,7 @@ function webCmdAllowed(){
 }
 function _webCmdHint(html){var h=$("cmdHint");if(h)h.innerHTML=html;}
 function beginWebCmd(){
+  if(CONFIRM)cancelConfirm();                 /**/
   if(WCMD||CMD)return;
   WCMD={saved:state.filters.q,busy:false};
   _webCmdHint("<b>↵</b> run");
@@ -6587,42 +6967,40 @@ function cmdSubmit(){
   }).catch(function(){toast("失败：无法连接服务");});
 }
 function openDelete(){
+  if(document.documentElement.classList.contains("pv-full")){toast("先退出全屏再删除");return;}
   if(MOV.busy){toast("正在移动…");return;}
   if(TRASH_VIEW||SHARES_VIEW)return;
   var n=selCount();if(!n){toast("没有选中项");return;}
-  $("delN").textContent=n;
   if(USB_VIEW){
-    $("delTitle").textContent="永久删除？";
-    $("delBody").innerHTML='将永久删除选中的 <b id="delN">'+n+'</b> 项，不可恢复。';
+    startConfirm({mode:"delete:",text:"永久删除 "+n+" 项？不可恢复",danger:true,ok:"delete",
+      onOk:deleteSelected,trigger:$("trashBtn")});
+    return;
   }
-  openModal("delOv",$("trashBtn"));
+  startConfirm({mode:"trash:",text:"移到回收站 "+n+" 项？",danger:false,ok:"trash",
+    onOk:deleteSelected,trigger:$("trashBtn")});
 }
 function deleteSelected(){
-  if(MOV.busy)return;
-  post("/fs/delete",selPayload()).then(function(j){
+  if(MOV.busy)return Promise.resolve(false);
+  return post("/fs/delete",selPayload()).then(function(j){
     if(fsAfter(j,(USB_VIEW?"deleted ":"moved ")+((j&&j.done)||0)+(USB_VIEW?"":" to trash"))){
-      closeModal("delOv");clearSelection();rescan(true);
+      clearSelection();rescan(true);return true;
     }
-  }).catch(function(){toast("失败：无法连接服务");});
+    return false;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 function openEmpty(){
-  $("emptyN").textContent=TRASH_COUNT;
-  var counts={};
-  TRASH_ITEMS.forEach(function(it){var r=it.root_name||"root";counts[r]=(counts[r]||0)+1;});
-  var names=Object.keys(counts);
-  $("emptyRoots").textContent=names.length>1?
-    "（"+names.map(function(n){return n+" "+counts[n];}).join("、")+"）":"";
-  openModal("emptyOv",$("emptyBtn"));
+  startConfirm({mode:"empty:",text:"清空回收站 "+TRASH_COUNT+" 项？不可恢复",danger:true,ok:"empty",
+    onOk:emptyTrash,trigger:$("emptyBtn")});
 }
 function emptyTrash(){
-  post("/trash/empty",{}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"失败");return;}
+  return post("/trash/empty",{}).then(function(j){
+    if(!j||!j.success){toast((j&&j.error)||"失败");return false;}
     var errs=j.errors||[];
-    closeModal("emptyOv");
     TRASH_COUNT=(j.trash_count!==undefined)?j.trash_count:0;TRASH_TOTAL=TRASH_COUNT;
     loadTrash();
     toast(errs.length?("emptied；失败 "+errs.length):"emptied");
-  }).catch(function(){toast("失败：无法连接服务");});
+    return true;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 function restoreSelection(){
   var ids=Object.keys(state.selected);
@@ -6845,31 +7223,41 @@ function copyHostingUrls(){
 function unpublishHosting(){
   var sel=selectedHosting();
   if(!sel.length){toast("没有选中项");return;}
-  if(!confirm("停用 "+sel.length+" 条托管链接？源文件不受影响。"))return;
-  post("/hosting/unpublish",{ids:sel.map(function(it){return it.id;})}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"失败");return;}
-    toast("已停用 "+j.done+" 条");clearSelection();loadHosting();
-  }).catch(function(){toast("失败：无法连接服务");});
+  startConfirm({mode:"unpublish:",text:"停用 "+sel.length+" 条托管链接？源文件不受影响。",
+    danger:true,ok:"unpublish",trigger:$("hostUnpublishBtn"),
+    onOk:function(){
+      return post("/hosting/unpublish",{ids:sel.map(function(it){return it.id;})}).then(function(j){
+        if(!j||!j.success){toast((j&&j.error)||"失败");return false;}
+        toast("已停用 "+j.done+" 条");clearSelection();loadHosting();return true;
+      }).catch(function(){toast("失败：无法连接服务");return false;});
+    }});
 }
 function rotateHosting(){
   var sel=selectedHosting();
   if(sel.length!==1){toast("请只选一条");return;}
-  if(!confirm("换新 token？旧链接立即失效，统计/cap 保留。"))return;
-  post("/hosting/rotate",{id:sel[0].id}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"失败");return;}
-    _copyText(j.url,function(){toast("已换链接，新 URL 已复制");},
-              function(){toast("已换链接");});
-    clearSelection();loadHosting();
-  }).catch(function(){toast("失败：无法连接服务");});
+  startConfirm({mode:"rotate:",text:"换新 token？旧链接立即失效，统计/cap 保留。",
+    danger:false,ok:"rotate",trigger:$("hostRotateBtn"),
+    onOk:function(){
+      var id=sel[0].id;
+      return post("/hosting/rotate",{id:id}).then(function(j){
+        if(!j||!j.success){toast((j&&j.error)||"失败");return false;}
+        _copyText(j.url,function(){toast("已换链接，新 URL 已复制");},
+                  function(){toast("已换链接");});
+        clearSelection();loadHosting();return true;
+      }).catch(function(){toast("失败：无法连接服务");return false;});
+    }});
 }
 function resetHosting(){
   var sel=selectedHosting();
   if(!sel.length){toast("没有选中项");return;}
-  if(!confirm("清零 "+sel.length+" 条条目的流量计数？"))return;
-  post("/hosting/reset",{ids:sel.map(function(it){return it.id;})}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"失败");return;}
-    toast("已清零 "+j.done+" 条");clearSelection();loadHosting();
-  }).catch(function(){toast("失败：无法连接服务");});
+  startConfirm({mode:"reset:",text:"清零 "+sel.length+" 条条目的流量计数？",
+    danger:false,ok:"reset",trigger:$("hostResetBtn"),
+    onOk:function(){
+      return post("/hosting/reset",{ids:sel.map(function(it){return it.id;})}).then(function(j){
+        if(!j||!j.success){toast((j&&j.error)||"失败");return false;}
+        toast("已清零 "+j.done+" 条");clearSelection();loadHosting();return true;
+      }).catch(function(){toast("失败：无法连接服务");return false;});
+    }});
 }
 
 function _retToast(j){
@@ -7062,29 +7450,30 @@ function openEditDelete(){
   var sel=selectedEdited();
   if(!sel.length){toast("没有选中编辑归档");return;}
   EDIT_DEL_PENDING=sel.slice();
-  $("editDelN").textContent=String(sel.length);
-  openModal("editDelOv",$("editDeleteBtn"));
+  startConfirm({mode:"delete revisions:",text:"删除 "+sel.length+" 个文件的全部编辑归档？",
+    danger:true,ok:"delete",onOk:deleteEditedRevisions,trigger:$("editDeleteBtn")});
 }
 function deleteEditedRevisions(){
-  if(!EDIT_DEL_PENDING.length)return;
+  if(!EDIT_DEL_PENDING.length)return Promise.resolve(false);
   var list=EDIT_DEL_PENDING.slice();EDIT_DEL_PENDING=[];
-  var done=0,failed=0,i=0,okBtn=$("editDelOk");
-  if(okBtn)okBtn.disabled=true;
-  function finish(){
-    if(okBtn)okBtn.disabled=false;
-    closeModal("editDelOv");clearSelection();loadEdited();
-    toast(failed?("已删除 "+done+"；失败 "+failed):("已删除 "+done+" 个归档"));
-  }
-  function next(){
-    if(i>=list.length){finish();return;}
-    var it=list[i++];
-    post("/share/history/clear",{share_id:parseInt(it.share_id,10),
-      ord:parseInt(it.ord,10)}).then(function(j){
-      if(j&&j.success)done++;else failed++;
-      next();
-    }).catch(function(){failed++;next();});
-  }
-  next();
+  var done=0,failed=0,i=0;
+  return new Promise(function(resolve){
+    function finish(){
+      clearSelection();loadEdited();
+      toast(failed?("已删除 "+done+"；失败 "+failed):("已删除 "+done+" 个归档"));
+      resolve(true);
+    }
+    function next(){
+      if(i>=list.length){finish();return;}
+      var it=list[i++];
+      post("/share/history/clear",{share_id:parseInt(it.share_id,10),
+        ord:parseInt(it.ord,10)}).then(function(j){
+        if(j&&j.success)done++;else failed++;
+        next();
+      }).catch(function(){failed++;next();});
+    }
+    next();
+  });
 }
 function renderEdited(){
   $("count").innerHTML="<b>"+EDITED_ITEMS.length+"</b> edited files";
@@ -7523,56 +7912,57 @@ function openShareRevoke(){
   if(!sel.length){toast("没有选中链接");return;}
   if(!sel.every(function(it){return it.active;})){toast("只能停用全部选中的有效链接");return;}
   SHARE_PENDING=sel.map(function(it){return it.id;});
-  $("shareDelName").textContent=sel.length+" 个链接";
-  openModal("shareDelOv",$("shareRevokeBtn"));
+  startConfirm({mode:"revoke:",text:"停用 "+sel.length+" 条链接？",danger:true,ok:"revoke",
+    onOk:revokeShare,trigger:$("shareRevokeBtn")});
 }
 function revokeShare(){
-  if(!SHARE_PENDING.length)return;
-  post("/share/revoke",{ids:SHARE_PENDING}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"停用失败");return;}
+  if(!SHARE_PENDING.length)return Promise.resolve(false);
+  return post("/share/revoke",{ids:SHARE_PENDING}).then(function(j){
+    if(!j||!j.success){toast((j&&j.error)||"停用失败");return false;}
     var errs=j.errors||[];
     SHARE_COUNT=(j.share_count!==undefined)?j.share_count:SHARE_COUNT;
-    SHARE_PENDING=[];clearSelection();closeModal("shareDelOv");
+    SHARE_PENDING=[];clearSelection();
     toast(errs.length?("已停用 "+((j.done)||0)+"；失败 "+errs.length):
                       ("已停用 "+((j.done)||0)));
-    loadShares();
-  }).catch(function(){toast("失败：无法连接服务");});
+    loadShares();return true;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 var SHARE_REGEN_PENDING=null;
 function openShareRegenerate(){
   var sel=selectedShares();
   if(sel.length!==1||!sel[0].active){toast("请选择一条有效链接");return;}
   SHARE_REGEN_PENDING=sel[0].id;
-  openModal("shareRegenOv",$("shareRegenBtn"));
+  startConfirm({mode:"regenerate:",text:"换新 token？旧链接立即失效。",danger:true,ok:"regenerate",
+    onOk:regenerateShare,trigger:$("shareRegenBtn")});
 }
 function regenerateShare(){
-  if(!SHARE_REGEN_PENDING)return;
+  if(!SHARE_REGEN_PENDING)return Promise.resolve(false);
   var id=SHARE_REGEN_PENDING;SHARE_REGEN_PENDING=null;
-  post("/share/regenerate",{id:id}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"重新生成失败");return;}
-    closeModal("shareRegenOv");clearSelection();loadShares();
-    toast("已重新生成链接");
-  }).catch(function(){toast("失败：无法连接服务");});
+  return post("/share/regenerate",{id:id}).then(function(j){
+    if(!j||!j.success){toast((j&&j.error)||"重新生成失败");return false;}
+    clearSelection();loadShares();
+    toast("已重新生成链接");return true;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 function openShareClean(){
   var sel=selectedShares();
   if(!sel.length){toast("没有选中链接");return;}
   if(!sel.every(function(it){return !it.active;})){toast("只能清理已停用或过期的链接");return;}
   SHARE_CLEAN_PENDING=sel.map(function(it){return it.id;});
-  $("shareCleanN").textContent=String(sel.length);
-  openModal("shareCleanOv",$("shareCleanBtn"));
+  startConfirm({mode:"clean:",text:"清理 "+sel.length+" 条已停用/过期记录？",danger:true,ok:"clean",
+    onOk:cleanShares,trigger:$("shareCleanBtn")});
 }
 function cleanShares(){
-  if(!SHARE_CLEAN_PENDING.length)return;
-  post("/share/clean",{ids:SHARE_CLEAN_PENDING}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"清理失败");return;}
+  if(!SHARE_CLEAN_PENDING.length)return Promise.resolve(false);
+  return post("/share/clean",{ids:SHARE_CLEAN_PENDING}).then(function(j){
+    if(!j||!j.success){toast((j&&j.error)||"清理失败");return false;}
     var errs=j.errors||[];
     SHARE_COUNT=(j.share_count!==undefined)?j.share_count:SHARE_COUNT;
-    SHARE_CLEAN_PENDING=[];clearSelection();closeModal("shareCleanOv");
+    SHARE_CLEAN_PENDING=[];clearSelection();
     toast(errs.length?("已清理 "+((j.done)||0)+"；失败 "+errs.length):
                       ("已清理 "+((j.done)||0)));
-    loadShares();
-  }).catch(function(){toast("失败：无法连接服务");});
+    loadShares();return true;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 setInterval(function(){if(SHARES_VIEW)paintShareExpiry();},1000);
 function fmtShareTtl(s){
@@ -7625,30 +8015,16 @@ function recvDropFiles(dt){
   }
   upStart(dt&&dt.files,{recv:true});
 }
-function openShareClose(){
-  if(!SHARE_VIEW||HOST_VIEW)return;
-  var recv=RECV_VIEW;
-  $("shareCloseTitle").textContent="结束分享？";
-  $("shareCloseBody").textContent=recv
-    ?"结束后链接立即失效，所有接收方都无法再上传。"
-    :"结束后链接立即失效，所有接收方都无法再访问。";
-  var b=$("shareCloseOk");
-  if(b){b.textContent="end";b.classList.add("danger");b.classList.remove("q");b.disabled=false;}
-  openModal("shareCloseOv",$("acctBtn"));
-}
+/* 结束分享的确认已在顶栏菜单内两步（acctAsk("share") → acctRun），这里只执行*/
 function closeShare(){
   if(!SHARE_VIEW)return;
-  var action="revoke";
-  var b=$("shareCloseOk");
-  if(b&&b.disabled)return;
-  if(b)b.disabled=true;
-  fetch(BASE+"/"+action,{method:"POST",
+  fetch(BASE+"/revoke",{method:"POST",
     headers:{"Content-Type":"application/json"},body:"{}"})
     .then(function(r){return r.json();})
     .then(function(j){
-      if(!j||!j.success){if(b)b.disabled=false;toast((j&&j.error)||"失败");return;}
+      if(!j||!j.success){toast((j&&j.error)||"失败");return;}
       location.href=BASE;
-    }).catch(function(){if(b)b.disabled=false;toast("失败：无法连接服务");});
+    }).catch(function(){toast("失败：无法连接服务");});
 }
 function applyShareMode(){
   if(!SHARE_VIEW)return;
@@ -7834,7 +8210,10 @@ function init(){
     watchButtonSeps(sp);
   });
   watchButtonSeps(document.querySelector(".pvh-facts"));
-  /* 其余文本按钮组——各确认弹层、手机详情抽屉*/
+  /* 命令栏确认按钮之间补 `·`（与列表底栏同款）*/
+  watchButtonSeps($("cmdActs"));
+  watchButtonSeps(document.querySelector("#pluginBanner .sp"));
+  /* 其余文本按钮组——手机详情抽屉*/
   watchButtonSeps($("xacts"));
   Array.prototype.forEach.call(document.querySelectorAll(".modal .mft"),function(m){
     watchButtonSeps(m);
@@ -7929,16 +8308,26 @@ function serveWatchPoll() {
     if (j.sig !== SERVE_WATCH_SIG) { SERVE_WATCH_SIG = j.sig; rescan(true); }
   }).catch(function () {});
 }
-function serviceWatchPoll() {
+function _servicePollNow() {
   if (!SERVICE || SHARE_VIEW || RECV_VIEW || document.hidden) return;
-  if (PV_VIEW || TRASH_VIEW || SHARES_VIEW || EDITED_VIEW || HOSTING_VIEW) return;
+  if (TRASH_VIEW || SHARES_VIEW || EDITED_VIEW || HOSTING_VIEW) return;
   if (UP.busy || MOV.busy || ZIP.busy || LBED.on) return;
-  if (document.querySelector(".modal.open") || document.querySelector(".xsheet.show")) return;
-  var a = document.activeElement;
-  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
-  rescan(true, false, null, true);
+  /* 抽屉实际用 .open（.show 只用于 scrim/toast）；旧选择器恒为 null 等于不拦刷新。*/
+  if (document.querySelector(".modal.open") || document.querySelector(".xsheet.open")) return;
+  /* 搜索框/命令输入有焦点不再暂停；render() 不重建 #q，焦点与输入值不受影响。*/
+  rescan(true, false, null, true, true);
 }
-if (SERVICE && !SHARE_VIEW && !RECV_VIEW) setInterval(serviceWatchPoll, 5000);
+function serviceWatchPoll() { _servicePollNow(); }
+if (SERVICE && !SHARE_VIEW && !RECV_VIEW) {
+  setInterval(serviceWatchPoll, 5000);
+  /* 手机后台切回/bfcache 恢复时立刻补一次，不等下一个 5s tick。*/
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) _servicePollNow();
+  });
+  window.addEventListener("pageshow", function () {
+    if (!document.hidden) _servicePollNow();
+  });
+}
 if (SERVE_UPLOAD) {
   setInterval(serveWatchPoll, 3000);
   var _dz = $("dropZone");
@@ -7965,7 +8354,7 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2712%27%20fill%3D%27%23fdfdfb%27%2F%3E%3Csvg%20x%3D%276%27%20y%3D%276%27%20width%3D%2752%27%20height%3D%2752%27%20viewBox%3D%27249%2040%20500%20920%27%20preserveAspectRatio%3D%27xMidYMid%20meet%27%3E%3Cpath%20fill%3D%27%232d7d4f%27%20d%3D%27M462.2%20942.6c49.2%2014.5%20123.3%204.6%20116-3.5-6.2-7-102.2-15-116%203.4m238-430.4c-14.2-14.4%2010.8-50.3%2017.1-65.7%203.6-8.7%2025.5-69.9%2022.5-73.2-.3-.4-7.1%202-9.6%202-32.4-.4%203.3-87.6.9-89.8-2.2-2-15%205.6-20.6-13.7s1.3-37.4%201.2-56.6c-25.7%2013.6-31.4-18.7-31.7-37.8%200-5.8%204.7-29.7%203.6-30.8-1.3-1.2-11.1%204.7-17.3-4.6-10-15-5.3-72.9-2-92-13.2%2013.5-64%2047-81.6%2044-4.8-.9-9.3-8.8-10.6-8.8-2.6%200-32.4%2029.7-43%2023.7-2.4-1.4-5.2-9.8-6.2-9.7-5.8.5-44.6%2046.6-56.3%2038.8-4.6-1.1-5.2-13.9-8.7-12.4-16.8%206.8-43.7%2075-68.5%2070.2-6.1-1.1-10-12.2-14.2-8.8-16.8%2022-32%2086.5-53.6%20101-11.7%207.8-14.2%201-20.2%201.5-9.2.9-14.3%2049.6-15%2058.2-.9%2012.9%204.4%2048.2-10.4%2054.6-12.3%205.2-17.6-8.3-15.8%2014%203.4%2042.7%2038%2091.6%2019.4%20105.6-4.3%203.2-7.5%202.5-11.7%204-6.5%202.4%204%207%207%2011%2020.3%2024.7%2027.7%2053%2054.7%2075.3%2032.4%2026.7%2081.3%2030.7%20108%2055.4%2016.6%2015.2%2070.4%20139.5%2072%20188%20.4%209-3.7%2026.5-1.4%2033.1.7%202.2%2010.5%206.1%2013%206.4%206.2.9%209.8-46.7-9-101.8-7.2-21.1-37.2-76.8-36-94%202.6-33.2%2067-33.2%2091.5-38.7%2045.5-10.3%2093.1-41.6%2098.3-47.5%205.7-6.4-4.4-8.3-5.3-14.1-2-14.5%2037.7-41.8%2047.5-54.4%203-4%2015.8-25.3%2012.3-29-.7-.8-12%205-20.3-3.4m-226.6%2022.7c-6%208.7-7%2029.9-5.2%2040.5%2039.7-35.9%2096.4-37.4%20144.5-55.9l5.7%201.4c-40.6%2016.9-99.8%2021.6-134.4%2049.2-16.1%2013-17.2%2021.8-18.4%2042.2%2046.6-36.9%20109.4-22.8%20162.5-43.9l37.7-15c-66%2039.7-116.4%2032.5-158.5%2045.3-13%204-35.8%2012.4-39.6%2027.2-5.5%2022.2%207%208.3%2017.2%204.9%2034.6-11.6%2076%201%20107.1%209.6-35-5.8-70.6-13.8-104.2%202-29%2013.6-18.4%2029-21.4%2056-13.2-18.7-12.4-45.9-19.8-66.3-14.3-39.4-86.2-38.3-118-56.8-.7-5.5%2015.1%204%2027.3%207%2026.4%206.5%2063.7%208%2084%2028.4%202.6%202.6%203%207.5%206.3%208.6C453%20579.9%20365%20550%20327%20536.7c-1-6.7%2077%2016.3%20111.6%2047.3%204.6%204%208.4%2015.7%207.9-.9-1.5-49-74.6-73-110-95.7-4.4-2.8-37.8-24-34.1-28.1%201.6-1.9%2035.5%2027.8%2041.6%2027.8%2010.5%201.2%2072.8%2038.1%2076%2035.4%202-1.6-26-36.2-28.8-40.5-29.8-46.5-55.4-120.5-46.7-119.3%2023.3%2090.8%2064%20135.2%20103.7%20188l5-48.4c-38-116.8-83.4-126.6-96.4-195.9%2030%2075.1%2060.6%2092.8%2085.2%20147.7%205.3%2011.7%2012%2042.1%2016.7%2036.8%202.3-2.6%2011-60.2%2015-68.8-19.7-55.1-50.7-109-55.5-168.3%2016.7%2067%2054.8%20159.1%2059.7%20161.7%201.6-15%2021-41.7%2019.3-55.2-2.2-17.9-39.5-64.9-49.1-136.3%208-1.3.8%2038.2%2053.6%20130%202.7-1.4%2016.9-32.2%2016.6-36-16.6-36.5-34-74-35-115.1%205.7-1%200%2038.1%2038.6%20108.9%201.4-15.4%2017.2-37.3%2018.6-51%201.5-14.2-14.4-28-13.3-86%206.8-.4.4%2043.1%2015.6%2076.6%203.1%206.8%202.5%205.4%2019.2-35.7L618.6%20115c2.2%209.8-40.1%2071.2-36.9%2073.8%203%202.4%2019.8-9.4%2024.6-7.9-6%206.8-21.5%207.5-27.1%2013.3-3.1%203-18.3%2035.3-16.8%2036.8%202.4%202.3%2041-12.1%2044-13.2a96%2096%200%200%201-19.4%2010.5c-5.6%202-23.1%205-25.9%206.7-2.4%201.5-16.1%2031.3-14.5%2032.9%204.5%204.3%2052.3-16.8%2056.2-18.5-10.3%2012.7-49.8%2017.9-58%2024.7-1.2%201-11.9%2031.4-10.5%2032.4%202.7%202.1%2052.7-17.8%2054.4-18.4-9.4%2010.7-47.7%2018-55%2025.4-1.7%201.7-14.9%2035.6-13.5%2037%2099-32.7%2070.7-21.4%20128.3-50.1-45.3%2034.5-122.3%2050.5-132.3%2058.8-4.3%203.5-17.1%2041.5-15.3%2044%2027.1-14.1%2058.4-17.8%2087-28%2033.4-12%2065.7-34.4%2067.6-30.9-37%2029.4-84.6%2037.3-127%2054-28.4%2011.3-38.3%2019.2-39.9%2052.3%2033.7-20.4%2077.1-15%20113.8-29.4L659%20397c-68.8%2047.2-149.4%2039.2-171%2062.3-5%205.5-17.9%2061.5-15.2%2065.1.5.7%2011.2-8.3%2014-9.7%2047.7-24.9%20122-27.8%20171.7-55l35.7-17c-87%2058.5-200.8%2063.5-220.6%2092.2%27%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E">
 <title>PeekServer · __MODE__</title>
 <script nonce="__CSP_NONCE__">
 (function(){
@@ -8011,9 +8400,6 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
-  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
-  --color-brand-folder:   #74a786;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -8041,8 +8427,14 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --shadow-lightbox: 0 0 0 1px rgba(0,0,0,.06), 0 32px 80px rgba(28,28,26,.22);
 
   /* ---------- type ----------*/
-  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New", monospace;
-  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
+  /* 中文 fallback；各平台系统中文，不引入像素/打包字体*/
+  --font-cjk:  "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+               "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+               "Noto Sans SC", "WenQuanYi Micro Hei";
+  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New",
+               var(--font-cjk), monospace;
+  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk),
+               "Helvetica Neue", sans-serif;
 
   --text-xs:  10.5px;
   --text-sm:  12px;
@@ -8158,9 +8550,6 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -8352,10 +8741,7 @@ body{
   background:var(--color-surface-muted);
   flex:none;
 }
-.login-logo{width:13px; height:13px; display:block; flex:none;}
-.login-logo .folder{fill:var(--color-brand-folder);}
-.login-logo .gap{fill:var(--color-surface-muted);}
-.login-logo .file{fill:var(--color-accent);}
+.login-logo{width:16px; height:16px; display:block; flex:none; fill:var(--color-accent);}
 .login-path{
   font-size:var(--text-sm);
   color:var(--color-text-secondary);
@@ -8608,7 +8994,8 @@ body{
 <div class="login-wrap">
   <main class="login-win" aria-label="登录">
     <header class="login-tb">
-      <svg class="login-logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg>
+      <!-- 品牌叶片：TinyVectors.com（https://www.tinyvectors.com/license/）；非原创，仅作 PeekServer 品牌标识-->
+<svg class="login-logo" viewBox="249 40 500 920" width="16" height="16" aria-hidden="true" focusable="false"><path data-brand="leaf" d="M462.2 942.6c49.2 14.5 123.3 4.6 116-3.5-6.2-7-102.2-15-116 3.4m238-430.4c-14.2-14.4 10.8-50.3 17.1-65.7 3.6-8.7 25.5-69.9 22.5-73.2-.3-.4-7.1 2-9.6 2-32.4-.4 3.3-87.6.9-89.8-2.2-2-15 5.6-20.6-13.7s1.3-37.4 1.2-56.6c-25.7 13.6-31.4-18.7-31.7-37.8 0-5.8 4.7-29.7 3.6-30.8-1.3-1.2-11.1 4.7-17.3-4.6-10-15-5.3-72.9-2-92-13.2 13.5-64 47-81.6 44-4.8-.9-9.3-8.8-10.6-8.8-2.6 0-32.4 29.7-43 23.7-2.4-1.4-5.2-9.8-6.2-9.7-5.8.5-44.6 46.6-56.3 38.8-4.6-1.1-5.2-13.9-8.7-12.4-16.8 6.8-43.7 75-68.5 70.2-6.1-1.1-10-12.2-14.2-8.8-16.8 22-32 86.5-53.6 101-11.7 7.8-14.2 1-20.2 1.5-9.2.9-14.3 49.6-15 58.2-.9 12.9 4.4 48.2-10.4 54.6-12.3 5.2-17.6-8.3-15.8 14 3.4 42.7 38 91.6 19.4 105.6-4.3 3.2-7.5 2.5-11.7 4-6.5 2.4 4 7 7 11 20.3 24.7 27.7 53 54.7 75.3 32.4 26.7 81.3 30.7 108 55.4 16.6 15.2 70.4 139.5 72 188 .4 9-3.7 26.5-1.4 33.1.7 2.2 10.5 6.1 13 6.4 6.2.9 9.8-46.7-9-101.8-7.2-21.1-37.2-76.8-36-94 2.6-33.2 67-33.2 91.5-38.7 45.5-10.3 93.1-41.6 98.3-47.5 5.7-6.4-4.4-8.3-5.3-14.1-2-14.5 37.7-41.8 47.5-54.4 3-4 15.8-25.3 12.3-29-.7-.8-12 5-20.3-3.4m-226.6 22.7c-6 8.7-7 29.9-5.2 40.5 39.7-35.9 96.4-37.4 144.5-55.9l5.7 1.4c-40.6 16.9-99.8 21.6-134.4 49.2-16.1 13-17.2 21.8-18.4 42.2 46.6-36.9 109.4-22.8 162.5-43.9l37.7-15c-66 39.7-116.4 32.5-158.5 45.3-13 4-35.8 12.4-39.6 27.2-5.5 22.2 7 8.3 17.2 4.9 34.6-11.6 76 1 107.1 9.6-35-5.8-70.6-13.8-104.2 2-29 13.6-18.4 29-21.4 56-13.2-18.7-12.4-45.9-19.8-66.3-14.3-39.4-86.2-38.3-118-56.8-.7-5.5 15.1 4 27.3 7 26.4 6.5 63.7 8 84 28.4 2.6 2.6 3 7.5 6.3 8.6C453 579.9 365 550 327 536.7c-1-6.7 77 16.3 111.6 47.3 4.6 4 8.4 15.7 7.9-.9-1.5-49-74.6-73-110-95.7-4.4-2.8-37.8-24-34.1-28.1 1.6-1.9 35.5 27.8 41.6 27.8 10.5 1.2 72.8 38.1 76 35.4 2-1.6-26-36.2-28.8-40.5-29.8-46.5-55.4-120.5-46.7-119.3 23.3 90.8 64 135.2 103.7 188l5-48.4c-38-116.8-83.4-126.6-96.4-195.9 30 75.1 60.6 92.8 85.2 147.7 5.3 11.7 12 42.1 16.7 36.8 2.3-2.6 11-60.2 15-68.8-19.7-55.1-50.7-109-55.5-168.3 16.7 67 54.8 159.1 59.7 161.7 1.6-15 21-41.7 19.3-55.2-2.2-17.9-39.5-64.9-49.1-136.3 8-1.3.8 38.2 53.6 130 2.7-1.4 16.9-32.2 16.6-36-16.6-36.5-34-74-35-115.1 5.7-1 0 38.1 38.6 108.9 1.4-15.4 17.2-37.3 18.6-51 1.5-14.2-14.4-28-13.3-86 6.8-.4.4 43.1 15.6 76.6 3.1 6.8 2.5 5.4 19.2-35.7L618.6 115c2.2 9.8-40.1 71.2-36.9 73.8 3 2.4 19.8-9.4 24.6-7.9-6 6.8-21.5 7.5-27.1 13.3-3.1 3-18.3 35.3-16.8 36.8 2.4 2.3 41-12.1 44-13.2a96 96 0 0 1-19.4 10.5c-5.6 2-23.1 5-25.9 6.7-2.4 1.5-16.1 31.3-14.5 32.9 4.5 4.3 52.3-16.8 56.2-18.5-10.3 12.7-49.8 17.9-58 24.7-1.2 1-11.9 31.4-10.5 32.4 2.7 2.1 52.7-17.8 54.4-18.4-9.4 10.7-47.7 18-55 25.4-1.7 1.7-14.9 35.6-13.5 37 99-32.7 70.7-21.4 128.3-50.1-45.3 34.5-122.3 50.5-132.3 58.8-4.3 3.5-17.1 41.5-15.3 44 27.1-14.1 58.4-17.8 87-28 33.4-12 65.7-34.4 67.6-30.9-37 29.4-84.6 37.3-127 54-28.4 11.3-38.3 19.2-39.9 52.3 33.7-20.4 77.1-15 113.8-29.4L659 397c-68.8 47.2-149.4 39.2-171 62.3-5 5.5-17.9 61.5-15.2 65.1.5.7 11.2-8.3 14-9.7 47.7-24.9 122-27.8 171.7-55l35.7-17c-87 58.5-200.8 63.5-220.6 92.2"/></svg>
       <span class="login-path">peekserver@local:~/$ <b>__MODE__</b></span>
       <button type="button" class="login-theme" id="loginTheme" title="切换深浅色" aria-label="切换深浅色"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></button>
     </header>
@@ -8665,7 +9052,7 @@ body{
 <script nonce="__CSP_NONCE__">
 (function(){
   "use strict";
-  /* 品牌 favicon：与主壳同一 peek box，按当前主题/accent 生成*/
+  /* 品牌 favicon：与主壳同一叶片，按当前主题/accent 生成*/
   function _brandHex(v,fallback){
     v=String(v||"").trim();
     var m=/^#([0-9a-f]{6})$/i.exec(v);
@@ -8674,13 +9061,6 @@ body{
     if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
     return fallback;
   }
-  function _brandMix(a,b,t){
-    var x=parseInt(a,16),y=parseInt(b,16),out=[];
-    for(var i=16;i>=0;i-=8){
-      out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
-    }
-    return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
-  }
   function brandFaviconHref(){
     var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
     function tok(name,fallback){
@@ -8688,21 +9068,28 @@ body{
     }
     var accent=tok("--color-accent","2d7d4f");
     var surface=tok("--color-surface","ffffff");
-    var border=tok("--color-border","d0d0cb");
-    var folder=_brandMix(accent,surface,0.65);
+    var p=document.querySelector(".login-logo path,.tb .logo path");
+    if(!p)return "";
+    var d=p.getAttribute("d")||"";
+    if(!d)return "";
+    var vb="249 40 500 920";
+    try{
+      if(p.getBBox){
+        var b=p.getBBox();
+        if(b&&b.width>0&&b.height>0)vb=(b.x-10)+" "+(b.y-10)+" "+(b.width+20)+" "+(b.height+20);
+      }
+    }catch(e){}
     var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
       +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
-      +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
-      +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
-      +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
-      +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
-      +"</svg>";
+      +"<svg x='6' y='6' width='52' height='52' viewBox='"+vb+"' preserveAspectRatio='xMidYMid meet'>"
+      +"<path fill='#"+accent+"' d='"+d+"'/></svg></svg>";
     return "data:image/svg+xml,"+encodeURIComponent(svg);
   }
   function syncBrandFavicon(){
     var l=document.getElementById("brandIcon");
     if(!l)return;
-    try{l.href=brandFaviconHref();}catch(e){}
+    var href=brandFaviconHref();
+    if(href)try{l.href=href;}catch(e){}
   }
   var theme=document.getElementById("loginTheme");
   function apply(t){
@@ -8767,9 +9154,6 @@ _TOOL_CSS = r"""/* ============================================================
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
-  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
-  --color-brand-folder:   #74a786;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -8797,8 +9181,14 @@ _TOOL_CSS = r"""/* ============================================================
   --shadow-lightbox: 0 0 0 1px rgba(0,0,0,.06), 0 32px 80px rgba(28,28,26,.22);
 
   /* ---------- type ----------*/
-  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New", monospace;
-  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
+  /* 中文 fallback；各平台系统中文，不引入像素/打包字体*/
+  --font-cjk:  "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+               "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+               "Noto Sans SC", "WenQuanYi Micro Hei";
+  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New",
+               var(--font-cjk), monospace;
+  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk),
+               "Helvetica Neue", sans-serif;
 
   --text-xs:  10.5px;
   --text-sm:  12px;
@@ -8914,9 +9304,6 @@ _TOOL_CSS = r"""/* ============================================================
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -9069,9 +9456,6 @@ button,input,select,textarea{font:inherit;color:inherit}
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;

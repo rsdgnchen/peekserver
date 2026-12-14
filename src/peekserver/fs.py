@@ -11,6 +11,9 @@ try:
         _PV_DATA_DIRNAME,
         _TRASH_DIR,
         _UPLOAD_FREE_MARGIN,
+        _USB_MARKER,
+        _bump_index_rev,
+        _contains_protected_path,
         _FsCanceled,
         _FsError,
         _is_protected,
@@ -27,16 +30,25 @@ try:
         _trash_cleanup_batch,
         _trash_count,
         _trash_count_invalidate,
+        _trash_dir_guard,
         _trash_manifest,
         _trash_manifest_write,
+        _trash_move_into,
         _trash_move_path,
         _trash_scan,
     )
-    from .upload import _upload_publish, _upload_sanitize_name, _UploadError
+    from .upload import (
+        _upload_publish,
+        _upload_sanitize_name,
+        _UploadError,
+        _usb_quota_reserve,
+        _usb_quota_settle,
+    )
 except ImportError:
     pass  # 合并模式：auth/core/trash/upload 先拼接，名字已在全局空间
 
 import errno
+import math
 import os
 import re
 import secrets
@@ -62,7 +74,10 @@ def _fs_dir_path(st, dir_id):
     path = (st.get("dir_paths") or {}).get(str(dir_id or ""))
     if not path or not os.path.isdir(path):
         raise _FsError(400, "目标目录无效")
-    path = os.path.realpath(path)
+    real = os.path.realpath(path)
+    if real != os.path.normpath(os.path.abspath(path)):
+        raise _FsError(404, "目标目录不可用")
+    path = real
     if not _within_roots(path, st.get("roots_real") or []):
         raise _FsError(404, "目标目录不可用")
     if _is_protected(st, path):
@@ -82,11 +97,17 @@ def _fs_write_guard(st, path):
     放在只读根之后判断，保证真正的只读根仍报「该目录是只读的」。
     """
     real = os.path.realpath(path)
+    # 祖先目录被换成软链时，后续写操作也不能跟着走到别的目录。
+    if real != os.path.normpath(os.path.abspath(path)):
+        raise _FsError(403, "路径含软链接，拒绝操作")
     if not _within_roots(real, st.get("roots_real") or []):
         raise _FsError(404, "路径不在允许根内")
     root = _upload_root_of(real, st.get("roots_real") or [])
     if (st.get("root_read_only") or {}).get(root):
         raise _FsError(403, "该目录是只读的")
+    # USB 自动寻盘标记是保留只读名；匿名面不可删/改名/移动/编辑。
+    if st.get("usb") and os.path.basename(real) == _USB_MARKER:
+        raise _FsError(403, "U 盘标记文件是保留命名空间，只读")
     if _is_protected(st, real):
         raise _FsError(403, "服务自身目录是保留命名空间，只读")
     if _PV_DATA_DIRNAME in os.path.relpath(real, root).split(os.sep):
@@ -105,24 +126,38 @@ def _fs_sources(st, files, dirs):
     out, seen = [], set()
     roots = st.get("roots_real") or []
     for key in files:
+        # 非字符串 key（list/dict 等）作为 dict key 会 TypeError unhashable；
+        # 页面参数异常按 400 处理，别落成 500。
+        if not isinstance(key, str):
+            raise _FsError(400, "文件参数无效")
         path = (st.get("files") or {}).get(key)
         if not path:
             raise _FsError(400, "文件不存在或已失效")
         real = os.path.realpath(path)
         if (os.path.islink(path) or not os.path.isfile(real)
-                or not _within_roots(real, roots)):
+                or real != os.path.normpath(os.path.abspath(path))
+                or not _within_roots(real, roots)
+                or _is_protected(st, real)):
             raise _FsError(400, "文件不可操作")
+        if st.get("usb") and os.path.basename(real) == _USB_MARKER:
+            raise _FsError(403, "U 盘标记文件是保留命名空间，只读")
         if real not in seen:
             seen.add(real)
             out.append((real, False))
     for did in dirs:
+        # 原因同上；目录 id 只能是字符串。
+        if not isinstance(did, str):
+            raise _FsError(400, "目录参数无效")
         path = (st.get("dir_paths") or {}).get(did)
         if not path or not os.path.isdir(path):
             raise _FsError(400, "目录不存在或已失效")
         real = os.path.realpath(path)
-        if (os.path.islink(path) or not _within_roots(real, roots)
+        if (os.path.islink(path) or real != os.path.normpath(os.path.abspath(path))
+                or not _within_roots(real, roots)
                 or _fs_is_root(st, real)):
             raise _FsError(400, "目录不可操作")
+        if _contains_protected_path(st, real):
+            raise _FsError(403, "目录包含服务保留目录，不能操作")
         if real not in seen:
             seen.add(real)
             out.append((real, True))
@@ -151,6 +186,8 @@ def _fs_publish_noreplace(src, final, is_dir):
 
     文件用 `os.link` + unlink（同目录/同盘），不支持硬链接时回退 O_EXCL 占位 +
     `os.replace`；目录先用 `mkdir` 占位再 `rename`（覆盖的是我们刚建的空目录）。
+    link/rename 抛 EXDEV（跨设备，如 `.trash`/目标目录是另一个挂载点）时
+    回退为“复制到 final → 成功后删源”，不再把 EXDEV 裸抛成 500。
     """
     if is_dir:
         try:
@@ -159,18 +196,22 @@ def _fs_publish_noreplace(src, final, is_dir):
             raise _FsError(409, "同名文件已存在")
         try:
             os.rename(src, final)
-        except BaseException:
+        except BaseException as exc:
             try:
                 os.rmdir(final)
             except OSError:
                 pass
+            if isinstance(exc, OSError) and exc.errno == errno.EXDEV:
+                return _fs_publish_copy_fallback(src, final, True)
             raise
         return
     try:
         os.link(src, final)
     except FileExistsError:
         raise _FsError(409, "同名文件已存在")
-    except OSError:
+    except OSError as exc:
+        if exc.errno == errno.EXDEV:
+            return _fs_publish_copy_fallback(src, final, False)
         # 网络盘/不支持硬链接：O_EXCL 占位 + rename，竞态窗口与上传回退一致。
         try:
             fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -179,11 +220,13 @@ def _fs_publish_noreplace(src, final, is_dir):
         os.close(fd)
         try:
             os.replace(src, final)
-        except BaseException:
+        except BaseException as exc:
             try:
                 os.unlink(final)
             except OSError:
                 pass
+            if isinstance(exc, OSError) and exc.errno == errno.EXDEV:
+                return _fs_publish_copy_fallback(src, final, False)
             raise
         return
     try:
@@ -286,46 +329,82 @@ def _fs_move_tree_scan(path):
 
     与 `_fs_tree_size` 的差别：移动是整棵目录搬迁，隐藏项也必须计入；
     软链/特殊文件不能像复制那样静默跳过（否则等于丢数据），由调用方整项拒绝。
+    扫描中的 OSError（无权限/目录刚被删）降级——把该子项当作不可读、
+    blocked 保持 False 并继续；逐项失败留给真正的复制/挂名阶段报错，计划阶段
+    不再整请求 500。
     """
     total, count, blocked = 0, 0, False
-    for entry in os.scandir(path):
-        if entry.is_symlink():
-            blocked = True
-            continue
-        if entry.is_dir(follow_symlinks=False):
-            sub, sub_count, sub_blocked = _fs_move_tree_scan(entry.path)
-            total += sub
-            count += sub_count
-            blocked = blocked or sub_blocked
-        elif entry.is_file(follow_symlinks=False):
-            count += 1
-            try:
-                total += entry.stat(follow_symlinks=False).st_size
-            except OSError:
-                pass
-        else:
-            blocked = True
+    try:
+        entries = os.scandir(path)
+    except OSError:
+        return total, count, blocked
+    try:
+        for entry in entries:
+            if entry.is_symlink():
+                blocked = True
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    sub, sub_count, sub_blocked = _fs_move_tree_scan(entry.path)
+                except OSError:
+                    continue
+                total += sub
+                count += sub_count
+                blocked = blocked or sub_blocked
+            elif entry.is_file(follow_symlinks=False):
+                count += 1
+                try:
+                    total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
+            else:
+                blocked = True
+    except OSError:
+        pass    # 遍历中目录消失等，按“不计大小”降级
+    finally:
+        try:
+            entries.close()
+        except OSError:
+            pass
     return total, count, blocked
 
 
 def _fs_tree_stats(path, show_hidden=False):
-    """复制目录的进度总量：返回 (总字节数, 文件数)，跳过隐藏/软链/`.trash`。"""
+    """复制目录的进度总量：返回 (总字节数, 文件数)，跳过隐藏/软链/`.trash`。
+
+    扫描 OSError 降级为“不计大小”，避免 `_fs_transfer_plan` 因不可读子目录 500。
+    """
     total, count = 0, 0
-    for entry in os.scandir(path):
-        if entry.is_symlink() or entry.name == _TRASH_DIR:
-            continue
-        if entry.name.startswith(".") and not show_hidden:
-            continue
-        if entry.is_dir(follow_symlinks=False):
-            sub, sub_count = _fs_tree_stats(entry.path, show_hidden)
-            total += sub
-            count += sub_count
-        elif entry.is_file(follow_symlinks=False):
-            count += 1
-            try:
-                total += entry.stat(follow_symlinks=False).st_size
-            except OSError:
-                pass
+    try:
+        entries = os.scandir(path)
+    except OSError:
+        return total, count
+    try:
+        for entry in entries:
+            if entry.is_symlink() or entry.name == _TRASH_DIR:
+                continue
+            if entry.name.startswith(".") and not show_hidden:
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    sub, sub_count = _fs_tree_stats(entry.path, show_hidden)
+                except OSError:
+                    continue
+                total += sub
+                count += sub_count
+            elif entry.is_file(follow_symlinks=False):
+                count += 1
+                try:
+                    total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    finally:
+        try:
+            entries.close()
+        except OSError:
+            pass
     return total, count
 
 
@@ -342,6 +421,61 @@ def _fs_move_tree_copy(src, dst, should_stop=None, progress=None):
             _fs_copy_file(entry.path, target, should_stop, progress)
         else:
             raise _FsError(400, "目录含特殊文件，暂不支持跨根移动")
+
+
+def _fs_publish_copy_fallback(src, final, is_dir):
+    """`_fs_publish_noreplace` 的 EXDEV 回退——复制到 final 成功后再删源。
+
+    失败时保留源并清理半成品；复制成功但删源失败时源与副本都在，抛
+    `_FsError(500, ...)` 明确提示手工清理（绝不静默丢数据）。
+    """
+    if is_dir:
+        try:
+            os.mkdir(final, 0o700)
+        except FileExistsError:
+            raise _FsError(409, "同名文件已存在")
+        try:
+            _fs_move_tree_copy(src, final)
+            try:
+                shutil.copystat(src, final)
+            except OSError:
+                pass
+        except BaseException as exc:
+            try:
+                _trash_remove_tree(final)
+            except OSError:
+                pass
+            if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+                raise _FsError(507, "磁盘剩余空间不足")
+            raise
+        try:
+            _trash_remove_tree(src)
+        except OSError as exc:
+            raise _FsError(500, "已复制到目标但删除源失败，请手工检查：%s" % exc)
+        return
+    try:
+        fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        raise _FsError(409, "同名文件已存在")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out, 1024 * 1024)
+        try:
+            shutil.copystat(src, final)
+        except OSError:
+            pass
+    except BaseException as exc:
+        try:
+            os.unlink(final)
+        except OSError:
+            pass
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            raise _FsError(507, "磁盘剩余空间不足")
+        raise
+    try:
+        os.unlink(src)
+    except OSError as exc:
+        raise _FsError(500, "已复制到目标但删除源失败，请手工检查：%s" % exc)
 
 
 def _fs_copy(st, files, dirs, to_dir_id, should_stop=None, tracker=None):
@@ -385,6 +519,8 @@ def _fs_copy(st, files, dirs, to_dir_id, should_stop=None, tracker=None):
             errors.append({"name": name, "status": exc.status, "error": exc.message})
         except OSError as exc:
             errors.append({"name": name, "status": 500, "error": str(exc)})
+    if done:
+        _bump_index_rev(st)          # 复制出的条目对其他客户端可见
     return done, errors
 
 
@@ -402,11 +538,13 @@ def _fs_move_file_same_device(st, src, final, data_dir=None, tracker=None):
     硬链接保留“源进 trash / 可 restore”的语义，trash 与目标指向同一 inode。
     文件系统不支持硬链接（EXDEV/EPERM/EMLINK/EOPNOTSUPP）时返回 False，
     调用方回退到复制+trash。
+    建批次前先过 `_trash_dir_guard`；trash 目录跨设备则直接回退；
+    manifest 写失败时源尚未移动，清理硬链接/批次并报 500（不静默当成功）。
     """
     root = _upload_root_of(src, st.get("roots_real") or [])
     if not root:
         raise _FsError(404, "路径不在允许根内")
-    trash = os.path.join(root, _TRASH_DIR)
+    trash = _trash_dir_guard(root)
     os.makedirs(trash, mode=0o700, exist_ok=True)
     batch = os.path.join(trash, time.strftime("%Y%m%d-%H%M%S")
                          + "-" + secrets.token_hex(3))
@@ -419,6 +557,8 @@ def _fs_move_file_same_device(st, src, final, data_dir=None, tracker=None):
         if os.path.lexists(dest):
             raise _FsError(409, "回收站已有同名条目")
         try:
+            if os.stat(src).st_dev != os.stat(os.path.dirname(dest)).st_dev:
+                raise OSError(errno.EXDEV, "跨设备")
             os.link(src, dest)
             linked = True
         except OSError as exc:
@@ -428,8 +568,16 @@ def _fs_move_file_same_device(st, src, final, data_dir=None, tracker=None):
                 raise
             shutil.rmtree(batch, ignore_errors=True)
             return False
-        _trash_manifest_write(batch, [{"rel": rel, "name": os.path.basename(rel),
-                                       "dir": False}])
+        if not _trash_manifest_write(batch, [{"rel": rel,
+                                              "name": os.path.basename(rel),
+                                              "dir": False}]):
+            # 源仍在原位（只有硬链接），清掉批次并如实报错，让调用方按失败处理。
+            try:
+                os.unlink(dest)
+            except OSError:
+                pass
+            shutil.rmtree(batch, ignore_errors=True)
+            raise _FsError(500, "回收站清单写入失败，源文件未移动")
         try:
             _fs_publish_noreplace(src, final, False)
         except BaseException:
@@ -544,6 +692,8 @@ def _fs_move(st, files, dirs, to_dir_id, data_dir=None, should_stop=None, tracke
             errors.append({"name": name, "status": exc.status, "error": exc.message})
         except OSError as exc:
             errors.append({"name": name, "status": 500, "error": str(exc)})
+    if done:
+        _bump_index_rev(st)          # 移动后源/目标都变了
     return done, errors
 
 
@@ -562,20 +712,28 @@ def _fs_transfer_plan(st, files, dirs, to_dir_id, copy=False):
     for src, is_dir in sources:
         # 不在计划阶段抛逐项错误（只读/软链/同名）：保持既有“逐项失败、200 + errors”
         # 语义；这些仍由 _fs_move/_fs_copy 在同步或 job 内逐项处理。
-        if is_dir:
-            if copy:
-                need, files_n = _fs_tree_stats(src, show_hidden)
-            else:
-                scan = _fs_move_tree_scan(src)
-                need, files_n = scan[0], scan[1]
-            count += files_n
-        else:
-            need = os.path.getsize(src)
-            count += 1
-        total += need
-        same = _fs_same_device(src, target)
         src_root = _upload_root_of(src, roots)
         dst_root = _upload_root_of(target, roots)
+        # 同根目录移动就是一次 rename（瞬时），不必全树扫描；同时避免不可读
+        # 子目录把计划阶段变成 500。
+        if is_dir and not copy and src_root == dst_root:
+            continue
+        try:
+            if is_dir:
+                if copy:
+                    need, files_n = _fs_tree_stats(src, show_hidden)
+                else:
+                    scan = _fs_move_tree_scan(src)
+                    need, files_n = scan[0], scan[1]
+            else:
+                need = os.path.getsize(src)
+                files_n = 1
+        except OSError:
+            # 扫描/stat 失败降级为“不计大小”，逐项错误留给落盘阶段。
+            need, files_n = 0, 0
+        total += need
+        count += files_n
+        same = _fs_same_device(src, target)
         if not copy and src_root == dst_root:
             continue                    # 同根 rename 是瞬时的，不必 job
         if is_dir:
@@ -614,6 +772,10 @@ def _fs_job_public(job):
         started = job.get("started")
         finished = job.get("finished")
         t0 = job.get("_t0") or time.monotonic()
+    # 终态与 phase 分两步赋值，轮询可能读到 state=done 而 phase 仍是
+    # finalizing（全量用例偶发断言失败）；终态一律对外报 phase=done。
+    if state in ("done", "error", "canceled"):
+        phase = "done"
     pct = 100 if state == "done" else (
         min(100, int(done * 100 / total)) if total > 0 else 0)
     eta = None
@@ -676,11 +838,24 @@ def _fs_job_run(job, st, kind, files, dirs, to_dir_id, data_dir):
         job["state"] = "error"
         job["error"] = str(exc) or exc.__class__.__name__
     finally:
+        # job 终态释放配额并刷新用量/索引；USB handler 在启动阶段的
+        # `_usb_after_write` 看不到 job 完成后的实际占用，必须在这里补一次。
+        reserved = int(job.get("usb_reserved") or 0)
+        if reserved:
+            _usb_quota_settle(st, reserved)
+            job["usb_reserved"] = 0
+        refresh = st.get("usb_after_write")
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:
+                pass
         job["phase"] = "done"
         job["finished"] = time.time()
 
 
-def _fs_job_start(st, kind, files, dirs, to_dir_id, plan, data_dir=None):
+def _fs_job_start(st, kind, files, dirs, to_dir_id, plan, data_dir=None,
+                  usb_reserved=0):
     """创建并启动一个后台 move/copy job；同一时间只允许一个。"""
     with _FS_JOBS_LOCK:
         _fs_job_purge_locked()
@@ -692,7 +867,8 @@ def _fs_job_start(st, kind, files, dirs, to_dir_id, plan, data_dir=None):
                "n": int(plan.get("n") or 0), "total": int(plan.get("total") or 0),
                "done": 0, "current": "", "error": None, "result": None,
                "started": time.time(), "finished": None,
-               "_t0": time.monotonic(), "cancel": threading.Event()}
+               "_t0": time.monotonic(), "cancel": threading.Event(),
+               "usb_reserved": int(usb_reserved or 0)}
         _FS_JOBS[job_id] = job
     threading.Thread(target=_fs_job_run,
                      args=(job, st, kind, files, dirs, to_dir_id, data_dir),
@@ -708,6 +884,7 @@ def _fs_rename(st, key, dir_id, name):
     if final == src:
         return src
     _fs_publish_noreplace(src, final, is_dir)
+    _bump_index_rev(st)              # 改名后旧快照失效
     return final
 
 
@@ -716,6 +893,7 @@ def _fs_mkdir(st, dir_id, name):
     _fs_write_guard(st, target)
     final = _fs_target(target, name)
     os.mkdir(final, 0o755)
+    _bump_index_rev(st)              # 新目录进索引/树
     return final
 
 
@@ -725,6 +903,7 @@ def _fs_newfile(st, dir_id, name):
     final = _fs_target(target, name)
     fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     os.close(fd)
+    _bump_index_rev(st)              # 新空文件进索引
     return final
 
 
@@ -744,6 +923,10 @@ def _fs_edit(st, key, content, mt):
     try:
         mt = float(mt)
     except (TypeError, ValueError):
+        raise _FsError(400, "缺少文件 mtime")
+    # NaN/Infinity 能通过 float()，却会让下面的 `abs(cur_mt - mt) > 0.001`
+    # 恒为 False，从而绕过冲突检测——与分享编辑  同口径直接 400。
+    if not math.isfinite(mt):
         raise _FsError(400, "缺少文件 mtime")
     path = (st.get("files") or {}).get(key)
     if not path:
@@ -780,23 +963,42 @@ def _fs_edit(st, key, content, mt):
     text = content.replace("\r\n", "\n")
     if "\r\n" in original:                    # 保留原行尾风格，避免整文件 diff
         text = text.replace("\n", "\r\n")
-    data = text.encode("utf-8-sig" if bom else "utf-8")
+    try:
+        data = text.encode("utf-8-sig" if bom else "utf-8")
+    except UnicodeEncodeError:
+        # 孤立代理项（如 JSON 里的 "\ud800"）无法 UTF-8 编码，按 400 处理，
+        # 不要让 UnicodeEncodeError 裸抛成 500。
+        raise _FsError(400, "内容含无法按 UTF-8 编码的字符")
     if len(data) > _EDIT_MAX_BYTES:
         raise _FsError(413, "文件超过编辑上限（2 MiB）")
-    fd, tmp = _temp_file(os.path.dirname(real), "write")
+    usb_reserved = 0
+    if st.get("usb"):
+        growth = max(0, len(data) - len(raw))
+        if growth and not _usb_quota_reserve(st, growth):
+            raise _FsError(413, "U 盘容量不足")
+        usb_reserved = growth
     try:
-        with os.fdopen(fd, "wb") as out:
-            out.write(data)
-        os.chmod(tmp, mode)
-        os.replace(tmp, real)                 # 覆盖同一文件；临时文件已在同目录
-        _temp_unmark(tmp)
-    except BaseException:
+        fd, tmp = _temp_file(os.path.dirname(real), "write")
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        _temp_unmark(tmp)
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            os.chmod(tmp, mode)
+            os.replace(tmp, real)             # 覆盖同一文件；临时文件已在同目录
+            _temp_unmark(tmp)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            _temp_unmark(tmp)
+            raise
+    except BaseException:
+        if st.get("usb"):
+            _usb_quota_settle(st, usb_reserved)
         raise
+    if st.get("usb"):
+        _usb_quota_settle(st, usb_reserved)
+    _bump_index_rev(st)                  # 编辑改变 size/mtime，需其他客户端重取
     return {"success": True, "s": len(data), "mt": os.path.getmtime(real), "_path": real}
 
 
@@ -809,12 +1011,19 @@ def _fs_delete(st, files, dirs, data_dir=None):
         by_root.setdefault(root, []).append((src, is_dir))
     done, errors = 0, []
     for root, group in by_root.items():
-        trash = os.path.join(root, _TRASH_DIR)
         try:
+            # 先做写侧 `.trash` 守卫（软链/非目录 403），再建批次；跨设备
+            # rename 由 `_trash_move_into` 回退为复制+删源。
+            trash = _trash_dir_guard(root)
             os.makedirs(trash, mode=0o700, exist_ok=True)
             batch = os.path.join(trash, time.strftime("%Y%m%d-%H%M%S")
                                  + "-" + secrets.token_hex(3))
             os.mkdir(batch, 0o700)
+        except _FsError as exc:
+            for src, _is_dir in group:
+                errors.append({"name": os.path.basename(src), "status": exc.status,
+                               "error": exc.message})
+            continue
         except OSError as exc:
             for src, _is_dir in group:
                 errors.append({"name": os.path.basename(src), "status": 500,
@@ -825,10 +1034,7 @@ def _fs_delete(st, files, dirs, data_dir=None):
             rel = os.path.relpath(src, root)
             dest = os.path.join(batch, rel)
             try:
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                if os.path.lexists(dest):
-                    raise _FsError(409, "回收站已有同名条目")
-                os.rename(src, dest)
+                _trash_move_into(src, dest, is_dir)
                 manifest.append({"rel": rel, "name": os.path.basename(rel),
                                  "dir": bool(is_dir)})
                 done += 1
@@ -838,12 +1044,21 @@ def _fs_delete(st, files, dirs, data_dir=None):
             except OSError as exc:
                 errors.append({"name": rel, "status": 500, "error": str(exc)})
         if manifest:
-            _trash_manifest_write(batch, manifest)
+            if not _trash_manifest_write(batch, manifest):
+                # 文件已在批次里（可手工恢复），不能回滚删数据，但必须把
+                # 恢复性风险逐项透传给调用方，而不是“删除成功”静默收场。
+                for rec in manifest:
+                    errors.append({
+                        "name": rec["rel"], "status": 500,
+                        "error": "已移入回收站但清单写入失败，请用 trash list/手工恢复",
+                    })
         else:
             try:
                 os.rmdir(batch)
             except OSError:
                 pass
+    if done:
+        _bump_index_rev(st)          # 删除后索引/回收站计数变化
     return done, errors
 
 
@@ -876,6 +1091,8 @@ def _fs_restore(st, ids, data_dir=None):
             errors.append({"name": rel, "status": exc.status, "error": exc.message})
         except OSError as exc:
             errors.append({"name": rel, "status": 500, "error": str(exc)})
+    if done:
+        _bump_index_rev(st)          # 恢复后文件重新进索引
     return done, errors
 
 

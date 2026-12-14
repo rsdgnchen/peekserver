@@ -115,6 +115,20 @@ svg{ display:block; }
   white-space:nowrap;
 }
 .cmd .k b{ color: var(--color-text); font-weight:400; }
+/* 命令栏 confirm 模式——问句占满输入位，右侧 cancel · confirm；沿用 .b 文本按钮*/
+#cmdAsk{
+  flex:1; min-width:0; display:block;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color: var(--color-text);
+}
+#cmdAsk[hidden]{ display:none; }
+#cmdAsk.danger{ color: var(--color-danger); }
+#cmdActs{ display:flex; align-items:baseline; gap: var(--space-1); flex:none; }
+#cmdActs[hidden]{ display:none; }
+#cmdActs .sep{
+  color:var(--color-text-tertiary); font-size:var(--text-xs); line-height:1;
+  margin:0 2px; user-select:none; pointer-events:none;
+}
 
 /* ===== 主体 =====*/
 .bd{
@@ -315,11 +329,25 @@ svg{ display:block; }
 /* 编辑态不再用整框 accent outline；模式由 preview 头的 editing 标签表达*/
 .mn.pv-mode .pv{ display:flex; flex-direction:column; }
 /* ===== app 插件视图 =====*/
-.pluginview{ display:none; flex:1; min-height:0; min-width:0; background:var(--color-surface); }
+.pluginview{ display:none; flex:1; flex-direction:column; min-height:0; min-width:0; background:var(--color-surface); }
 .mn.plugin-mode .pluginview{ display:flex; }
 .mn.plugin-mode .stat, .mn.plugin-mode .chips, .mn.plugin-mode #content,
 .mn.plugin-mode #pager, .mn.plugin-mode .ft, .mn.plugin-mode .pv{ display:none; }
-.pluginview iframe{ width:100%; height:100%; border:0; background:var(--color-surface); }
+/* 旧版浏览器数据导入提示——插件 pane 内横幅，不再是弹层*/
+.plugin-banner{
+  flex:none; display:flex; align-items:center; gap: var(--space-2);
+  min-height: var(--foot-h); padding:0 var(--space-3);
+  background: var(--color-surface-muted);
+  border-bottom: var(--border-w) solid var(--color-border);
+  font-size: var(--text-sm); color: var(--color-text-secondary);
+}
+.plugin-banner[hidden]{ display:none; }
+.plugin-banner #pluginBannerText{
+  flex:1; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.plugin-banner .sp{ flex:none; display:flex; align-items:baseline; gap: var(--space-1); }
+.pluginview iframe{ flex:1; min-height:0; width:100%; height:auto; border:0; background:var(--color-surface); }
 html.plugin-mode .cmd{ display:none; }
 /* #actionbar 的 ID 规则在下方覆盖类选择器，需用更高的 ID+class 选择器隐藏。*/
 html.plugin-mode #actionbar{ display:none; }
@@ -542,14 +570,8 @@ html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
 .sd .frow:hover{ background: var(--color-accent-soft); color: var(--color-accent); }
 .sd .frow.on{ color: var(--color-accent); font-weight:500; }
 .sd .frow .dot{ width:var(--dot-sm); height:var(--dot-sm); border-radius:50%; background:currentColor; opacity:.55; flex:none; }
-/* SYSTEM 行用 16px 线性图标替代圆点；与树/文件类型同一套 24 grid / 1.7*/
+/* SYSTEM 行只留 caret 槽的 3px 暗点；隐藏 frow 默认圆点，避免双标记*/
 .sd .frow.sys .dot{ display:none; }
-.sd .frow .sico{
-  width:16px; height:16px; flex:0 0 16px; display:inline-flex; align-items:center;
-  justify-content:center; color:var(--color-text-tertiary);
-}
-.sd .frow .sico svg{ width:16px; height:16px; }
-.sd .frow.on .sico{ color:var(--color-accent); }
 /* 目录树的展开箭头（复用 chevron-right，展开时旋转 90°；空位保持对齐）*/
 .sd .frow .car{
   width:14px; height:14px; flex:none; color: var(--color-text-tertiary);
@@ -860,6 +882,9 @@ html.sd-off .sd-resizer, html.pv-full .sd-resizer, html.share-mode .sd-resizer{ 
 @media (max-width:__BP_MOBILE__){ #pvBody .md{ padding: var(--space-2); } }
 @media (max-width:__BP_MOBILE__){ .pvhead{ gap: var(--space-2); } .pvh-facts #lbMeta{ display:none; } }
 @media (max-width:__BP_MOBILE__){ #pvBody .lb-ta{ font-size:16px; } }
+/* iOS Safari 聚焦 <16px 输入框会自动放大；命令栏输入框在手机上固定 16px。
+   保留双指缩放，不改 viewport；桌面仍 13px。*/
+@media (max-width:__BP_MOBILE__){ .cmd input{ font-size:16px; } }
 
 /* 手机详情：当前 .xsheet 套 sheet 外观*/
 .xsheet{ position:fixed; left:0; right:0; bottom:0; z-index:var(--z-sheet); max-height:var(--sheet-max); display:flex; flex-direction:column; background: var(--color-surface); border-top: var(--border-w) solid var(--color-border); box-shadow: var(--shadow-drawer); transform:translateY(100%); transition: transform var(--dur-base) var(--ease-out); }
@@ -1360,10 +1385,7 @@ html.host-view #content tr > :first-child{ display:none; }
 html.host-view #selBox{ display:none !important; }
 html.host-view #content .cbx{ display:none !important; }
 
-/* 手机 dock 多一个 hosting 后隐藏文本按钮间的中点分隔，保证单行不溢出。*/
-@media (max-width:__BP_MOBILE__){
-  #actionbar .sp .sep{ display:none; }
-}
+/* 手机 dock 恢复文本按钮间的中点； 已支持横向滑动，不再靠隐藏分隔保证单行。*/
 
 /* hosting 管理视图的流量上限 ∞——绿色下划线，点击切 8/16G。*/
 .hostlist .host-cap{
@@ -1504,10 +1526,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   background:var(--color-surface-muted); color:var(--color-accent);
 }
 .tb .acct-item.danger{ color:var(--color-danger); }
-.tb .logo{ width:13px; height:13px; display:block; flex:none; }
-.tb .logo .folder{ fill: var(--color-brand-folder); }
-.tb .logo .gap{ fill: var(--color-surface-muted); }
-.tb .logo .file{ fill: var(--color-accent); }
+.tb .logo{ width:16px; height:16px; display:block; flex:none; fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/

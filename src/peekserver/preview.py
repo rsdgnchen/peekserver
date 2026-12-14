@@ -4,7 +4,7 @@
 # HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
 
 try:
-    from .auth import _auth_connect, _csp_nonce, _page_csp
+    from .auth import _auth_connect, _auth_const_eq, _csp_nonce, _page_csp
     from .config import PEEK_HOST, PEEK_PORT, PEEK_TTL
     from .core import (
         _AUDIO_EXTS,
@@ -14,8 +14,11 @@ try:
         _PV_DATA_DIRNAME,
         _STATE_LOCK,
         _TRASH_DIR,
+        _USB_MARKER,
         _VIDEO_EXTS,
         _ZIP_TEXT_EXTS,
+        _BoundedThreadingHTTPServer,
+        _bump_index_rev,
         _cached_target_ok,
         _detect_lan_ip,
         _display_path,
@@ -72,8 +75,10 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import stat
+import sys
 import threading
 import time
 import zipfile
@@ -102,6 +107,26 @@ def _noscript_note(total):
 # 设 `httpd.timeout` 无效——`serve_forever` 明确忽略它（标准库文档）。只连不发的客户端
 # 最多占线程 60s；正常上传只要持续有数据就不受影响（`receive` 的 30s idle 另有覆盖）。
 _HTTP_TIMEOUT = 60
+
+# `handle_error` 的一行日志节流（同类异常 60s 内只打印一次）。刻意不复用
+# `auth._auth_stderr_allowed`：preview 不以 auth 为依赖方向（避免包模式新增环）。
+_PV_ERR_LAST = {}
+_PV_ERR_LOCK = threading.Lock()
+
+
+def _preview_stderr_allowed(key, window=60):
+    """同类异常在 window 秒内是否允许再打印一行（模块级 dict + 锁，参考 auth 同名助手）。"""
+    now = time.time()
+    with _PV_ERR_LOCK:
+        last = _PV_ERR_LAST.get(key)
+        if last is not None and now - last < window:
+            return False
+        _PV_ERR_LAST[key] = now
+        if len(_PV_ERR_LAST) > 256:
+            for old_key, ts in list(_PV_ERR_LAST.items()):
+                if now - ts > window * 4:
+                    _PV_ERR_LAST.pop(old_key, None)
+    return True
 
 
 # 版本号 `_PEEK_VERSION` 定义在 config.py（**单一来源**）：合并产物由先拼接的
@@ -148,7 +173,8 @@ def _raw_key(root_alias, relpath):
     - **多个服务根**下同 relpath 的文件各有一条互不遮蔽的键（初版用"取首个"会互相遮蔽）；
     - 单个根等价于现在的 `raw/<relpath>`，名字可读；
     - 别名带数字，不会与真实文件名（`a`/`b`）混淆。
-    无归属根（非目录入参的单文件）没有别名，直接退回裸 relpath（=basename）。
+    无归属根（非目录入参的单文件）没有别名，直接退回裸 relpath（=basename）；
+    多个这种文件同名时的键冲突由 `_raw_map_build` 按文件顺序唯一化。
     """
     if not root_alias:
         return relpath
@@ -161,6 +187,42 @@ def _raw_key_of(roots_real, abspath):
     return _raw_key(alias, rel)
 
 
+def _raw_map_build(roots_real, files, names):
+    """`serve` 的 `raw/` 查表：按文件顺序建 `raw_map`，键冲突时唯一化。
+
+    签名与返回：
+    - `roots_real`：服务根 realpath 列表（可空——显式文件参数不产生根）；
+    - `files`：最终文件集合（已去重/截断，顺序即取号顺序）；
+    - `names`：`realpath -> 展示名`；
+    - 返回 `(raw_map, file_raw_key)`：
+      `raw_map` 为 `raw/` 键 -> 文件键（`<序号>-<展示名>`），即父进程写进
+      `raw_map` / 状态文件的表；`file_raw_key` 为文件键 -> 唯一化后的 `raw/` 键，
+      供 `_file_entry` 生成 `u`/`k2`（保证同名文件两条 entry 的 URL 不同）。
+
+    **唯一化规则**：`_raw_key_of` 对"无根归属"（非目录入参的单文件）退回裸 basename，
+    不同目录的同名文件会得到同一键，旧实现里后者静默覆盖前者（点第一个预览/相对资源
+    打到第二个文件）。这里按文件顺序处理：首个保持原键，后续依次 `原键~2`、`原键~3`…
+    （循环到不与已占用键冲突为止，故也不会撞上真实名叫 `x.html~2` 的文件）。
+
+    `~` 在 URL 里无需转义（`_quote(..., safe="/-._~")` 保留）；这些键**只用于查表**
+    （`_raw_lookup` 精确命中 / `_serve_asset` 的精确 `.get`），绝不拼磁盘路径——
+    路径始终来自白名单 `files` 表。basename 兜底仍只认完整末段，唯一化键不会误命中。
+    """
+    raw_map = {}
+    file_raw_key = {}
+    for i, p in enumerate(files, start=1):
+        key = "%d-%s" % (i, names.get(p) or os.path.basename(p))
+        base = _raw_key_of(roots_real, p)
+        rk = base
+        n = 2
+        while rk in raw_map:
+            rk = "%s~%d" % (base, n)
+            n += 1
+        raw_map[rk] = key
+        file_raw_key[key] = rk
+    return raw_map, file_raw_key
+
+
 def _raw_lookup(raw_map, rel, aliases=()):
     """`GET /<token>/raw/<rel>` 的查表：精确路径 → 唯一 basename 兼容。
 
@@ -171,6 +233,9 @@ def _raw_lookup(raw_map, rel, aliases=()):
 
     兜底只对**裸文件名**生效、且会去掉开头的根别名段：带路径段的请求若没精确命中，
     按 basename 找毫无意义（会命中任意目录的同名文件，把层级这一步整个架空）。
+
+    无根归属的同名文件在表里是 `x.html` / `x.html~2` 这类唯一化键——精确请求
+    各取各的；`x.html~2` 的末段与 `x.html` 不同，basename 兜底不会误命中。
     """
     if not raw_map:
         return None
@@ -374,6 +439,11 @@ def _file_entry(key, abspath, base, name=None, roots_real=None, force_download_h
     else:
         raw_root, raw_rel, raw_alias = _raw_parts(roots_real, abspath)
     raw_url_rel = _raw_key(raw_alias, raw_rel)
+    # 无根归属的同名文件 raw 键被唯一化成 `x.html~2`（`_raw_map_build`），URL/`k2`
+    # 必须用唯一化后的键——否则两条 entry 的 `u` 相同，点第一个预览会打开第二个文件。
+    # 反查表只由 serve 状态提供（服务模式键天然唯一、不设此表），缺失时行为同旧版。
+    if st is not None:
+        raw_url_rel = (st.get("raw_by_key") or {}).get(key) or raw_url_rel
     if download_only:
         url = base + "dl/" + key
     else:
@@ -463,6 +533,8 @@ def _register_files(st, paths, no_symlink=False, trusted=False):
                 "mt_ns": int(stat_result.st_mtime_ns),
             }
             entries.append((key, full, entry))
+        if added:
+            _bump_index_rev(st)      # 新增文件即递增索引修订号
         return entries, added
 
 
@@ -501,7 +573,12 @@ def _client_files(st):
     roots_real = st.get("roots_real") or []
     meta = st.get("file_meta") or {}
     out = []
-    for key, path in st["files"].items():
+    # 读侧先快照——写侧持 _STATE_LOCK 时会增删 st["files"]，直接迭代视图可能
+    # 抛 RuntimeError: dictionary changed size during iteration。快照本身也必须在锁内，
+    # 否则 `list(dict.items())` 仍可能撞上写侧（RLock 可重入，嵌套调用安全）。
+    with _STATE_LOCK:
+        file_items = list(st["files"].items())
+    for key, path in file_items:
         # 每文件只 stat 一次（删除即时收敛）；root/rel/alias 用扫描缓存。
         try:
             stat_result = os.stat(path)
@@ -531,6 +608,25 @@ def _client_files(st):
             item["rn"] = 1                 # 预览头点击改名的入口
         out.append(item)
     return out
+
+
+def _client_files_snapshot(st):
+    """返回与 `index_rev` 一致的 files 快照（seqlock 重试）。
+
+    `_client_files` 逐文件 stat 时可能撞上并发写；先读 rev、构建快照、再读 rev，
+    两次相同才认为快照对应当前 rev。3 次仍不稳时在锁内构建一次（单用户场景极罕见）。
+    """
+    for _ in range(3):
+        with _STATE_LOCK:
+            before = int(st.get("index_rev") or 0)
+        files = _client_files(st)
+        with _STATE_LOCK:
+            after = int(st.get("index_rev") or 0)
+        if before == after:
+            return files, after
+    with _STATE_LOCK:
+        files = _client_files(st)
+        return files, int(st.get("index_rev") or 0)
 
 
 def _zip_compress_type(path):
@@ -569,7 +665,8 @@ _PV_CSP = (
     "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob:; font-src 'self' data:; "
     "media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; "
-    "object-src 'none'; base-uri 'none'; form-action 'none'"
+    "object-src 'none'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'self'"
 )
 # 按需联网版 CSP。sandbox / frame / object / base / form 一律不动，只放开子资源
 # 与 connect-src；脚本仍在 opaque origin，读不到父页/cookie。
@@ -580,7 +677,8 @@ _PV_CSP_ONLINE = (
     "img-src 'self' https: http: data: blob:; font-src 'self' https: http: data:; "
     "media-src 'self' https: http: data: blob:; "
     "connect-src 'self' https: http: ws: wss:; frame-src 'none'; "
-    "object-src 'none'; base-uri 'none'; form-action 'none'"
+    "object-src 'none'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'self'"
 )
 _PV_TTL = 3600                       # 预览 URL 的 capability 有效期；刷新页面换新 token
 # 0.41.1：/pv 的类型白名单。文档本身只放行 html/htm/svg；
@@ -718,7 +816,8 @@ def _zip_collect(st, keys, dir_ids):
     """把文件 key 与目录 id 展开成去重文件列表 + 空目录列表。
 
     返回 `files/count/bytes/empty_dirs/skipped/too_many/too_big`。递归只读、不跟随
-    软链、跳过隐藏项与 `.trash`；到硬上限立即停止，由调用方决定 413。
+    软链、跳过隐藏项、`.trash` 与  保留命名空间（服务数据/配置/插件目录）；到硬上限
+    立即停止，由调用方决定 413。
     """
     roots_real = st.get("roots_real") or []
     known = st.get("files") or {}
@@ -738,6 +837,9 @@ def _zip_collect(st, keys, dir_ids):
             return
         try:
             real = os.path.realpath(path)
+            #  保留命名空间即使位于允许根内也不得进入 zip（读取面收口）。
+            if _is_protected(st, real):
+                return
             if not os.path.isfile(real):
                 return
             size = os.path.getsize(real)
@@ -763,7 +865,8 @@ def _zip_collect(st, keys, dir_ids):
                 add_file(path)
     for dir_id in dir_ids:
         path = _zip_dir_path(st, dir_id)
-        if not path or path in seen_dirs:
+        # 选中的目录本身落在保留命名空间内时整棵跳过（不下降），也不登记为空目录。
+        if not path or path in seen_dirs or _is_protected(st, path):
             continue
         seen_dirs.add(path)
         before = len(files)
@@ -791,6 +894,8 @@ def _zip_collect(st, keys, dir_ids):
                     continue
                 try:
                     if entry.is_symlink():
+                        continue
+                    if _is_protected(st, entry.path):   # 保留命名空间不下降
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         stack.append((entry.path, depth + 1))
@@ -850,8 +955,12 @@ def _zip_open_checked(st, path):
         if roots:
             if not _within_roots(real, roots):
                 return None
-        elif path not in set((st.get("files") or {}).values()):
-            return None
+        else:
+            # 无服务根时回查白名单，快照在锁内取（与注册写侧互斥）。
+            with _STATE_LOCK:
+                known = set((st.get("files") or {}).values())
+            if path not in known:
+                return None
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                      | getattr(os, "O_NONBLOCK", 0))
         try:
@@ -895,7 +1004,7 @@ def _zip_plan_take(st, pid):
         entry = _ZIP_PLANS.pop(pid, None)
     if not entry or entry["expires"] <= now:
         return None
-    if not hmac.compare_digest(entry["sid"], _zip_session_id(st)):
+    if not _auth_const_eq(entry["sid"], _zip_session_id(st)):
         return None
     return entry
 
@@ -1170,6 +1279,30 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             raise _BodyError(400, "请求读取失败")
 
+    def _drain_body(self, limit=1024 * 1024):
+        """有界读掉并丢弃请求体。
+
+        `POST /refresh` 等只读路由不消费请求体；HTTP/1.0 下连接关闭时若内核发送队列里
+        仍有未读数据，会回 TCP RST 丢掉已写好的响应（实测偶发 `ConnectionResetError`，
+        全量测试 flaky 根因）。在路由入口先读掉 body，让 close 走正常 FIN。
+        按 ≤64KiB 块读、总量封顶 `limit`；任何读失败/超限都静默返回（不影响响应）。
+        """
+        try:
+            length = int(self.headers.get("Content-Length", "") or 0)
+        except (TypeError, ValueError):
+            return
+        if length <= 0:
+            return
+        remaining = min(length, limit)
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            return
+
     def _state(self):
         """请求级状态优先（服务模式注入了 session/csrf），否则用进程级预览状态。"""
         return getattr(self, "_request_state", None) or type(self).state
@@ -1215,7 +1348,7 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 self._serve_single_page(st, st["single"])
                 return
             target = self._single_relative_file(st, rel)
-            if target is not None:
+            if target is not None and _cached_target_ok(st, target):
                 self._serve_file(target)
                 return
             self.send_error(404)
@@ -1389,6 +1522,9 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 max_bytes=length)
             if rel is None:
                 dest = _serve_upload_unique(tmp, target, original)
+                # 摘掉临时文件标记——serve 模式没有启动清理，残留
+                # `.peek-upload-*.owner` 会永远留在收发箱目录里。
+                _temp_unmark(tmp)
                 tmp = None
                 is_new = True
             else:
@@ -1474,25 +1610,45 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         只重扫**用户本来要求预览的范围**，不会因为一次刷新把懒展开出来的子目录文件挤掉，
         也不会去遍历用户没要求过的层级。非破坏性（只登记白名单，不动任何文件）。
         """
+        # 先读掉并丢弃请求体——service 与 preview 两个分支都在这里汇合；不读会在
+        # HTTP/1.0 关连接时触发 TCP RST，偶发把已写好的大响应丢掉（测试 flaky 根因）。
+        self._drain_body()
         exp = st.get("expand") or {}
         paths = exp.get("paths") or []
         if st.get("service"):
             # 5s 轮询走目录签名快路径；手动刷新/写后 rescan 带 ?full=1 强制重扫。
             query = _parse_qs(_urlsplit(self.path).query)
             force = (query.get("full") or [""])[0].lower() in ("1", "true", "yes")
-            added, changed = _service_refresh_files(st, force=force)
+            # 客户端带 since=上次 rev；rev 不同就必须回全量（USB 的 eager refresh
+            # 会提前更新 dir_sig，只靠签名快路径会让其他客户端永远看不到写）。
+            since = None
+            raw_since = (query.get("since") or [""])[0]
+            if raw_since:
+                try:
+                    since = int(raw_since)
+                except ValueError:
+                    since = None
+            added, scan_changed = _service_refresh_files(st, force=force)
+            with _STATE_LOCK:
+                rev = int(st.get("index_rev") or 0)
+            changed = bool(scan_changed)
+            if since is not None and since != rev:
+                changed = True
             if not changed:
                 self._send_bytes(json.dumps({
-                    "success": True, "changed": False, "added": 0,
+                    "success": True, "changed": False, "added": 0, "rev": rev,
                     "trash_count": _trash_count(st)}).encode("utf-8"),
                     "application/json")
                 return
-            dirs = []
-            for recs in (st.get("dirs") or {}).values():
-                dirs.extend(recs)
+            # 读侧在 _STATE_LOCK 内快照（写侧增删会触发
+            # RuntimeError: dictionary changed size during iteration）。
+            files, rev = _client_files_snapshot(st)
+            with _STATE_LOCK:
+                dirs = [rec for recs in list((st.get("dirs") or {}).values())
+                        for rec in list(recs)]
             self._send_bytes(json.dumps({"success": True, "changed": True,
-                                         "added": added,
-                                         "files": self._client_files(st),
+                                         "added": added, "rev": rev,
+                                         "files": files,
                                          "dirs": dirs,
                                          "trash_count": _trash_count(st)})
                              .encode("utf-8"), "application/json")
@@ -1510,9 +1666,9 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         _serve_publish_dirs(st)
         if added:
             self._persist_files(st)
-        dirs = []
-        for recs in (st.get("dirs") or {}).values():
-            dirs.extend(recs)
+        with _STATE_LOCK:                       # 锁内快照目录索引
+            dirs = [rec for recs in list((st.get("dirs") or {}).values())
+                    for rec in list(recs)]
         self._send_bytes(json.dumps({"success": True, "added": added,
                                      "files": self._client_files(st),
                                      "dirs": dirs}).encode("utf-8"),
@@ -1600,9 +1756,14 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             return
         try:
             cur = _read_state_at(path) or {}
-            cur["files"] = list(st["files"].values())
-            cur["raw_map"] = st.get("raw_map") or {}
-            cur["names"] = st.get("names") or {}
+            # 读侧在 _STATE_LOCK 内快照三张共享表，避免落盘时与注册写侧并发迭代。
+            with _STATE_LOCK:
+                files = list(st["files"].values())
+                raw_map = dict(st.get("raw_map") or {})
+                names = dict(st.get("names") or {})
+            cur["files"] = files
+            cur["raw_map"] = raw_map
+            cur["names"] = names
             _write_state_at(path, cur)
         except OSError:
             pass
@@ -1653,7 +1814,7 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                     dir_ids = []
                 pid = payload.get("pid") or ""
                 zip_epoch = payload.get("e") or ""
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             self.send_error(400)
             return
         if not isinstance(keys, list) or not isinstance(dir_ids, list):
@@ -1661,20 +1822,26 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             return
         pid = pid if isinstance(pid, str) else ""
         if st.get("service"):
-            csrf = self.headers.get("X-CSRF-Token", "")
-            if not csrf and form is not None:
-                csrf = (form.get("csrf") or [""])[0]
-            expected = st.get("csrf") or ""
-            if not csrf or not expected or not hmac.compare_digest(csrf, expected):
-                self.send_error(403)
-                return
-            # 0.41.1：批量下载同样吃索引代数（表单可带 `e`；旧脚本不带时保持兼容）。
-            if zip_epoch and not hmac.compare_digest(
-                    str(zip_epoch), str(st.get("epoch") or "")):
-                self._send_bytes(json.dumps(
-                    {"success": False, "error": "索引已过期，请刷新页面"}).encode("utf-8"),
-                    "application/json", status=409)
-                return
+            # USB 面在 `_UsbHandler.do_POST` 已做 Origin/Host 校验，且没有
+            # session/CSRF；CSRF/代数门控只约束已登录的 `run` 面（语义保持不变）。
+            # USB 仍走 service 分支（`dir_ids` 照常保留，目录 zip 不受影响）。
+            if not st.get("usb"):
+                csrf = self.headers.get("X-CSRF-Token", "")
+                if not csrf and form is not None:
+                    csrf = (form.get("csrf") or [""])[0]
+                expected = st.get("csrf") or ""
+                # 客户端字符串比较用常量时间且不挑字符集的助手（非 ASCII 不抛
+                # TypeError；纯 bytes 的 `_pv_verify` 签名比较仍用 hmac.compare_digest）。
+                if not csrf or not expected or not _auth_const_eq(csrf, expected):
+                    self.send_error(403)
+                    return
+                # 0.41.1：批量下载同样吃索引代数（表单可带 `e`；旧脚本不带时保持兼容）。
+                if zip_epoch and not _auth_const_eq(
+                        str(zip_epoch), str(st.get("epoch") or "")):
+                    self._send_bytes(json.dumps(
+                        {"success": False, "error": "索引已过期，请刷新页面"}).encode("utf-8"),
+                        "application/json", status=409)
+                    return
         else:
             dir_ids = []              # serve 预览保持只打包文件，不递归目录
         plan = _parse_qs(_urlsplit(self.path).query).get("plan") == ["1"]
@@ -1832,7 +1999,10 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         base = _state_base(st)
         #  文件管理器：全集合索引（跨页灯箱导航 + 列表视图 + 过滤用）。
         # ensure_ascii=True：脚本内注入 ASCII 安全（拒绝任何 </script> 注入面）。
-        for key, path in files_map.items():
+        # 快照在 _STATE_LOCK 内取（写侧注册新文件持同一把 RLock）。
+        with _STATE_LOCK:
+            file_items = list(files_map.items())
+        for key, path in file_items:
             try:
                 stat_result = os.stat(path)
             except OSError:
@@ -1859,9 +2029,10 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         index_json = _json_for_script(files_all)  # B46：防 </script> 闭合逃逸（XSS）
         #  目录条目：把已发布的目录（含 id 与直接子项数）一次性注入，客户端用它渲染
         # 文件夹行/卡片与左侧目录树；更深层由 `/<token>/ls/<id>` 按需拉取。
-        dirs_all = []
-        for parent, recs in (st.get("dirs") or {}).items():
-            dirs_all.extend(recs)
+        # 读侧快照（锁内取），避免并发写侧改 st["dirs"] 时迭代报错。
+        with _STATE_LOCK:
+            dirs_all = [rec for recs in list((st.get("dirs") or {}).values())
+                        for rec in list(recs)]
         dirs_json = _json_for_script(dirs_all)  # B46：同上
 
         #  无 JS 兜底：服务端渲染全部文件的预览/下载链接——灯箱/列表/网格都依赖
@@ -1934,6 +2105,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 .replace("__WATCH_SIG__", (_serve_watch_sig(st)
                           if (not st.get("service") and st.get("upload")) else ""))
                 .replace("__EPOCH__", str(st.get("epoch") or ""))
+                .replace("__REV__", (str(int(st.get("index_rev") or 0))
+                                     if st.get("service") else "null"))
                 .replace("__SHOW_HIDDEN__", "1" if st.get("show_hidden") else "0")
                 .replace("__ROOT_NAMES__", root_names_json)
                 .replace("__ROOT_IDS__", root_ids_json)
@@ -2165,7 +2338,11 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             f.close()
 
     def _parse_byte_range(self, spec, size):
-        """解析单段 `bytes=` Range，返回 (start, end)；不满足/非法返回 None。"""
+        """解析单段 `bytes=` Range，返回 (start, end)；不满足/非法返回 None。
+
+        `int()` 对超长数字串（Python 3.11+ 的 4300 位上限）会抛 ValueError，
+        必须收敛成 None 让调用方回 416，而不是让异常把连接打断。
+        """
         if size <= 0:
             return None
         if "-" not in spec:
@@ -2175,17 +2352,26 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             # 后缀形式：bytes=-N 表示最后 N 字节
             if end_s == "" or not end_s.isdigit():
                 return None
-            length = int(end_s)
+            try:
+                length = int(end_s)
+            except ValueError:
+                return None
             if length <= 0:
                 return None
             return (max(0, size - length), size - 1)
         if not start_s.isdigit():
             return None
-        start = int(start_s)
+        try:
+            start = int(start_s)
+        except ValueError:
+            return None
         if end_s == "":
             end = size - 1
         elif end_s.isdigit():
-            end = int(end_s)
+            try:
+                end = int(end_s)
+            except ValueError:
+                return None
         else:
             return None
         if start >= size or start > end:
@@ -2274,6 +2460,23 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):  # 静默：终端不刷访问日志（低配 tty 全 ASCII 约定）
         pass
 
+    def handle_error(self, request, client_address):
+        """吞断连类异常；其余异常按 (类型名) 60s 节流打印一行（不刷完整 traceback）。
+
+        客户端提前关闭/超时是常态（浏览器取消、Range 探测、测试清理），默认
+        `BaseHTTPRequestHandler.handle_error` 会打印整段 traceback，既湮没真问题，
+        也会让测试输出被噪声淹没。
+        """
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, TimeoutError,
+                            socket.timeout)):
+            return
+        name = type(exc).__name__
+        if _preview_stderr_allowed(name):
+            detail = str(exc).replace("\r", " ").replace("\n", " ")
+            print("[preview-http] 未处理异常 (%s): %s" % (name, detail),
+                  file=sys.stderr, flush=True)
+
 
 def _serve_upload_rel(query):
     """从 ?path= 取目录上传的相对路径；非法/隐藏直接 400。"""
@@ -2332,8 +2535,10 @@ def _serve_publish_dirs(st):
 
 def _serve_watch_sig(st):
     """serve 箱的轻量变更签名（根 + 已发布目录的逐项 stat）。"""
-    parents = sorted(set(list((st.get("dirs") or {}).keys()) +
-                         list(st.get("roots_real") or [])))
+    # 读侧快照在 _STATE_LOCK 内取，避免与注册/发布目录的写侧并发迭代。
+    with _STATE_LOCK:
+        parents = sorted(set(list((st.get("dirs") or {}).keys()) +
+                             list(st.get("roots_real") or [])))
     rows = []
     for parent in parents:
         try:
@@ -2393,7 +2598,8 @@ class _PreviewServer:
         `preview_run_daemon` 传回）——缺省回退 realpath 的 basename。
         `raw_map`：`raw/` 路由的查表（键 = root 前缀 + 根内相对路径）。父进程已按
         "截断后的 files"建好（含单文件模式自动补登记的兄弟资产），故**传进来即权威**；
-        缺省（如直接调用/测试）才按本进程的 `files` 现建一份。
+        缺省（如直接调用/测试）才按本进程的 `files` 现建一份。两边都经
+        `_raw_map_build` 唯一化无根归属的同名文件键，故 URL 不会互相覆盖。
         host：监听地址（默认跟随 PEEK_HOST，默认 127.0.0.1；
         绑 0.0.0.0/:: 时 URL 显示层由 _display_host 展示局域网 IP）。
         upload：临时收发箱；upload_dir 必须是一个服务根目录（或其后代），
@@ -2472,22 +2678,25 @@ class _PreviewServer:
 
         token = token or secrets.token_hex(8)
         names = names or {}
-        # 服务根与"最终集合"都已知，故 raw/ 的层级命名空间在这里一次建好；
-        # 键带 root 前缀（`_raw_key`），不同目录的同名文件不再互相遮蔽。
-        files = {}
-        raw_built = {}
         ordered = list(abs_files) + [p for p in siblings if p not in set(abs_files)]
-        for i, ap in enumerate(ordered, start=1):
-            # 键/URL/展示名用**首见的原始 basename**（软链别名不被 realpath 改掉），
-            # ap 才是真实路径（IO/身份/详情面板）；兄弟资产顺延取号
-            bn = names.get(ap) or os.path.basename(ap)
-            # 编号前缀防重名/防斜杠注入；name 在模板端已转义
-            key = "%d-%s" % (i, bn)
-            files[key] = ap
-            raw_built[_raw_key_of(roots_real, ap)] = key
-            names.setdefault(ap, bn)
-        # 父进程传表即权威（键编号与它一致）；否则用本进程现建的
-        raw_map = raw_map or raw_built
+        # 键/URL/展示名用**首见的原始 basename**（软链别名不被 realpath 改掉），
+        # ap 才是真实路径（IO/身份/详情面板）；兄弟资产顺延取号。
+        for ap in ordered:
+            names.setdefault(ap, os.path.basename(ap))
+        # raw/ 层级命名空间按服务根建表；无根归属（显式文件参数）的同名文件
+        # 会撞键，故交给单一 helper 按文件顺序唯一化（`x.html`、`x.html~2`…）——
+        # 父进程写进 cfg 的表与这里现建的回退表同一规则，两端 raw/ URL 不会漂移。
+        raw_built, file_raw_built = _raw_map_build(roots_real, ordered, names)
+        if raw_map and len(raw_map) == len(ordered):
+            # 父进程传表即权威（文件键编号与它一致；值按 ordered 顺序一一对应）。
+            files = dict(zip(raw_map.values(), ordered))
+            raw_by_key = {fk: rk for rk, fk in raw_map.items()}
+        else:
+            # 缺省（直接调用/测试），或 daemon 起服前目录又变了导致表与集合数量不符：
+            # 退回本进程现建的表（与父进程同一 helper，已存在文件的键完全一致）。
+            raw_map = raw_built
+            files = dict(zip(file_raw_built, ordered))
+            raw_by_key = file_raw_built
 
         ttl = ttl_minutes if ttl_minutes is not None else PEEK_TTL
         ttl_note = "不自动关闭" if not ttl or ttl <= 0 else "%s 分钟后自动关闭" % ttl
@@ -2505,6 +2714,9 @@ class _PreviewServer:
         self.token = token
         self.state = {"token": token, "single": single, "files": files,
                       "raw_map": raw_map,
+                      # 文件键 -> 唯一化后的 raw 键（`_file_entry` 生成 url/k2 用；
+                      # 服务模式键天然唯一，不依赖此表）。
+                      "raw_by_key": raw_by_key,
                       "raw_aliases": [_root_alias(roots_real, r) for r in roots_real],
                       "roots_real": roots_real, "dir_ids": dir_ids, "dir_paths": dir_paths,
                       "dirs": dirs, "next_dir": next_dir, "next_key": len(ordered) + 1,
@@ -2521,7 +2733,7 @@ class _PreviewServer:
             #：port=0 由内核在系统临时端口范围内分配（缺省，行为同旧版）；
             # 固定端口供云安全组/防火墙按端口放行。显式固定口被占时这里直接失败，
             # 文案由 `_bind_error_detail` 给出可操作指引（不让用户猜裸 errno）。
-            httpd = http.server.ThreadingHTTPServer(
+            httpd = _BoundedThreadingHTTPServer(
                 (host or PEEK_HOST, port), _PreviewHandler)
         except OSError as e:
             _PreviewHandler.state = None
@@ -2599,7 +2811,10 @@ def _service_publish_dirs(st, root):
 
 
 def _service_scan_dir(st, path):
-    """扫描一个目录的直属普通文件（跳过隐藏项与软链），登记进状态；返回新增数。
+    """扫描一个目录的直属普通文件（跳过隐藏项与软链），登记进状态。
+
+    返回 `(entries, 新增数)`；失败分支也返回 `([], 0)`（调用方 `_handle_ls` 会直接
+    解包，旧版 `return 0` 在目录消失时抛 TypeError 断连）。
 
     `os.scandir` 的 DirEntry 缓存 `is_file/stat`，并把 stat 直接交给
     `_register_files`，避免 listdir + 逐项 islink/isfile/stat 的重复系统调用。
@@ -2609,15 +2824,18 @@ def _service_scan_dir(st, path):
     try:
         real = os.path.realpath(path)
     except OSError:
-        return 0
+        return [], 0
     if (os.path.islink(path) or real != path or not _within_roots(real, roots)
             or _is_protected(st, real)):
-        return 0
+        return [], 0
     paths = []
     try:
         with os.scandir(path) as it:
             for entry in sorted(it, key=lambda e: e.name):
                 if entry.name == _PV_DATA_DIRNAME or _is_protected(st, entry.path):
+                    continue
+                # USB 寻盘标记是保留名，不进 files/raw_map（隐藏开关也不发布）。
+                if st.get("usb") and entry.name == _USB_MARKER:
                     continue
                 if entry.name.startswith(".") and not st.get("show_hidden"):
                     continue
@@ -2629,7 +2847,7 @@ def _service_scan_dir(st, path):
                     continue
                 paths.append((entry.path, stat_result))
     except OSError:
-        return 0
+        return [], 0
     entries, count = _register_files(st, paths, no_symlink=True, trusted=True)
     return entries, count
 
@@ -2644,8 +2862,12 @@ def _service_scan_top_files(st):
     return total
 
 
-def _service_state(roots, show_hidden=False, protected_paths=()):
-    """构建常驻服务的可浏览状态：每个允许根的直属文件/目录，按需再展开。"""
+def _service_state(roots, show_hidden=False, protected_paths=(), usb=False):
+    """构建常驻服务的可浏览状态：每个允许根的直属文件/目录，按需再展开。
+
+    `usb=True` 让扫描在首轮就把 `_USB_MARKER` 当保留名跳过（隐藏开关重建索引时
+    USB 标志还没机会后置，必须在构建期带上）。
+    """
     roots_real = [root["path"] for root in roots]
     protected = []
     for raw in protected_paths or ():
@@ -2661,12 +2883,16 @@ def _service_state(roots, show_hidden=False, protected_paths=()):
             protected.append(path)
     st = {
         "service": True,
+        # USB 面标记，构建期就要参与扫描过滤（见 docstring）。
+        "usb": bool(usb),
         "show_hidden": bool(show_hidden),
         # 服务自身数据/配置/插件目录；即使 show_hidden 也不发布/不写。
         "protected_paths": protected,
         # 0.41.1：索引代数。每次重建（隐藏开关）或重启都换新值；页面随写请求回传，
         # 不匹配即 409「索引已过期」——防止旧标签页的 key/dir_id 落到重建后的另一份索引。
         "epoch": secrets.token_hex(8),
+        # 索引修订号；写路径单调递增，`/refresh?since=` 用它判变更。
+        "index_rev": 0,
         "prefix": "/",
         "token": "",
         "single": None,
@@ -2732,13 +2958,18 @@ def _index_sig(st):
     h = hashlib.sha256()
     h.update(b"1" if st.get("show_hidden") else b"0")
     meta = st.get("file_meta") or {}
-    for path in sorted(st.get("files", {}).values()):
+    # 读侧在 _STATE_LOCK 内快照，避免迭代 dict 视图时被写侧改大小（RLock 可重入）。
+    with _STATE_LOCK:
+        file_paths = list((st.get("files") or {}).values())
+        dir_items = [(parent, list(recs)) for parent, recs in
+                     list((st.get("dirs") or {}).items())]
+    for path in sorted(file_paths):
         m = meta.get(path) or {}
         h.update(("%s\0%d\0%d\n" % (
             path, int(m.get("size") or 0), int(m.get("mt_ns") or 0))
         ).encode("utf-8", "replace"))
-    for parent in sorted(st.get("dirs") or {}):
-        for rec in st["dirs"][parent]:
+    for parent, recs in dir_items:
+        for rec in recs:
             h.update(("%s\0%s\n" % (rec.get("id", ""), rec.get("path", ""))
                       ).encode("utf-8", "replace"))
     return h.hexdigest()
@@ -2792,6 +3023,7 @@ def _service_refresh_files(st, force=False):
                 changed = True
             st["last_full_refresh"] = now
         if changed:
+            _bump_index_rev(st)      # 外部改动也要让其他客户端看到
             return added, changed
         return added, changed
 
@@ -2808,7 +3040,8 @@ def _service_rebuild_index(st, show_hidden):
                   "read_only": bool((st.get("root_read_only") or {}).get(p))}
                  for p in (st.get("roots_real") or [])]
         fresh = _service_state(roots, show_hidden=bool(show_hidden),
-                               protected_paths=st.get("protected_paths") or [])
+                               protected_paths=st.get("protected_paths") or [],
+                               usb=bool(st.get("usb")))
         for key in ("files", "names", "raw_map", "raw_aliases", "roots_real", "roots",
                     "root_names", "root_read_only", "root_ids", "dir_ids", "dir_paths",
                     "dirs", "next_dir", "next_key", "by_abspath", "loaded_dirs",
@@ -2816,6 +3049,7 @@ def _service_rebuild_index(st, show_hidden):
                     "trash_count_cache", "trash_items_cache", "dir_sig",
                     "last_full_refresh", "file_meta"):
             st[key] = fresh[key]
+        _bump_index_rev(st)          # 重建索引（隐藏开关）也必须让旧 rev 失效
         return st
 
 

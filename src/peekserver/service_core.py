@@ -2,7 +2,6 @@
 # 只做绑定、线程、关闭与启动编排；HTTP 路由在 routes_base.py 与 routes_*.py，
 # 索引状态在 preview.py。
 
-import http.server
 import os
 import secrets
 import signal
@@ -22,6 +21,8 @@ try:
         _validate_allow_roots,
     )
     from .core import (
+        _SERVICE_MAX_CONNECTIONS,
+        _BoundedThreadingHTTPServer,
         _cleanup_stale_temps,
         _cleanup_stale_temps_bg,
         _display_host,
@@ -76,11 +77,6 @@ except ImportError:
     pass  # 合并模式：先拼接的模块已在全局空间
 
 
-# 每连接一线程，必须给并发连接设上限；满时直接 503，避免匿名慢连接
-# 把线程/fd 打满（`timeout` 只限制单连接空闲时长，不限制连接条数）。
-_SERVICE_MAX_CONNECTIONS = 128
-
-
 _SERVICE_LOCK_NAME = "service.lock"
 
 
@@ -115,41 +111,6 @@ def _release_service_lock(fd):
         os.close(fd)
     except OSError:
         pass
-
-
-class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
-    """有界连接槽的 ThreadingHTTPServer。
-
-    `ThreadingMixIn` 每 accept 一个连接就起一个线程；`timeout` 只能让单连接在
-    60s 空闲后断开，挡不住“同时开 N 条连接保持慢发”的匿名耗尽。这里用
-    `BoundedSemaphore` 限制同时处理的连接数，满时直接 503 + close，不进入排队。
-    """
-
-    def __init__(self, addr, handler, max_connections=_SERVICE_MAX_CONNECTIONS):
-        self.max_connections = max(1, int(max_connections))
-        self._slots = threading.BoundedSemaphore(self.max_connections)
-        super().__init__(addr, handler)
-
-    def process_request(self, request, client_address):
-        if not self._slots.acquire(blocking=False):
-            try:
-                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
-                                b"Connection: close\r\nContent-Length: 0\r\n\r\n")
-            except OSError:
-                pass
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except BaseException:
-            self._slots.release()
-            raise
-
-    def process_request_thread(self, request, client_address):
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._slots.release()
 
 
 class _ServiceServer:

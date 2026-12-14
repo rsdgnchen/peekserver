@@ -25,7 +25,7 @@ try:
         _dedup_files,
         _navigable_subdirs,
         _PreviewServer,
-        _raw_key_of,
+        _raw_map_build,
         _real_roots,
         _resolve_preview_host,
         _resolve_serve_port,
@@ -36,6 +36,8 @@ try:
 except ImportError:
     pass  # 合并模式：config/core/preview 先拼接，名字已在全局空间
 
+import contextlib
+import functools
 import json
 import os
 import secrets
@@ -51,6 +53,62 @@ import time
 # 脚本执行会因相对导入 `from .cli import main` 直接 ImportError——那种情形应返回 None，
 # 由调用方改用 `[python, -m, peekserver]`。
 _PEEK_ENTRY_NAMES = {"peekserver.py", "peekserver", "ds.py", "ds"}
+
+
+# serve/close/sweep 会同时读改写同一状态文件；同进程用 RLock 重入，
+# 跨进程用状态文件旁的 flock 串行化（daemon 自己的 ready 写入仍是原子 replace）。
+_PREVIEW_STATE_RLOCK = threading.RLock()
+_PREVIEW_STATE_LOCAL = threading.local()
+
+
+@contextlib.contextmanager
+def _preview_state_lock():
+    with _PREVIEW_STATE_RLOCK:
+        depth = getattr(_PREVIEW_STATE_LOCAL, "depth", 0)
+        if depth:
+            _PREVIEW_STATE_LOCAL.depth = depth + 1
+            try:
+                yield
+            finally:
+                _PREVIEW_STATE_LOCAL.depth = depth
+            return
+        lock_path = _state_path() + ".lock"
+        fd = None
+        fcntl = None
+        try:
+            os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+        except OSError:
+            pass
+        try:
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                import fcntl as _fcntl
+                fcntl = _fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except ImportError:
+                pass
+            _PREVIEW_STATE_LOCAL.depth = 1
+            yield
+        finally:
+            _PREVIEW_STATE_LOCAL.depth = 0
+            if fd is not None:
+                if fcntl is not None:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+
+def _locked_preview_state(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _preview_state_lock():
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _script_path():
@@ -94,6 +152,7 @@ def _start_daemon_reaper(proc):
     t.start()
 
 
+@_locked_preview_state
 def serve_preview_files(paths, ttl_minutes=None, recursive=False, host=None, port=None,
                         upload=False, overwrite=False):
     """启动（或替换）临时预览服务（分离 daemon 承载， 第二轮； 加 host）。
@@ -187,9 +246,10 @@ def serve_preview_files(paths, ttl_minutes=None, recursive=False, host=None, por
         # raw/ 层级命名空间按**服务根**建表（键带 root 前缀，同名不遮蔽）——键的
         # 编号必须与 daemon 端 `_PreviewServer.start` 的取号规则一致（`files` 顺序 + 1），
         # 故**截断之后**才建表；daemon 经 cfg 拿到同一张表，两端的 `raw/` URL 不会漂移。
-        raw_map = {_raw_key_of(_roots_real, p):
-                   "%d-%s" % (i, names.get(p) or os.path.basename(p))
-                   for i, p in enumerate(files, start=1)}
+        # 显式文件参数没有归属根，多个目录的同名文件都会退回裸 basename 撞键
+        # （旧实现后者静默覆盖前者 → 两条 entry 的 raw URL 相同、点第一个打开第二个）。
+        # 故与 daemon 共用 `_raw_map_build`，按文件顺序唯一化（`x.html`、`x.html~2`…）。
+        raw_map, _file_raw_key = _raw_map_build(_roots_real, files, names)
         # 替换语义：先关旧预览并等它退净（旧 daemon 的清理会操作共享状态文件，
         # 不等会让旧进程的清状态动作清掉新服务的 ready——真机竞态）
         old = _read_state()
@@ -496,6 +556,7 @@ def _kill_daemons(pids):
     return [pid for pid in pids if _pid_alive(pid) and not _pid_is_zombie(pid)]
 
 
+@_locked_preview_state
 def shutdown_preview(all_sessions=False):
     """关闭当前预览服务（幂等、无服务时 no-op、绝不抛异常）：
     kill daemon（SIGTERM，子进程自行清理）+ 等其退净 + 清状态文件。
@@ -532,6 +593,7 @@ def shutdown_preview(all_sessions=False):
     return {"success": True, "killed": killed, "remaining": remaining}
 
 
+@_locked_preview_state
 def preview_sweep():
     """启动清扫：清死进程/过期/未完成 spawn 的
     状态残留（用户重启后残留的孤儿服务由 TTL 自关，此处只做状态文件卫生——活跃服务不动）。
@@ -540,7 +602,6 @@ def preview_sweep():
     ——状态文件丢失后，这是唯一能收掉那些 daemon 的路径。
     """
     st = _read_state()
-    orphans = _find_preview_daemons(exclude=[(st or {}).get("pid")])
     if st:
         if st.get("stage") != "ready":
             # B65（评审）：starting/error 可能是**并发 serve 刚写入**的状态——
@@ -552,6 +613,11 @@ def preview_sweep():
                 age = None
             if age is None or age > max(5.0, float(PEEK_HANDSHAKE)):
                 _clear_state()
+            else:
+                # 新鲜 starting/error 说明某个 serve 正在启动/收尾；此时
+                # 状态里还没有 pid，按进程表算孤儿会误杀刚 spawn 的 daemon。
+                return {"success": True, "orphans": 0, "killed": [],
+                        "remaining": []}
         else:
             pid = st.get("pid")
             expired = bool(st.get("expires")) and time.time() > float(st["expires"])
@@ -570,6 +636,7 @@ def preview_sweep():
                 _clear_state()
             elif not _pid_alive(pid):
                 _clear_state()
+    orphans = _find_preview_daemons(exclude=[(st or {}).get("pid")])
     remaining = _kill_daemons(orphans)
     return {"success": True, "orphans": len(orphans), "killed": orphans,
             "remaining": remaining}

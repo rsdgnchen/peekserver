@@ -61,10 +61,7 @@ body{
   background:var(--color-surface-muted);
   flex:none;
 }
-.login-logo{width:13px; height:13px; display:block; flex:none;}
-.login-logo .folder{fill:var(--color-brand-folder);}
-.login-logo .gap{fill:var(--color-surface-muted);}
-.login-logo .file{fill:var(--color-accent);}
+.login-logo{width:16px; height:16px; display:block; flex:none; fill:var(--color-accent);}
 .login-path{
   font-size:var(--text-sm);
   color:var(--color-text-secondary);

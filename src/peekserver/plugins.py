@@ -4,7 +4,7 @@
 # （accent）与 core（目录/配额）。
 
 try:
-    from .auth import _csp_nonce
+    from .auth import _auth_const_eq, _csp_nonce
     from .config import (
         _PEEK_VERSION,
     )
@@ -39,6 +39,13 @@ _PLUGIN_KEY_MAX = 512
 _PLUGIN_BLOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _PLUGIN_BLOB_DIRNAME = "blobs"
 _PLUGIN_BLOB_GC_AGE = 600
+#  / GC 节流。0 blob / 全部仍在宽限期的快速路径每次都走（只读 COUNT/探针，
+# 不解析 kv）；只有"确实要全表扫引用"的昂贵路径才占 60s 窗口，且仅当库文件已大到
+# 解析代价显著时才生效——小库全表解析是亚毫秒级，节流只会无谓推迟回收时序。
+_PLUGIN_BLOB_GC_MIN_INTERVAL = 60.0
+_PLUGIN_BLOB_GC_THROTTLE_DB_BYTES = 2 * 1024 * 1024
+_PLUGIN_BLOB_GC_LAST = {}
+_PLUGIN_BLOB_GC_LOCK = threading.Lock()
 _PLUGIN_BLOB_TYPE_RE = re.compile(
     r"^[A-Za-z0-9!#$&^_.+-]{1,64}/[A-Za-z0-9!#$&^_.+-]{1,64}$")
 # A2.1b 分片/续传。会话元数据落 storage.sqlite3，块落 data/uploads/；未完成的
@@ -164,11 +171,13 @@ def _plugin_blob_type(raw):
 
 
 def _plugin_blob_refs(conn):
+    """当前 kv 里所有 blob 引用 id。
+
+    读失败时向上抛 `sqlite3.Error`，由 GC 回滚——绝不把"读不到"当成空引用集，
+    否则一次读错误会误删全部 blob。
+    """
     refs = set()
-    try:
-        rows = conn.execute("SELECT value FROM kv").fetchall()
-    except sqlite3.Error:
-        return refs
+    rows = conn.execute("SELECT value FROM kv").fetchall()
     for row in rows:
         try:
             value = json.loads(bytes(row["value"]).decode("utf-8"))
@@ -189,32 +198,92 @@ def _plugin_blob_refs(conn):
     return refs
 
 
+def _plugin_blob_gc_heavy(plugin):
+    """库文件是否已大到值得节流（解析代价与 kv 体积成正比）。"""
+    data_path = str(plugin.get("data_path") or "")
+    if not data_path:
+        return False
+    try:
+        return os.path.getsize(os.path.join(
+            data_path, "storage.sqlite3")) >= _PLUGIN_BLOB_GC_THROTTLE_DB_BYTES
+    except OSError:
+        return False
+
+
+def _plugin_blob_gc_due(plugin):
+    """为一次昂贵 GC 占节流窗口；返回 False 表示本次跳过。
+
+    key 用插件 `data_path`（跨请求稳定，`id` 兜底）；窗口按插件独立。
+    `_PLUGIN_BLOB_GC_MIN_INTERVAL <= 0` 关闭节流（排障/测试用）。
+    """
+    if _PLUGIN_BLOB_GC_MIN_INTERVAL <= 0:
+        return True
+    key = str(plugin.get("data_path") or plugin.get("id") or "")
+    if not key:
+        return True
+    heavy = _plugin_blob_gc_heavy(plugin)
+    now = time.monotonic()
+    with _PLUGIN_BLOB_GC_LOCK:
+        last = _PLUGIN_BLOB_GC_LAST.get(key)
+        if (heavy and last is not None
+                and now - last < _PLUGIN_BLOB_GC_MIN_INTERVAL):
+            return False
+        _PLUGIN_BLOB_GC_LAST[key] = now
+    return True
+
+
 def _plugin_blob_gc(conn, plugin):
-    """删掉不再被 kv 引用且超过宽限期的 blob；失败静默（下次再清）。"""
+    """删掉不再被 kv 引用且超过宽限期的 blob；失败静默（下次再清）。
+
+     /  的三层收口：
+    1. 0 blob 快路径：只读 `COUNT(*) FROM blobs` 就返回，不读 kv；再探一行"已过宽限期"
+       的 blob，没有就直接返回。避免每次 storage 写都全表 `SELECT value` + `json.loads`。
+    2. 昂贵路径按插件节流（60s，仅大库生效），最坏多留 60s 再回收，远小于宽限期。
+    3. 引用快照与删除同处 `BEGIN IMMEDIATE` 事务：`BEGIN` 先拿写锁，再读 refs——
+       任何先提交的 kv 写都会被看见，"快照之后、删除之前"不会删掉活引用。事务内先
+       unlink 再删行；unlink 失败（ENOENT 之外）保留该行下次再清，不留无行可追的孤儿文件。
+    """
     try:
         blob_dir = _plugin_blob_dir(plugin)
     except _PluginStorageError:
         return
     try:
-        refs = _plugin_blob_refs(conn)
-        now = time.time()
+        row = conn.execute("SELECT COUNT(*) AS n FROM blobs").fetchone()
+        if not row or int(row["n"]) <= 0:
+            return
+        row = conn.execute(
+            "SELECT 1 FROM blobs WHERE created_at < ? LIMIT 1",
+            (time.time() - _PLUGIN_BLOB_GC_AGE,)).fetchone()
+        if row is None:
+            return
+    except (sqlite3.Error, TypeError, ValueError):
+        return
+    if not _plugin_blob_gc_due(plugin):
+        return
+    try:
         conn.execute("BEGIN IMMEDIATE")
         try:
+            refs = _plugin_blob_refs(conn)
+            now = time.time()
             rows = conn.execute("SELECT id,created_at FROM blobs").fetchall()
             for row in rows:
                 bid = str(row["id"])
-                if bid in refs or now - float(row["created_at"]) < _PLUGIN_BLOB_GC_AGE:
+                if (bid in refs
+                        or now - float(row["created_at"]) < _PLUGIN_BLOB_GC_AGE):
                     continue
-                conn.execute("DELETE FROM blobs WHERE id=?", (bid,))
+                path = os.path.join(blob_dir, bid)
                 try:
-                    os.unlink(os.path.join(blob_dir, bid))
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass  # 文件已不在：直接删行（与旧行为一致，且不阻塞回收）
                 except OSError:
-                    pass
+                    continue  # 文件删不掉：保留行，下次 GC 再试（不产生孤儿文件）
+                conn.execute("DELETE FROM blobs WHERE id=?", (bid,))
             conn.commit()
         except BaseException:
             conn.rollback()
             raise
-    except (sqlite3.Error, OSError, ValueError):
+    except (sqlite3.Error, OSError, TypeError, ValueError):
         pass
 
 
@@ -630,7 +699,8 @@ def _plugin_path_verify(secret, plugin_id, token):
         return False
     msg = ("plugin-path\0%s\0%d" % (plugin_id, exp)).encode("utf-8")
     expected = hmac.new(secret, msg, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, sig_s)
+    # sig_s 来自 URL（可能非 ASCII），按字节比较，非 ASCII/非法输入只回 False。
+    return _auth_const_eq(expected, sig_s)
 
 
 def _plugin_401_page(accent=None):

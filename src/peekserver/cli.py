@@ -49,6 +49,7 @@ try:
     )
     from .service_config import (  # noqa: E402, F401
         _config_hosting,
+        _config_plugins_dir,
         _config_roots,
         _load_service_config,
         service_auth_username,
@@ -812,6 +813,17 @@ def _link_cli_state(args):
         "files": {},
         "dir_paths": {},
     }
+    # 保留命名空间（数据/配置/插件目录）与 Web 面同一份过滤；缺保护列表时
+    # `peekserver link hosting <受保护路径>` 仍能发布 data/config/plugins。
+    plugins_dir = _config_plugins_dir(cfg, data_dir, os.path.dirname(cfg_file))[0]
+    protected = []
+    for raw in (data_dir, cfg_file, plugins_dir):
+        if raw:
+            try:
+                protected.append(os.path.realpath(raw))
+            except OSError:
+                pass
+    st["protected_paths"] = protected
     return cfg, st
 
 
@@ -1074,7 +1086,7 @@ def build_parser():
     p.add_argument("--version", action="version", version="peekserver %s" % _PEEK_VERSION)
     # metavar 固定展示=只列公开子命令（daemon 是内部入口，不宣传）
     sub = p.add_subparsers(dest="command",
-                           metavar="{serve,run,user,config,close,status,sweep,set,unset,sets,trash,link}")
+                           metavar="{serve,run,usb,user,config,close,status,sweep,set,unset,sets,accent,trash,link}")
 
     sp = sub.add_parser("serve", help="启动（或替换）预览服务，打印链接")
     sp.add_argument("paths", nargs="*", help="文件或目录（缺省=当前目录）")

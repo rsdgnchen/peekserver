@@ -4,10 +4,19 @@
 
 try:
     from .auth import _auth_audit
-    from .core import _TRASH_DIR, _FsError, _trash_remove_tree, _upload_root_of, _within_roots
+    from .core import (
+        _TRASH_DIR,
+        _FsError,
+        _temp_file,
+        _temp_unmark,
+        _trash_remove_tree,
+        _upload_root_of,
+        _within_roots,
+    )
 except ImportError:
     pass  # 合并模式：auth/core 先拼接，名字已在全局空间
 
+import errno
 import hashlib
 import json
 import os
@@ -19,6 +28,23 @@ _TRASH_MANIFEST = ".manifest.json"
 _TRASH_COUNT_TTL = 30   # trash 计数缓存 TTL（外部改动兜底）
 _TRASH_PAGE_DEFAULT = 500   # 不带 limit 时保持 Phase 1 的 500 条口径
 _TRASH_PAGE_MAX = 500       # 回收站每页上限
+
+
+class _TrashMovedError(_FsError):
+    """已完整复制进回收站、但删源失败。批次里已有副本，调用方不得回滚批次。"""
+
+
+def _trash_dir_guard(root):
+    """写侧回收站目录守卫（对齐读侧 `_trash_batches` 的软链语义）。
+
+    共享/网络根上若被预置 `.trash -> 根外`，`os.makedirs(..., exist_ok=True)` 会跟随
+    软链，把删除/覆盖上传的 rename 目标搬到允许根之外。存在但不是“真目录”一律 403，
+    绝不通过 makedirs 跟随。
+    """
+    trash = os.path.join(root, _TRASH_DIR)
+    if os.path.lexists(trash) and (os.path.islink(trash) or not os.path.isdir(trash)):
+        raise _FsError(403, "回收站目录异常，拒绝写入")
+    return trash
 
 
 def _trash_batches(root):
@@ -51,29 +77,125 @@ def _trash_manifest(batch):
 
 
 def _trash_manifest_write(batch, items):
+    """写批次清单：成功返回 True，失败返回 False（清理 `.tmp`，由调用方决定如何报告）。
+
+    写失败时必须把“文件已进批次、但清单缺失”的恢复性风险透传给调用方，
+    不能再像旧实现那样静默吞掉——否则删除/覆盖上传看似成功，回收站列表却看不到。
+    """
     tmp = os.path.join(batch, _TRASH_MANIFEST + ".tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump({"items": items}, fh, ensure_ascii=False)
         os.chmod(tmp, 0o600)
         os.replace(tmp, os.path.join(batch, _TRASH_MANIFEST))
+        return True
     except OSError:
         try:
             os.unlink(tmp)
         except OSError:
             pass
+        return False
+
+
+def _trash_copy_file(src, dest):
+    """跨设备回退用的文件复制（同目录临时名 + `os.replace`，不覆盖已有 dest）。"""
+    fd, tmp = _temp_file(os.path.dirname(dest), "trashcopy")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out, 1024 * 1024)
+        shutil.copystat(src, tmp)
+        os.replace(tmp, dest)
+        _temp_unmark(tmp)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        _temp_unmark(tmp)
+        raise
+
+
+def _trash_copy_tree(src, dst):
+    """跨设备回退用的目录复制：保留全部条目与软链，特殊文件明确 400。"""
+    os.makedirs(dst, exist_ok=True)
+    for entry in os.scandir(src):
+        target = os.path.join(dst, entry.name)
+        if entry.is_symlink():
+            os.symlink(os.readlink(entry.path), target)
+        elif entry.is_dir(follow_symlinks=False):
+            _trash_copy_tree(entry.path, target)
+        elif entry.is_file(follow_symlinks=False):
+            _trash_copy_file(entry.path, target)
+        else:
+            raise _FsError(400, "目录含特殊文件，暂不支持跨设备移入回收站")
+    try:
+        shutil.copystat(src, dst)
+    except OSError:
+        pass
+
+
+def _trash_move_into(src, dest, is_dir):
+    """把 src 移进回收站目标路径（不写 manifest）。
+
+    同设备走一次 `os.rename`；跨设备（`st_dev` 不同或 rename 抛 EXDEV）回退为
+    “复制到 dest → 成功后删源”，复制失败时源保持不动。复制已完成但删源失败的
+    情形抛 `_TrashMovedError`：批次内已有完整副本，调用方不得回滚批次。
+    """
+    parent = os.path.dirname(dest)
+    os.makedirs(parent, exist_ok=True)
+    if os.path.lexists(dest):
+        raise _FsError(409, "回收站已有同名条目")
+    try:
+        try:
+            # 能预判跨设备就直接走复制回退，避免 rename 的 EXDEV 之外再制造半成品。
+            same_device = os.stat(src).st_dev == os.stat(parent).st_dev
+        except OSError:
+            same_device = True      # 拿不到设备号：交给 rename 的 EXDEV 兜底
+        if same_device:
+            os.rename(src, dest)
+            return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    try:
+        if is_dir:
+            _trash_copy_tree(src, dest)
+        else:
+            _trash_copy_file(src, dest)
+    except BaseException as exc:
+        # 复制失败：源完整未动，清掉批次里的半成品（由外层 rmtree 批次兜底亦可）。
+        try:
+            if is_dir and os.path.isdir(dest) and not os.path.islink(dest):
+                _trash_remove_tree(dest)
+            elif os.path.lexists(dest):
+                os.unlink(dest)
+        except OSError:
+            pass
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            raise _FsError(507, "磁盘剩余空间不足")
+        raise
+    try:
+        if is_dir:
+            _trash_remove_tree(src)
+        else:
+            os.unlink(src)
+    except OSError as exc:
+        raise _TrashMovedError(
+            500, "已复制进回收站但删除源失败，请手工检查：%s" % exc)
 
 
 def _trash_move_path(st, src, is_dir, data_dir=None, event="fs_move_trash"):
-    """把 src 原子移进它所属根的 `.trash/<批次>/`，写 manifest 并审计。
+    """把 src 移进它所属根的 `.trash/<批次>/`，写 manifest 并审计。
 
     跨根移动的“源删除”走这里：与 `_fs_delete` 同一套批次/manifest 语义，
     故 `trash restore` 能把源恢复到原位置。批次内保留原相对层级。
+    写侧先过 `_trash_dir_guard`；rename 跨设备时回退复制；manifest 写失败
+    抛 500 但保留已移动的批次（文件仍在回收站，可手工恢复）。
     """
     root = _upload_root_of(src, st.get("roots_real") or [])
     if not root:
         raise _FsError(404, "路径不在允许根内")
-    trash = os.path.join(root, _TRASH_DIR)
+    trash = _trash_dir_guard(root)
     os.makedirs(trash, mode=0o700, exist_ok=True)
     batch = os.path.join(trash, time.strftime("%Y%m%d-%H%M%S")
                          + "-" + secrets.token_hex(3))
@@ -82,13 +204,16 @@ def _trash_move_path(st, src, is_dir, data_dir=None, event="fs_move_trash"):
     dest = os.path.join(batch, rel)
     moved = False
     try:
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        if os.path.lexists(dest):
-            raise _FsError(409, "回收站已有同名条目")
-        os.rename(src, dest)
+        try:
+            _trash_move_into(src, dest, is_dir)
+        except _TrashMovedError:
+            moved = True            # 副本已完整进批次，不动批次
+            raise
         moved = True
-        _trash_manifest_write(batch, [{"rel": rel, "name": os.path.basename(rel),
-                                       "dir": bool(is_dir)}])
+        if not _trash_manifest_write(batch, [{"rel": rel,
+                                              "name": os.path.basename(rel),
+                                              "dir": bool(is_dir)}]):
+            raise _FsError(500, "已移入回收站但清单写入失败，请用 trash list/手工恢复")
     except BaseException:
         if not moved:
             shutil.rmtree(batch, ignore_errors=True)

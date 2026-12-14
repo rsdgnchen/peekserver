@@ -7,8 +7,8 @@ try:
     from .auth import _auth_audit
     from .core import (
         _PV_DATA_DIRNAME,
-        _TRASH_DIR,
         _UPLOAD_FREE_MARGIN,
+        _FsError,
         _is_protected,
         _temp_file,
         _temp_unmark,
@@ -16,7 +16,13 @@ try:
         _upload_root_of,
         _within_roots,
     )
-    from .trash import _trash_count_adjust, _trash_manifest_write
+    from .trash import (
+        _trash_count_adjust,
+        _trash_dir_guard,
+        _trash_manifest_write,
+        _trash_move_into,
+        _TrashMovedError,
+    )
 except ImportError:
     pass  # 合并模式：auth/core/trash 先拼接，名字已在全局空间
 
@@ -40,7 +46,12 @@ def _upload_rel_parts(raw):
     raw = raw.rstrip("/")
     if not raw:
         raise _UploadError(400, "路径不合法")
-    if len(raw.encode("utf-8")) > _SERVE_UPLOAD_MAX_PATH:
+    try:
+        raw_bytes = raw.encode("utf-8")
+    except UnicodeEncodeError:
+        # 孤立代理项无法 UTF-8 编码，不能裸抛 UnicodeEncodeError（500）。
+        raise _UploadError(400, "路径编码不合法")
+    if len(raw_bytes) > _SERVE_UPLOAD_MAX_PATH:
         raise _UploadError(400, "路径过长")
     parts = raw.split("/")
     if len(parts) > _SERVE_UPLOAD_MAX_DEPTH:
@@ -52,7 +63,11 @@ def _upload_rel_parts(raw):
             raise _UploadError(400, "不接收隐藏文件/目录")
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in part):
             raise _UploadError(400, "路径不合法")
-        if len(part.encode("utf-8")) > _UPLOAD_NAME_MAX:
+        try:
+            part_bytes = part.encode("utf-8")
+        except UnicodeEncodeError:
+            raise _UploadError(400, "文件名编码不合法")
+        if len(part_bytes) > _UPLOAD_NAME_MAX:
             raise _UploadError(400, "文件名过长")
     return parts
 
@@ -75,6 +90,83 @@ _FOLDER_UPLOAD_JSON_MAX = 4 * 1024 * 1024
 _UPLOAD_LOCK = threading.Lock()
 
 
+# ---- USB 容量配额 ----
+# USB 是匿名面，容量必须在**请求开始时原子预留**，否则并发上传/异步复制会各自
+# 读到旧的 `usb_used` 并把盘写超 `--size`。预留只记账，不碰磁盘；实际写入后由
+# USB 层刷新 `usb_used`。非 USB 状态（run/serve）全部 no-op。
+
+def _usb_quota_refresh(st):
+    """把 `upload.max_bytes` 更新为 cap-used-reserved（只对 USB 状态）。"""
+    if not st.get("usb"):
+        return
+    cap = int(st.get("usb_capacity") or 0)
+    used = int(st.get("usb_used") or 0)
+    reserved = int(st.get("usb_reserved") or 0)
+    upload = st.get("upload")
+    if isinstance(upload, dict):
+        upload["max_bytes"] = max(0, cap - used - reserved)
+
+
+def _usb_quota_reserve(st, n):
+    """在配额锁内预留 n 字节；不够返回 False。非 USB/无锁时 no-op。"""
+    if not st.get("usb"):
+        return True
+    n = max(0, int(n or 0))
+    lock = st.get("usb_quota_lock")
+    if lock is None:
+        return True
+    with lock:
+        cap = int(st.get("usb_capacity") or 0)
+        used = int(st.get("usb_used") or 0)
+        reserved = int(st.get("usb_reserved") or 0)
+        if cap <= 0 or used + reserved + n > cap:
+            return False
+        st["usb_reserved"] = reserved + n
+        _usb_quota_refresh(st)
+        return True
+
+
+def _usb_quota_release(st, n):
+    """释放预留；只动记账，不扫描磁盘（调用方随后刷新用量）。"""
+    if not st.get("usb"):
+        return
+    n = max(0, int(n or 0))
+    if not n:
+        return
+    lock = st.get("usb_quota_lock")
+    if lock is None:
+        st["usb_reserved"] = max(0, int(st.get("usb_reserved") or 0) - n)
+    else:
+        with lock:
+            st["usb_reserved"] = max(0, int(st.get("usb_reserved") or 0) - n)
+    _usb_quota_refresh(st)
+
+
+def _usb_quota_settle(st, n):
+    """写入完成/失败后结算预留：先在锁内重扫实际用量，再释放预留。
+
+    不能只 `release` 后等异步的 `_usb_after_write`——两者之间的窗口会让并发请求
+    读到旧的 `usb_used` 并再次超配额。非 USB no-op。
+    """
+    if not st.get("usb"):
+        return
+    n = max(0, int(n or 0))
+    lock = st.get("usb_quota_lock")
+    if lock is None:
+        st["usb_reserved"] = max(0, int(st.get("usb_reserved") or 0) - n)
+        _usb_quota_refresh(st)
+        return
+    with lock:
+        usage = st.get("usb_usage")
+        if callable(usage):
+            try:
+                st["usb_used"] = int(usage())
+            except OSError:
+                pass
+        st["usb_reserved"] = max(0, int(st.get("usb_reserved") or 0) - n)
+        _usb_quota_refresh(st)
+
+
 class _UploadError(Exception):
     """上传失败：带 HTTP 状态码与可直接展示给用户的中文消息。
 
@@ -87,6 +179,16 @@ class _UploadError(Exception):
         self.status = status
         self.message = message
         self.code = code
+
+
+class _UploadFsError(_UploadError, _FsError):
+    """同时满足“上传错误”与“文件操作错误”两种契约的异常。
+
+    `_trash_existing_for_upload` 内层 `_trash_dir_guard`/`_trash_move_into` 抛的是
+    `_FsError`（403/409/500/507），但上传路由只按 `_UploadError` 统一回 JSON
+    （routes_files.py 不在本批改动范围）。继承两者：HTTP 层仍按上传错误出 JSON，
+    直接调用方也可按 `_FsError` 捕获——不会变成未处理异常导致断连。
+    """
 
 
 def _upload_boundary(content_type):
@@ -154,7 +256,12 @@ def _upload_sanitize_name(raw):
         raise _UploadError(400, "文件名不合法")
     if name.startswith("."):
         raise _UploadError(400, "不允许上传隐藏文件（以 . 开头）")
-    if len(name.encode("utf-8")) > _UPLOAD_NAME_MAX:
+    try:
+        name_bytes = name.encode("utf-8")
+    except UnicodeEncodeError:
+        # 孤立代理项（JSON/multipart 里的 "\ud800"）按 400，不落成 500。
+        raise _UploadError(400, "文件名编码不合法")
+    if len(name_bytes) > _UPLOAD_NAME_MAX:
         raise _UploadError(400, "文件名过长")
     return name
 
@@ -348,26 +455,46 @@ def _upload_publish_rename(tmp, final):
 
 
 def _trash_existing_for_upload(st, src, data_dir=None):
-    """覆盖上传前把旧文件移进该根 `.trash/<批次>/`（同盘 rename，可恢复）。"""
+    """覆盖上传前把旧文件移进该根 `.trash/<批次>/`（同盘 rename，可恢复）。
+
+    建批次前先过写侧 ``_trash_dir_guard``（`.trash` 是软链/非目录 → 403，绝不
+    跟随到根外）；rename 抛 EXDEV 时回退为复制进批次后再删源；manifest 写失败时
+    **不回滚已移动的文件**（仍在批次里、可手工恢复），但明确报 500。
+    上传路由只统一处理 `_UploadError`，故这里把 `_FsError` 转成同状态码/同文案的
+    `_UploadError`，避免 403/500 变成未处理异常导致断连。
+    """
     root = _upload_root_of(src, st.get("roots_real") or [])
     if not root:
         raise _UploadError(404, "路径不在允许根内")
-    trash = os.path.join(root, _TRASH_DIR)
+    try:
+        trash = _trash_dir_guard(root)
+    except _FsError as exc:
+        raise _UploadFsError(exc.status, exc.message)
     os.makedirs(trash, mode=0o700, exist_ok=True)
     batch = os.path.join(trash, time.strftime("%Y%m%d-%H%M%S")
                          + "-" + secrets.token_hex(3))
     os.mkdir(batch, 0o700)
     rel = os.path.relpath(src, root)
     dest = os.path.join(batch, rel)
+    moved = False
     try:
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        if os.path.lexists(dest):
-            raise _UploadError(409, "回收站已有同名条目")
-        os.rename(src, dest)                 # 不在不同文件系统间移动（.trash 在根内）
-        _trash_manifest_write(batch, [{"rel": rel, "name": os.path.basename(rel),
-                                       "dir": False}])
+        try:
+            _trash_move_into(src, dest, False)
+        except _TrashMovedError:
+            moved = True            # 副本已在批次里，失败也不得回滚批次
+            raise
+        moved = True
+        if not _trash_manifest_write(batch, [{"rel": rel,
+                                              "name": os.path.basename(rel),
+                                              "dir": False}]):
+            raise _FsError(500, "已移入回收站但清单写入失败，请用 trash list/手工恢复")
+    except _FsError as exc:
+        if not moved:
+            shutil.rmtree(batch, ignore_errors=True)
+        raise _UploadFsError(exc.status, exc.message)
     except BaseException:
-        shutil.rmtree(batch, ignore_errors=True)
+        if not moved:
+            shutil.rmtree(batch, ignore_errors=True)
         raise
     _auth_audit(data_dir, "upload_overwrite_trash", root=root, rel=rel)
     _trash_count_adjust(st, 1)     # 覆盖上传新增一个 trash 条目
@@ -392,6 +519,10 @@ def _recv_upload_budget(remaining, free, margin=None):
 
 def _upload_target_dir(st, dir_id):
     """把服务端 dir_id 解析成可写目标目录；只读根/`.peek`/根外一律拒绝。"""
+    # 非字符串 id（list/dict 等）作为 dict key 会 TypeError unhashable；先规整成
+    # 空串，落到下面现有的 400「目标目录无效」，而不是 500。
+    if not isinstance(dir_id, str):
+        dir_id = ""
     dirpath = (st.get("dir_paths") or {}).get(dir_id)
     if not dirpath or not os.path.isdir(dirpath):
         raise _UploadError(400, "目标目录无效")

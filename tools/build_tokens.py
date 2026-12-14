@@ -10,6 +10,7 @@
 
 import re
 import sys
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -76,6 +77,27 @@ def inject(shell, name, content, source="shell.html"):
     return pattern.sub(lambda _m: begin + "\n" + content + "\n" + end, shell)
 
 
+def brand_favicon(html, source):
+    """把无 JS 的 favicon fallback 从页面内联叶片 path 派生。
+
+    只生成默认绿/浅色 tile；JS 起来后由 `syncBrandFavicon()` 换成当前主题/accent。
+    这样模板里不重复存一份编码后的大 blob，也不会新增 `/favicon` 路由。
+    """
+    if "__BRAND_FAVICON__" not in html:
+        return html
+    m = re.search(r'<path[^>]*\bdata-brand="leaf"[^>]*\sd="([^"]+)"', html)
+    if not m:
+        fail("%s 有 __BRAND_FAVICON__ 但缺少 data-brand=\"leaf\" path" % source)
+    svg = (
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+        "<rect width='64' height='64' rx='12' fill='#fdfdfb'/>"
+        "<svg x='6' y='6' width='52' height='52' viewBox='249 40 500 920'"
+        " preserveAspectRatio='xMidYMid meet'>"
+        "<path fill='#2d7d4f' d='" + m.group(1) + "'/></svg></svg>"
+    )
+    return html.replace("__BRAND_FAVICON__", "data:image/svg+xml," + urllib.parse.quote(svg, safe=""))
+
+
 def main():
     tokens = (TPL / "tokens.css").read_text(encoding="utf-8")
     comps = (TPL / "components.css").read_text(encoding="utf-8")
@@ -107,6 +129,8 @@ def main():
     login = inject(login, "tokens", tokens, "login.html")
     login = inject(login, "login", login_css, "login.html")
     login = login.replace("__BP_MOBILE__", "%dpx" % BP_MOBILE).replace("__BP_WIDE__", "%dpx" % BP_WIDE)
+    shell = brand_favicon(shell, "shell.html")
+    login = brand_favicon(login, "login.html")
 
     used = used_tokens(comps) | used_tokens(shell)
     not_used = [t for t in REQUIRED_TOKENS if t not in used]

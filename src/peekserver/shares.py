@@ -904,7 +904,12 @@ def _share_resolve(st, item):
         if os.path.islink(path):
             return None
         real = os.path.realpath(path)
+        # 祖先目录被换成软链时，真实路径会离开存储的 rel；拒绝。
+        if real != os.path.normpath(os.path.abspath(path)):
+            return None
         if not _within_roots(real, st.get("roots_real") or []):
+            return None
+        if _is_protected(st, real):
             return None
         if not os.path.isfile(real):
             return None
@@ -950,6 +955,8 @@ def _share_receive_target(st, share):
         if os.path.islink(path):
             return None
         real = os.path.realpath(path)
+        if real != os.path.normpath(os.path.abspath(path)):
+            return None
         if not _within_roots(real, roots) or not os.path.isdir(real):
             return None
     except OSError:

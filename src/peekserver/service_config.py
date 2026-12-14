@@ -247,11 +247,13 @@ def _config_plugins_dir(cfg, data_dir, base_dir):
     path = os.path.expanduser(raw.strip())
     if not os.path.isabs(path):
         path = os.path.join(base_dir, path)
-    path = os.path.realpath(os.path.abspath(path))
+    path = os.path.abspath(path)
+    # 必须在 realpath 之前判断，否则 islink 永远为 False。
+    if os.path.islink(path):
+        raise ValueError("plugins.dir 不能是符号链接")
+    path = os.path.realpath(path)
     if path == os.path.sep:
         raise ValueError("plugins.dir 不能是 /")
-    if os.path.lexists(path) and os.path.islink(path):
-        raise ValueError("plugins.dir 不能是符号链接")
     if os.path.exists(path) and not os.path.isdir(path):
         raise ValueError("plugins.dir 必须是目录")
     return path, source

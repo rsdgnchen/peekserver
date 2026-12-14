@@ -28,9 +28,6 @@
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
-  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
-  --color-brand-folder:   #74a786;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -58,8 +55,14 @@
   --shadow-lightbox: 0 0 0 1px rgba(0,0,0,.06), 0 32px 80px rgba(28,28,26,.22);
 
   /* ---------- type ----------*/
-  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New", monospace;
-  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
+  /* 中文 fallback；各平台系统中文，不引入像素/打包字体*/
+  --font-cjk:  "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+               "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+               "Noto Sans SC", "WenQuanYi Micro Hei";
+  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New",
+               var(--font-cjk), monospace;
+  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk),
+               "Helvetica Neue", sans-serif;
 
   --text-xs:  10.5px;
   --text-sm:  12px;
@@ -175,9 +178,6 @@
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;

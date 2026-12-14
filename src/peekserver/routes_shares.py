@@ -225,6 +225,7 @@ class _ShareRoutes:
                 .replace("__UPLOAD__", "0")
                 .replace("__WATCH_SIG__", "")
                 .replace("__EPOCH__", "")
+                .replace("__REV__", "null")
                 .replace("__SHOW_HIDDEN__", "0")
                 .replace("__ROOT_NAMES__", "{}")
                 .replace("__ROOT_IDS__", "{}")
@@ -285,6 +286,7 @@ class _ShareRoutes:
                 .replace("__UPLOAD__", "0")
                 .replace("__WATCH_SIG__", "")
                 .replace("__EPOCH__", "")
+                .replace("__REV__", "null")
                 .replace("__SHOW_HIDDEN__", "0")
                 .replace("__ROOT_NAMES__", "{}")
                 .replace("__ROOT_IDS__", "{}")
@@ -631,12 +633,13 @@ class _ShareRoutes:
             self._send_json({"success": False, "error": exc.message}, status=exc.status)
             return
         data_dir = base.get("data_dir") or ""
-        fresh = _share_lookup(data_dir, share["token"])
-        if not _share_active(fresh):
-            self._send_json({"success": False, "error": "链接已过期或已撤销"},
-                            status=410)
-            return
         with _SHARE_EDIT_LOCK:
+            # 可能已在锁上排队；进入锁后重新读取并复查 active。
+            fresh = _share_lookup(data_dir, share["token"])
+            if not _share_active(fresh):
+                self._send_json({"success": False, "error": "链接已过期或已撤销"},
+                                status=410)
+                return
             return self._share_edit_locked(base, fresh, ordv, data)
 
     def _share_edit_locked(self, base, share, ordv, data):
@@ -784,7 +787,12 @@ class _ShareRoutes:
             finally:
                 conn.close()
         except sqlite3.Error:
-            pass
+            _auth_audit(data_dir, "share_edit_ledger_failed",
+                        share_id=int(share["id"]), ord=ordv,
+                        ip=_client_ip(self, base.get("auth") or {}))
+            self._send_json({"success": False, "error": "分享账本更新失败，请稍后重试"},
+                            status=500)
+            return
         _auth_audit(data_dir, "share_edit", share_id=int(share["id"]), ord=ordv,
                     editor=editor, bytes=int(res["s"]), round=edit_round,
                     ip=_client_ip(self, base.get("auth") or {}))
@@ -802,12 +810,13 @@ class _ShareRoutes:
             self._send_json({"success": False, "error": exc.message}, status=exc.status)
             return
         data_dir = base.get("data_dir") or ""
-        fresh = _share_lookup(data_dir, share["token"])
-        if not _share_active(fresh):
-            self._send_json({"success": False, "error": "链接已过期或已撤销"},
-                            status=410)
-            return
         with _SHARE_EDIT_LOCK:
+            # 排队期间撤销/关闭也必须在锁内复查。
+            fresh = _share_lookup(data_dir, share["token"])
+            if not _share_active(fresh):
+                self._send_json({"success": False, "error": "链接已过期或已撤销"},
+                                status=410)
+                return
             return self._share_task_locked(base, fresh, ordv, data)
 
     def _share_task_locked(self, base, share, ordv, data):
@@ -895,7 +904,12 @@ class _ShareRoutes:
             finally:
                 conn.close()
         except sqlite3.Error:
-            pass
+            _auth_audit(data_dir, "share_task_ledger_failed",
+                        share_id=int(share["id"]), ord=ordv,
+                        ip=_client_ip(self, base.get("auth") or {}))
+            self._send_json({"success": False, "error": "分享账本更新失败，请稍后重试"},
+                            status=500)
+            return
         _auth_audit(data_dir, "share_task", share_id=int(share["id"]), ord=ordv,
                     bytes=int(res["s"]),
                     ip=_client_ip(self, base.get("auth") or {}))
@@ -1367,7 +1381,12 @@ class _ShareRoutes:
             finally:
                 conn.close()
         except sqlite3.Error:
-            pass
+            _auth_audit(data_dir, "share_restore_ledger_failed",
+                        share_id=row["share_id"], ord=row["ord"],
+                        ip=self._ip(st))
+            self._send_json({"success": False, "error": "分享账本更新失败，请稍后重试"},
+                            status=500)
+            return
         _auth_audit(data_dir, "share_restore", username=st.get("username"),
                     revision_id=revision_id, share_id=row["share_id"],
                     ord=row["ord"], bytes=int(res["s"]), ip=self._ip(st))

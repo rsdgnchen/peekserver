@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""重启本机正在运行的 PeekServer 验收实例（按端口定位，复用原 argv）。
+"""重启本机正在运行的 PeekServer 验收实例（按监听端口定位，复用原 argv）。
 
 用法：
     python3 tools/restart_service.py --port 8080
@@ -7,15 +7,24 @@
     python3 tools/restart_service.py --port 8080 --allow /srv/files   # 没找到实例时用它拉起
 
 为什么要有这个工具：改完代码 build 后要拉新服务验收。用 `pkill -f 'peekserver.py run'`
-会误杀别的实例/别的端口（实测踩过），所以按 **端口** 从 /proc 里精确找 PID，SIGTERM 后
-用同一个 argv/cwd/env 重新拉起，日志写到 `--log`（默认 /tmp/peekserver-<port>.log）。
+会误杀别的实例/别的端口（实测踩过），所以按 **端口** 精确找 PID，SIGTERM 后用同一个
+argv/cwd/env 重新拉起，日志写到 `--log`（默认 /tmp/peekserver-<port>.log）。
+
+定位不再只靠 argv 里的 `--port`——先解析 /proc/net/{tcp,tcp6} 的 LISTEN(0A) 行拿
+socket inode，再扫 /proc/<pid>/fd 的 `socket:[inode]` 反查 pid；端口写在 config.json
+（argv 无 --port）或由 systemd 托管时也能找到。旧 argv 扫描保留为回退。
+
+重启成功不再只看 /healthz——旧实例没死透时会继续应答，造成“假 OK”。拉起后必须
+轮询确认**端口 listener 属于新 pid**，再等 /healthz 200；新进程提前退出或端口仍被别的
+pid 占用则返回 1。
 
 **systemd 托管时**（PID 属于某个 *.service cgroup）：不再杀进程后另起，而是委托
 `systemctl restart <unit>`，避免 unit 与工具同时拉起两个实例、争同一个端口。系统级
 unit 需要 root，工具会尝试 `sudo -n systemctl restart`；没有免密 sudo 时返回 1。
+委托后同样确认旧 pid 已不是 listener 且新 listener 出现。
 
 退出码：0 = 新实例已就绪；1 = 没找到实例且未给 --allow、systemd 重启失败，或重启后
-健康检查失败。
+监听/健康检查失败。
 """
 import argparse
 import os
@@ -74,8 +83,84 @@ def _argv_port(argv):
     return None
 
 
+def _listen_inodes(port):
+    """/proc/net/{tcp,tcp6} 里本地端口=port 且状态 LISTEN(0A) 的 socket inode。"""
+    inodes = set()
+    for name in ("tcp", "tcp6"):
+        try:
+            with open("/proc/net/" + name, encoding="utf-8") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        for line in lines[1:]:
+            parts = line.split()
+            # /proc/net/tcp 每行：sl local_address rem_address st ... inode(第 10 字段)
+            if len(parts) < 10 or parts[3] != "0A":
+                continue
+            try:
+                local_port = int(parts[1].rsplit(":", 1)[1], 16)
+            except (IndexError, ValueError):
+                continue
+            if local_port != port:
+                continue
+            try:
+                inode = int(parts[9])
+            except ValueError:
+                continue
+            if inode:
+                inodes.add(inode)
+    return inodes
+
+
+def _socket_owners(inodes):
+    """扫 /proc/<pid>/fd 的 `socket:[inode]` 链接，反查持有这些 socket 的 pid。"""
+    if not inodes:
+        return set()
+    wanted = {"socket:[%d]" % inode for inode in inodes}
+    pids = set()
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return pids
+    for name in names:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid == os.getpid():
+            continue
+        fd_dir = "/proc/%d/fd" % pid
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(os.path.join(fd_dir, fd))
+            except OSError:
+                continue
+            if target in wanted:
+                pids.add(pid)
+                break
+    return pids
+
+
+def _listener_pids(port):
+    """监听 port 的进程 pid 集合（socket inode 反查；无权限时为空）。"""
+    return _socket_owners(_listen_inodes(port))
+
+
 def _find_pid(port):
-    """在 /proc 里找监听目标端口的 peekserver run 进程；返回 (pid, argv) 或 (None, None)。"""
+    """返回监听目标端口的 peekserver run 进程 (pid, argv)；找不到 (None, None)。
+
+    先按监听端口反查 pid（config.json 指定端口、argv 里没有 --port 也能定位），
+    找不到再退回原来的 argv 扫描（保留兼容）。
+    """
+    for pid in sorted(_listener_pids(port)):
+        if pid == os.getpid():
+            continue
+        argv = _argv_of(pid)
+        if argv and _looks_like_run(argv):
+            return pid, argv
     for name in sorted(os.listdir("/proc")):
         if not name.isdigit():
             continue
@@ -88,6 +173,28 @@ def _find_pid(port):
         if _argv_port(argv) == port:
             return pid, argv
     return None, None
+
+
+def _wait_listener(port, timeout, expect_pid=None, forbid_pid=None, proc=None):
+    """轮询端口 listener，直到满足条件；超时或新进程提前退出返回 False。
+
+    expect_pid：等它成为该端口的 listener（新拉起的进程）；
+    forbid_pid：等它不再是 listener（systemd 重启后的旧 pid）；
+    proc：新拉起的 Popen，用于提前发现进程退出。
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        pids = _listener_pids(port)
+        if expect_pid is not None:
+            if expect_pid in pids:
+                return True
+            if proc is not None and proc.poll() is not None:
+                return False
+        elif pids and (forbid_pid is None or forbid_pid not in pids):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
 
 
 def _wait_exit(pid, timeout):
@@ -118,20 +225,35 @@ _SYSTEMD_UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]+\.service$")
 
 
 def _systemd_unit(pid):
-    """返回 PID 所属的 leaf systemd unit（如 peekserver.service）；不在 unit 里返回 None。"""
+    """返回 PID 所在的 systemd 服务 unit（如 peekserver.service）；否则 None。
+
+    只认 **cgroup leaf** 且位于 system.slice 下的 *.service。旧实现取路径里最后
+    出现的 `.service`，会把 `user@<uid>.service/app.slice/dsh-xxx.scope` 误判为
+    `user@<uid>.service`；一旦 `sudo -n systemctl restart user@<uid>.service` 成功，
+    会重启整个用户会话（实测踩过）。误判期间不委托，退回按 pid 手动重启。
+    """
     try:
         with open("/proc/%d/cgroup" % pid, encoding="utf-8") as fh:
             text = fh.read()
     except OSError:
         return None
-    unit = None
-    for part in text.replace("\n", "/").split("/"):
-        if part.endswith(".service") and _SYSTEMD_UNIT_RE.match(part):
-            unit = part
-    return unit
+    for line in text.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3 or not parts[2].startswith("/"):
+            continue
+        path = [part for part in parts[2].split("/") if part]
+        if len(path) < 2:
+            continue
+        leaf = path[-1]
+        if not (leaf.endswith(".service") and _SYSTEMD_UNIT_RE.match(leaf)):
+            continue
+        if leaf.startswith(("user@", "session-")) or "system.slice" not in path[:-1]:
+            continue
+        return leaf
+    return None
 
 
-def _restart_systemd(unit, args):
+def _restart_systemd(unit, args, old_pid=None):
     """委托 systemctl 重启；不杀进程、不另起进程，避免双实例。"""
     cmd = ["systemctl", "restart", unit]
     if os.geteuid() != 0:
@@ -146,6 +268,11 @@ def _restart_systemd(unit, args):
     if proc.returncode != 0:
         print("[restart] systemctl restart %s 失败（退出码 %d）；需要 root 或免密 sudo"
               % (unit, proc.returncode), file=sys.stderr)
+        return 1
+    # 旧实例可能仍短暂占着端口，必须等“listener 不是旧 pid”再判健康。
+    if not _wait_listener(args.port, args.wait, forbid_pid=old_pid):
+        print("[restart] systemd 重启后 %ss 内未确认端口 %d 由新实例监听："
+              "journalctl -u %s -n 50" % (args.wait, args.port, unit), file=sys.stderr)
         return 1
     if not _healthy(args.port, args.wait):
         print("[restart] 健康检查失败（%ss）：journalctl -u %s -n 50"
@@ -172,7 +299,7 @@ def main(argv=None):
     if pid is not None:
         unit = _systemd_unit(pid)
         if unit:
-            return _restart_systemd(unit, args)
+            return _restart_systemd(unit, args, old_pid=pid)
     cwd, env = None, None
     if pid is not None:
         try:
@@ -225,6 +352,15 @@ def main(argv=None):
     finally:
         log_fh.close()
     print("[restart] 新实例 pid=%d，日志 %s" % (proc.pid, log_path))
+    # 确认新 pid 自己成为 listener，杜绝“旧实例仍应答 /healthz → 假 OK”。
+    if not _wait_listener(args.port, args.wait, expect_pid=proc.pid, proc=proc):
+        if proc.poll() is not None:
+            print("[restart] 新实例 pid=%d 提前退出（退出码 %s），未监听端口 %d：%s"
+                  % (proc.pid, proc.returncode, args.port, log_path), file=sys.stderr)
+        else:
+            print("[restart] %ss 内未确认新实例 pid=%d 监听端口 %d：%s"
+                  % (args.wait, proc.pid, args.port, log_path), file=sys.stderr)
+        return 1
     if not _healthy(args.port, args.wait):
         print("[restart] 健康检查失败（%ss）：%s" % (args.wait, log_path), file=sys.stderr)
         return 1

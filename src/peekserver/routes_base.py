@@ -1,10 +1,8 @@
 # routes_base.py — 服务路由基类 + 组装
 # 方法体原样搬移，self 语义不变；组合见 routes_base._ServiceHandler。
 
-import hmac
 import json
 import os
-import re
 import secrets
 import select
 import socket
@@ -19,10 +17,12 @@ from urllib.parse import urlsplit as _urlsplit
 try:
     from .auth import (
         _LOGIN_FLASH_MAX_AGE,
+        _auth_attempt_lock,
         _auth_audit,
         _auth_audit_throttled,
         _auth_clear_failures,
         _auth_clear_ip_failures,
+        _auth_const_eq,
         _auth_cookie_header,
         _auth_cookie_secure,
         _auth_cookie_value,
@@ -55,6 +55,7 @@ try:
         _STATE_LOCK,
         _FsError,
         _index_type,
+        _redact_access_log,
     )
     from .fs import (
         _FS_JSON_MAX,
@@ -120,6 +121,59 @@ except ImportError:
     pass  # 合并模式：先拼接的模块已在全局空间
 
 
+class _RequestState(dict):
+    """请求级 overlay——session 字段留在本请求，共享索引字段委托 base。
+
+    不能浅拷贝 base：`next_key`/`next_dir` 等整数一旦复制，递增只写副本。
+    不能直接 `base.update(session)`：多个管理员会话并发会互相覆盖 `csrf`。
+    这里只把 session 字段留在请求自己的 dict，其余读写全部落到共享 base。
+    """
+
+    _LOCAL_KEYS = frozenset(("csrf", "username", "user_id", "expires_at"))
+
+    def __init__(self, base):
+        dict.__init__(self)
+        self._base = base
+
+    def __bool__(self):
+        # 内部控制字段都在共享 base；空 dict 默认是假，会导致 `_state()` 落回 base。
+        return True
+
+    def __getitem__(self, key):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        return self._base[key]
+
+    def __setitem__(self, key, value):
+        if key in self._LOCAL_KEYS:
+            dict.__setitem__(self, key, value)
+        else:
+            self._base[key] = value
+
+    def __delitem__(self, key):
+        if dict.__contains__(self, key):
+            dict.__delitem__(self, key)
+        else:
+            del self._base[key]
+
+    def __contains__(self, key):
+        return dict.__contains__(self, key) or key in self._base
+
+    def get(self, key, default=None):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        return self._base.get(key, default)
+
+    def setdefault(self, key, default=None):
+        if key in self._LOCAL_KEYS:
+            return dict.setdefault(self, key, default)
+        return self._base.setdefault(key, default)
+
+    def update(self, *args, **kwargs):
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+
 class _ServiceBase(_PreviewHandler):
     """常驻服务路由基类：认证门禁 + /healthz + /login + 公共助手。"""
 
@@ -162,7 +216,7 @@ class _ServiceBase(_PreviewHandler):
             if not folder:
                 self.send_error(404)
                 return
-            self._render_hosting_folder(entry, folder, token,
+            self._render_hosting_folder(base, entry, folder, token,
                                         _accent_current(base.get("data_dir") or ""))
             return
         if not sub.startswith("f/"):
@@ -178,9 +232,13 @@ class _ServiceBase(_PreviewHandler):
             hosted_token=entry["token"],
             hosted_data_dir=base.get("data_dir") or "")
 
-    def _render_hosting_folder(self, entry, folder, token, accent=None):
-        """文件夹公开列表：递归平铺相对路径；全部只下载，不做同源预览。"""
-        items, _truncated = _hosting_scan(folder)
+    def _render_hosting_folder(self, base, entry, folder, token, accent=None):
+        """文件夹公开列表：递归平铺相对路径；全部只下载，不做同源预览。
+
+        把共享 state 里的保留命名空间实路径传给 `_hosting_scan`，与 读取侧保护口径一致（发布祖先目录后 data/plugins 等不进入公开列表）。
+        """
+        items, _truncated = _hosting_scan(
+            folder, protected_paths=(base or {}).get("protected_paths") or ())
         files = []
         for rel, path, size, mtime in items:
             ext = os.path.splitext(path)[1].lower()
@@ -216,6 +274,7 @@ class _ServiceBase(_PreviewHandler):
                 .replace("__UPLOAD__", "0")
                 .replace("__WATCH_SIG__", "")
                 .replace("__EPOCH__", "")
+                .replace("__REV__", "null")
                 .replace("__SHOW_HIDDEN__", "0")
                 .replace("__ROOT_NAMES__", "{}")
                 .replace("__ROOT_IDS__", "{}")
@@ -447,7 +506,7 @@ class _ServiceBase(_PreviewHandler):
         next_path = _auth_safe_next((form.get("next") or ["/"])[0])
         csrf_form = (form.get("csrf") or [""])[0]
         csrf_cookie = _auth_cookie_value(self, _SERVICE_LOGIN_CSRF_COOKIE)
-        if not csrf_form or not csrf_cookie or not hmac.compare_digest(csrf_form, csrf_cookie):
+        if not csrf_form or not csrf_cookie or not _auth_const_eq(csrf_form, csrf_cookie):
             # 登录页/CSRF cookie 过期或浏览器未保存 cookie：换新 token 并把
             # 「页面已过期」提示带到 GET，而不是给一个没有上下文的裸 403 页面。
             if _auth_stderr_allowed(("login_csrf", ip)):
@@ -469,41 +528,57 @@ class _ServiceBase(_PreviewHandler):
         max_failures = int(auth.get("max_failures", 5))
         steps = list(auth.get("lockout_steps") or [900, 3600, 86400])
         ip_key = _auth_ip_key(ip)
-        ip_wait = _auth_ip_lock_left(base["data_dir"], username, ip_key)
-        if ip_wait > 0:
-            # 同一来源 IP 的锁定优先，且不再推进全局计数。
+        # 把“判锁 → 验密 → 记账”按来源 ip_key 串行。并发请求若都在
+        # 首个失败落库前通过判锁，就会各自 scrypt 验密并记账，把 auth_ip_state.failures
+        # 放大到并发数（旧行为 12 并发 → 12 次计数），削弱 的 5 次/15 分钟
+        # 限制。锁内只做状态判断与计数（验密 ~50ms 是有意的串行代价），审计/sleep/
+        # 重定向/session 创建都移到锁外，避免持锁做网络或磁盘 IO；锁内不重复验密。
+        pre_lock = 0.0      # 进入时已锁定：剩余秒数（0=未锁）
+        pre_scope = ""      # "ip" / "global"
+        fail_wait = 0       # 本次失败新触发的锁定秒数（0=只返回 bad）
+        fail_scope = ""     # "ip" / "global"
+        first_for_ip = False
+        user = None
+        with _auth_attempt_lock(ip_key):
+            ip_wait = _auth_ip_lock_left(base["data_dir"], username, ip_key)
+            if ip_wait > 0:
+                # 同一来源 IP 的锁定优先，且不再推进全局计数。
+                pre_lock, pre_scope = ip_wait, "ip"
+            else:
+                wait = _auth_lock_status(base["data_dir"], username)
+                if wait > 0:
+                    pre_lock, pre_scope = wait, "global"
+                else:
+                    user = _auth_verify_user(base["data_dir"], username, password)
+                    if user is None:
+                        # 只有该来源首次失败才推进全局计数；其余只累加来源自己的
+                        # 计数，因此单 IP（IPv6 按 /64 归并）无法把管理员锁到 1h/24h 档。
+                        ip_lock, first_for_ip = _auth_record_ip_failure(
+                            base["data_dir"], username, ip_key, max_failures, steps[0])
+                        lock = (_auth_record_failure(base["data_dir"], username,
+                                                     max_failures, steps)
+                                if first_for_ip else 0)
+                        fail_wait = max(int(ip_lock), int(lock))
+                        fail_scope = "ip" if ip_lock else "global"
+                    else:
+                        _auth_clear_failures(base["data_dir"], username)
+                        _auth_clear_ip_failures(base["data_dir"], username)
+        if pre_lock > 0:
             _auth_audit_throttled(base["data_dir"], "login_locked", username=username,
-                                  ip=ip, scope="ip", wait=int(ip_wait))
-            self._login_redirect(base, "locked", next_path, wait=max(1, int(ip_wait)))
+                                  ip=ip, scope=pre_scope, wait=int(pre_lock))
+            self._login_redirect(base, "locked", next_path, wait=max(1, int(pre_lock)))
             return
-        wait = _auth_lock_status(base["data_dir"], username)
-        if wait > 0:
-            _auth_audit_throttled(base["data_dir"], "login_locked", username=username,
-                                  ip=ip, scope="global", wait=int(wait))
-            self._login_redirect(base, "locked", next_path, wait=max(1, int(wait)))
-            return
-        user = _auth_verify_user(base["data_dir"], username, password)
         if user is None:
-            # 只有该来源首次失败才推进全局计数；其余只累加来源自己的计数，
-            # 因此单 IP（IPv6 按 /64 归并）无法把管理员锁到 1h/24h 档。
-            ip_lock, first_for_ip = _auth_record_ip_failure(
-                base["data_dir"], username, ip_key, max_failures, steps[0])
-            lock = (_auth_record_failure(base["data_dir"], username, max_failures, steps)
-                    if first_for_ip else 0)
             _auth_audit(base["data_dir"], "login_failed", username=username, ip=ip,
                         global_counted=bool(first_for_ip))
             time.sleep(0.08)
-            wait = max(int(ip_lock), int(lock))
-            if wait > 0:
+            if fail_wait > 0:
                 _auth_audit_throttled(base["data_dir"], "login_locked", username=username,
-                                      ip=ip, scope="ip" if ip_lock else "global",
-                                      seconds=wait)
-                self._login_redirect(base, "locked", next_path, wait=wait)
+                                      ip=ip, scope=fail_scope, seconds=fail_wait)
+                self._login_redirect(base, "locked", next_path, wait=fail_wait)
             else:
                 self._login_redirect(base, "bad", next_path)
             return
-        _auth_clear_failures(base["data_dir"], username)
-        _auth_clear_ip_failures(base["data_dir"], username)
         token, _csrf, expires = _auth_create_session(
             base["data_dir"], user["id"], auth.get("session_hours", 12))
         secure = _auth_cookie_secure(self, auth)
@@ -521,7 +596,7 @@ class _ServiceBase(_PreviewHandler):
     def _csrf_ok(self, st):
         token = self.headers.get("X-CSRF-Token", "")
         expected = st.get("csrf") or ""
-        return bool(token and expected and hmac.compare_digest(token, expected))
+        return bool(token and expected and _auth_const_eq(token, expected))
 
     def _client_gone(self):
         """大复制期间探测客户端是否已断开（select + MSG_PEEK，不消费请求数据）。"""
@@ -549,9 +624,15 @@ class _ServiceBase(_PreviewHandler):
             raise _FsError(400, "请求为空")
         if length > limit:
             raise _FsError(413, "请求过大")
+        # 客户端只发 Content-Length 不发送/慢发 body 时，`read` 会等到读超时。
+        # socket.timeout 是 OSError 子类；转 408 而不是冒泡断连。长度/JSON 错误保持原样。
         try:
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+            raw = self.rfile.read(length)
+        except OSError:
+            raise _FsError(408, "请求读取超时")
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, RecursionError):
             raise _FsError(400, "JSON 无效")
         if not isinstance(data, dict):
             raise _FsError(400, "JSON 必须是对象")
@@ -710,7 +791,7 @@ class _ServiceBase(_PreviewHandler):
                 self.send_error(exc.status)
                 return
         expected = st.get("csrf") or ""
-        if not csrf or not expected or not hmac.compare_digest(csrf, expected):
+        if not csrf or not expected or not _auth_const_eq(csrf, expected):
             self.send_error(403)
             return
         token = _auth_cookie_value(self, _SERVICE_SESSION_COOKIE)
@@ -756,13 +837,9 @@ class _ServiceBase(_PreviewHandler):
         if not session:
             self._redirect("/login?next=" + _quote(self.path, safe="/-._~"))
             return
-        # **不复制** base。`next_key`/`next_dir` 是整数，浅拷贝后递增只写副本，
-        # 下一请求又从旧值取号，导致不同目录的同名文件拿到同一个 key。session 字段直接
-        # 挂在共享 state 上（单管理员；并发请求同属一个会话）。
-        st = base
+        # 共享索引字段仍写 base（保证取号连续），session 字段留在请求 overlay。
+        st = _RequestState(base)
         st.update(session)
-        st["csrf"] = session["csrf"]
-        st["username"] = session["username"]
         self._request_state = st
         # 插件 launch URL 短 TTL；长开标签页/重开插件前取新鲜 token。
         if path.startswith("/api/plugins/") and path.endswith("/launch"):
@@ -831,11 +908,9 @@ class _ServiceBase(_PreviewHandler):
             self._send_bytes(json.dumps({"success": False, "error": "未登录"}).encode("utf-8"),
                              "application/json", status=401)
             return
-        # 同 GET，共享 state，保证 /ls、上传、刷新取号连续。
-        st = base
+        # 同 GET，共享 state；session 字段不写共享 dict。
+        st = _RequestState(base)
         st.update(session)
-        st["csrf"] = session["csrf"]
-        st["username"] = session["username"]
         self._request_state = st
         if not _auth_origin_ok(self):
             self.send_error(403)
@@ -845,8 +920,7 @@ class _ServiceBase(_PreviewHandler):
         # 不带该头的脚本调用保持兼容（/logout、只读 /zip 除外）。
         if path not in ("/logout", "/zip"):
             sent_epoch = self.headers.get("X-State-Epoch", "")
-            if sent_epoch and not hmac.compare_digest(
-                    sent_epoch, str(st.get("epoch") or "")):
+            if sent_epoch and not _auth_const_eq(sent_epoch, str(st.get("epoch") or "")):
                 self._send_json({"success": False, "error": "索引已过期，请刷新页面"},
                                 status=409)
                 return
@@ -952,20 +1026,9 @@ class _ServiceBase(_PreviewHandler):
         super().do_POST()
 
     def log_message(self, fmt, *args):
-        # 分享/托管 token 是 bearer 凭据，访问日志里必须脱敏。
+        # bearer token 与私有 id 不能明文落日志。
         line = fmt % args
-        line = re.sub(r"/s/[A-Za-z0-9_-]{12,}", "/s/<redacted>", line)
-        line = re.sub(r"/h/[A-Za-z0-9_-]{12,}", "/h/<redacted>", line)
-        # /pv 与 /apps 的 launch token 也是 bearer capability，不能明文落日志。
-        line = re.sub(r"/pv/\d+\.[^/\s\"']+", "/pv/<redacted>", line)
-        line = re.sub(r"/apps/([^/\s\"']+)/\d+\.[A-Za-z0-9_-]+",
-                      r"/apps/\1/<redacted>", line)
-        # blob id 也是插件私有数据的地址，日志里不落明文。
-        # 分片会话 id 同样脱敏（complete/cancel 后缀保留）。
-        line = re.sub(r"/api/plugins/([^/\s\"']+)/blob/session/[A-Za-z0-9_-]+",
-                      r"/api/plugins/\1/blob/session/<redacted>", line)
-        line = re.sub(r"/api/plugins/([^/\s\"']+)/blob/[A-Za-z0-9_-]+",
-                      r"/api/plugins/\1/blob/<redacted>", line)
+        line = _redact_access_log(line)
         print("[http] %s" % line, file=sys.stderr, flush=True)
 
 

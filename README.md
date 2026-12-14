@@ -4,7 +4,7 @@
 从 peek fork 而来，保留其终端风格与零第三方运行时依赖，把“临时只读预览”改成“常驻的可写文件服务”；
 0.69.4 起界面改为方形平铺三栏（树 | 列表 | 预览）。
 
-> 状态：内测期，版本 **0.70.1**；全量 **444 个用例**。
+> 状态：内测期，版本 **0.78.0**；全量 **514 个用例**。
 > 定位是单管理员私人文件服务：不做多用户/开放注册/WebDAV/PDF 内嵌预览，
 > 也不扩成 Filebrowser/网盘替代品。
 
@@ -81,15 +81,18 @@ peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 
 
 - **一个管理员、多个允许根**：登录后浏览/上传；浏览器不能传路径，所有操作限制在允许根内。
 - **文件管理**：新建、重命名、复制/剪切/粘贴、删除；删除进每根 `.trash/`，可恢复/清空。
+  系统剪贴板里的文件/图片可用 `Ctrl+V` 或手机 `paste` 按钮粘贴上传；纯文本会自动存为
+  `pasted-时间.md`。
   PC 侧栏 DIR 树显示父子引导线，右缘可拖宽并记忆；移动端保持原样。
 - **预览与编辑**：列表/网格、图片、文本/Markdown、音视频；`.txt` reflow、全屏、行号、
-  Markdown 任务勾选。文本与 HTML/SVG 源码可编辑（2 MiB、UTF-8、原子替换、mtime 冲突）；
-  HTML/SVG 在沙箱里渲染。
+  Markdown 任务勾选；文本预览底栏 `copy` 复制源文本（md 源码/txt 原文，不复制文件）。
+  文本与 HTML/SVG 源码可编辑（2 MiB、UTF-8、原子替换、mtime 冲突）；HTML/SVG 在沙箱里渲染。
 - **链接**：选文件生成 `send` 下载链接，选目录生成 `receive` 上传链接；**链接即凭据**
   （无提取码），TTL 1h/6h/24h/7d；接收方可结束，主人可 revoke/regenerate；
   **服务重启会释放全部链接**。
 - **网络 USB**：`peekserver usb DIR` 把挂载点变成匿名 LAN 读写盘（独立 `:8090`，
-  挂载点门控/缺盘 503，上传/粘贴/图片/硬删/容量；`--read-only` 只读）。
+  挂载点门控/缺盘 503，上传/粘贴/图片/硬删/容量；`--read-only` 只读）；列表 5s 自动刷新，
+  预览打开时也刷新列表但不重置预览。
 - **公开托管（hosting）**：登录后勾选文件/文件夹 → 发布为 `/h/<token>` 公开链接；
   **任何人拿到 URL 即可访问**，无 TTL。
 - **app 插件**：static 插件由主站托管 `/apps/<id>/<launch-token>/`，不启动插件进程/端口；
@@ -106,9 +109,19 @@ peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 
   双击复位、方向键微调，宽度按浏览器记忆（`peek-pv-w2`）。
 - **页头对齐**：列表、预览、工具 pane 统一 36px + 26px 两层；链接/托管/历史都在右侧
   工具 pane 内完成，不覆盖列表。`≤1000px` 自动单列全屏。
+- **自动刷新**：其他设备/标签页写入后按索引修订号在 5 秒内同步；搜索框/命令输入有焦点
+  不再暂停，手机切回前台立即补一次；编辑态与弹层中仍暂停。
+- **手机命令栏不缩放**：命令栏输入框在手机上固定 16px，点按不会触发 iOS 聚焦放大；
+  桌面仍 13px，双指缩放保留。
+- **确认在命令栏**：删除/清空/停用/重新生成/清理/托管下架/大目录打包不再弹窗；顶部命令栏
+  显示 `$ trash: 移到回收站 3 项？`，按 `y` 或点 `confirm` 执行，`Esc`/`n` 取消；
+  `←`/`→` 在 `cancel` 与 `confirm` 间移动焦点。同名冲突仍在弹层里四选一。
 - **图标**：32 枚统一线性图标（24 viewBox / 1.7 stroke），含无盖废纸篓。
-- **品牌标记**：顶栏/登录页是 13px 的 `peek box`（文件夹 + 右上角探出的文件）；favicon
-  用同一几何，文件夹跟强调色、tile 跟深浅色，切主题或 `peekserver accent` 后即时同步。
+- **中文字体**：显式 CJK 系统栈（PingFang / 微软雅黑 / Noto / 思源 / 文泉驿）；项目
+  不打包字体，各平台用各自的系统中文字体。
+- **品牌标记**：顶栏/登录页是 16px 的叶片（TinyVectors.com，100% 强调色）；favicon
+  用同一 path 放在无边框的主题 surface 圆角块上，叶片跟强调色、tile 跟深浅色，切主题或
+  `peekserver accent` 后即时同步。来源/许可见[「品牌素材」](#品牌素材)。
 
 左侧导航：**DIR** 是允许根的目录树（进入根/目录）；**SYSTEM** 下常驻
 `trash`、`links`、`hosting`（有编辑归档时 `links` 下出现 `edited`）。已安装的 app 插件
@@ -123,6 +136,17 @@ peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 
 （`名称 (1).ext`）/ `overwrite`（旧文件进该根回收站）/ `skip`，并可「应用到全部」；拖文件
 到页面等效于选择文件。`run` 还支持拖入文件夹（保留多级结构与空目录）；多允许根时先在
 DIR 根树进入具体根。
+
+系统文件管理器里复制的文件/图片可直接在页面上 `Ctrl+V` 粘贴到当前目录；手机（无
+`Ctrl+V`）或需要按钮入口时用底栏 `paste`（在 `new folder` 前）。浏览器读取剪贴板需要
+**HTTPS** 且由用户点击触发（Safari 主要支持图片/PDF；普通文件仍建议 `upload`）。页面内
+`copy`/`cut` 的内部剪贴板优先；需要强制粘贴系统剪贴板时用 `Ctrl+Shift+V`。
+
+剪贴板里没有文件、只有文本时，PC `Ctrl+V` 或手机 `paste` 会直接保存为 UTF-8 的
+`pasted-YYYYMMDD-HHMMSS.md`（2 MiB 上限，不自动打开预览）；同时有文件/图片与文本时
+优先文件/图片。
+读取失败会区分「非 HTTPS」「权限被拒」「剪贴板为空」；手机 `read()` 被拒时
+会回退读取纯文本，仍按上面规则保存。
 
 ### 链接 send / receive
 
@@ -173,7 +197,7 @@ peekserver link hosting files/public/notes      # 文件夹 → 公开列表页
 
 ```bash
 # 物理盘：默认要求挂载点；显示名默认取卷标（如 Ventoy / USB）
-peekserver usb /mnt/usb --size 32G --host 0.0.0.0 --port 8090
+peekserver usb /mnt/usb --size 32G --host 10.0.x.x --port 8090
 
 # 桌面自动挂载（路径用 findmnt 确认）
 peekserver usb /media/$USER/USB
@@ -196,6 +220,8 @@ peekserver usb /srv/usb0 --allow-plain-dir --size 32G
   `/sbin`/`/usr/sbin`，用户 PATH 常不含 sbin）；无头 Linux 需 automount。16G loop 测试由系统工具完成。
 - **访问入口**：裸 IP（443）仍是登录页；USB 是独立 origin `http://<host>:8090/`。
   `--admin-url https://<host>/` 会在 USB 页左上角品牌菜单加一个 `login` 入口。
+  手机 `paste` 按钮读取剪贴板需要安全上下文：`:8090` 明文直连时浏览器不提供
+  `navigator.clipboard.read()`，请用 `upload`，或经 HTTPS 反代访问。
 - **存在判据**：目录存在 + 是挂载点（排除 autofs 占位）+ 磁盘可读；默认必须
   挂载点，`--allow-plain-dir` 才接受普通目录。无头 Linux 默认不自动挂载，需要先配
   udisks2+udiskie、udev 或 systemd automount。
@@ -204,15 +230,17 @@ peekserver usb /srv/usb0 --allow-plain-dir --size 32G
   `peekserver accent/set/unset` 与 SYSTEM（trash/links/hosting）不开放。
 - **容量**：`--size 32G` 逻辑上限；缺省按设备总量（挂载点）或剩余空间（普通目录）
   减约 512 MiB/5% 推算；超限 413。只读用 `--read-only`。
-- **安全**：绑定公网地址默认拒绝（`--allow-public` 才放行）；写请求保留 Origin/Host
-  校验；HTML/SVG 仍走 `/pv` sandbox；路径/软链/.peek 边界不变；**不要把端口转发到公网**。
+- **安全**：绑定公网地址默认拒绝（`--allow-public` 才放行）；**通配地址 `0.0.0.0`/`::`
+  按潜在公网处理**，同样需要 `--allow-public`（它监听所有接口，含公网网卡）。写请求
+  保留 Origin/Host 校验；HTML/SVG 仍走 `/pv` sandbox；路径/软链/.peek 边界不变；
+  **不要把端口转发到公网**。
 
 systemd（USB 与登录服务分开）：
 
 ```ini
 [Service]
 User=pi
-ExecStart=/usr/local/bin/peekserver usb /mnt/usb --size 32G --host 0.0.0.0 \
+ExecStart=/usr/local/bin/peekserver usb /mnt/usb --size 32G --host 10.0.x.x \
   --port 8090 --admin-url https://203.0.113.10/
 Restart=always
 RestartSec=5
@@ -223,12 +251,14 @@ RestartSec=5
 WSL2 默认 NAT：`peekserver usb` 看到的是 WSL 虚拟网卡（常见 `172.x`），不是 Windows 的
 LAN IP。按需要选一种：
 
-- **只从 Windows 主机浏览器访问**：启动时加 `--host 0.0.0.0`，Windows 打开
+- **只从 Windows 主机浏览器访问**：启动时加 `--host 0.0.0.0 --allow-public`
+  （通配绑定按潜在公网处理，需显式放行；仅限 WSL/容器内使用），Windows 打开
   `http://localhost:8090/`（WSL2 默认 localhost 转发；公司策略可能关闭）。
 - **让同 LAN 设备用 Windows 内网 IP 访问**：
   - Windows 11 22H2+ / WSL 2.0+：`%UserProfile%\.wslconfig` 加
     `[wsl2]` + `networkingMode=mirrored`，`wsl --shutdown` 后重开；服务仍加
-    `--host 0.0.0.0`，Windows 防火墙放行 Private。WSL 会共享主机网络接口。
+    `--host 0.0.0.0 --allow-public`，Windows 防火墙放行 Private。WSL 会共享主机
+    网络接口（此模式下 0.0.0.0 会跟随主机接口，务必确认防火墙只放行可信网段）。
   - 其他版本：管理员 PowerShell 做端口转发（WSL IP 重启会变，需重跑）：
 
     ```powershell
@@ -599,6 +629,14 @@ SQLite 新增列按需增量补齐（`ALTER TABLE`），不需要手工迁移；
    程序不会自动删。
 6. 反代配置与证书按部署方式移除（本程序不管理 Caddy）。
 
+## 品牌素材
+
+顶栏/登录页/favicon 的叶片来自 [TinyVectors.com](https://www.tinyvectors.com/license/)
+（用户 2026-12-14 选用，非本项目原创）。该站点许可允许个人/商用、修改与客户项目，
+但**禁止未经显著修改把素材用于 logo/商标、禁止作为独立文件转售/再上传、禁止声称原创**。
+本项目按用户知情决定用作品牌标识，来源与限制同时记录在模板注释中；
+若项目进入商业售卖、正式商标或收费分发，需重新评估许可。
+
 ## 文档
 
 - [`docs/plugins.md`](docs/plugins.md)：app 插件的清单、托管、存储桥与安全边界。
@@ -606,5 +644,5 @@ SQLite 新增列按需增量补齐（`ALTER TABLE`），不需要手工迁移；
 
 ## 状态
 
-内测期 **0.70.1**；全量 **444 个用例**。
+内测期 **0.78.0**；全量 **514 个用例**。
 API/CLI 与安全模型仍可能调整，尚未承诺稳定。

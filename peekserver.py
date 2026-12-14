@@ -43,7 +43,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.70.1"
+_PEEK_VERSION = "0.78.0"
 
 
 def _pid_alive(pid):
@@ -190,7 +190,7 @@ _INDEX_TEMPLATE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__PAGE_TITLE__</title>
-<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2712%27%20fill%3D%27%23fdfdfb%27%2F%3E%3Csvg%20x%3D%276%27%20y%3D%276%27%20width%3D%2752%27%20height%3D%2752%27%20viewBox%3D%27249%2040%20500%20920%27%20preserveAspectRatio%3D%27xMidYMid%20meet%27%3E%3Cpath%20fill%3D%27%232d7d4f%27%20d%3D%27M462.2%20942.6c49.2%2014.5%20123.3%204.6%20116-3.5-6.2-7-102.2-15-116%203.4m238-430.4c-14.2-14.4%2010.8-50.3%2017.1-65.7%203.6-8.7%2025.5-69.9%2022.5-73.2-.3-.4-7.1%202-9.6%202-32.4-.4%203.3-87.6.9-89.8-2.2-2-15%205.6-20.6-13.7s1.3-37.4%201.2-56.6c-25.7%2013.6-31.4-18.7-31.7-37.8%200-5.8%204.7-29.7%203.6-30.8-1.3-1.2-11.1%204.7-17.3-4.6-10-15-5.3-72.9-2-92-13.2%2013.5-64%2047-81.6%2044-4.8-.9-9.3-8.8-10.6-8.8-2.6%200-32.4%2029.7-43%2023.7-2.4-1.4-5.2-9.8-6.2-9.7-5.8.5-44.6%2046.6-56.3%2038.8-4.6-1.1-5.2-13.9-8.7-12.4-16.8%206.8-43.7%2075-68.5%2070.2-6.1-1.1-10-12.2-14.2-8.8-16.8%2022-32%2086.5-53.6%20101-11.7%207.8-14.2%201-20.2%201.5-9.2.9-14.3%2049.6-15%2058.2-.9%2012.9%204.4%2048.2-10.4%2054.6-12.3%205.2-17.6-8.3-15.8%2014%203.4%2042.7%2038%2091.6%2019.4%20105.6-4.3%203.2-7.5%202.5-11.7%204-6.5%202.4%204%207%207%2011%2020.3%2024.7%2027.7%2053%2054.7%2075.3%2032.4%2026.7%2081.3%2030.7%20108%2055.4%2016.6%2015.2%2070.4%20139.5%2072%20188%20.4%209-3.7%2026.5-1.4%2033.1.7%202.2%2010.5%206.1%2013%206.4%206.2.9%209.8-46.7-9-101.8-7.2-21.1-37.2-76.8-36-94%202.6-33.2%2067-33.2%2091.5-38.7%2045.5-10.3%2093.1-41.6%2098.3-47.5%205.7-6.4-4.4-8.3-5.3-14.1-2-14.5%2037.7-41.8%2047.5-54.4%203-4%2015.8-25.3%2012.3-29-.7-.8-12%205-20.3-3.4m-226.6%2022.7c-6%208.7-7%2029.9-5.2%2040.5%2039.7-35.9%2096.4-37.4%20144.5-55.9l5.7%201.4c-40.6%2016.9-99.8%2021.6-134.4%2049.2-16.1%2013-17.2%2021.8-18.4%2042.2%2046.6-36.9%20109.4-22.8%20162.5-43.9l37.7-15c-66%2039.7-116.4%2032.5-158.5%2045.3-13%204-35.8%2012.4-39.6%2027.2-5.5%2022.2%207%208.3%2017.2%204.9%2034.6-11.6%2076%201%20107.1%209.6-35-5.8-70.6-13.8-104.2%202-29%2013.6-18.4%2029-21.4%2056-13.2-18.7-12.4-45.9-19.8-66.3-14.3-39.4-86.2-38.3-118-56.8-.7-5.5%2015.1%204%2027.3%207%2026.4%206.5%2063.7%208%2084%2028.4%202.6%202.6%203%207.5%206.3%208.6C453%20579.9%20365%20550%20327%20536.7c-1-6.7%2077%2016.3%20111.6%2047.3%204.6%204%208.4%2015.7%207.9-.9-1.5-49-74.6-73-110-95.7-4.4-2.8-37.8-24-34.1-28.1%201.6-1.9%2035.5%2027.8%2041.6%2027.8%2010.5%201.2%2072.8%2038.1%2076%2035.4%202-1.6-26-36.2-28.8-40.5-29.8-46.5-55.4-120.5-46.7-119.3%2023.3%2090.8%2064%20135.2%20103.7%20188l5-48.4c-38-116.8-83.4-126.6-96.4-195.9%2030%2075.1%2060.6%2092.8%2085.2%20147.7%205.3%2011.7%2012%2042.1%2016.7%2036.8%202.3-2.6%2011-60.2%2015-68.8-19.7-55.1-50.7-109-55.5-168.3%2016.7%2067%2054.8%20159.1%2059.7%20161.7%201.6-15%2021-41.7%2019.3-55.2-2.2-17.9-39.5-64.9-49.1-136.3%208-1.3.8%2038.2%2053.6%20130%202.7-1.4%2016.9-32.2%2016.6-36-16.6-36.5-34-74-35-115.1%205.7-1%200%2038.1%2038.6%20108.9%201.4-15.4%2017.2-37.3%2018.6-51%201.5-14.2-14.4-28-13.3-86%206.8-.4.4%2043.1%2015.6%2076.6%203.1%206.8%202.5%205.4%2019.2-35.7L618.6%20115c2.2%209.8-40.1%2071.2-36.9%2073.8%203%202.4%2019.8-9.4%2024.6-7.9-6%206.8-21.5%207.5-27.1%2013.3-3.1%203-18.3%2035.3-16.8%2036.8%202.4%202.3%2041-12.1%2044-13.2a96%2096%200%200%201-19.4%2010.5c-5.6%202-23.1%205-25.9%206.7-2.4%201.5-16.1%2031.3-14.5%2032.9%204.5%204.3%2052.3-16.8%2056.2-18.5-10.3%2012.7-49.8%2017.9-58%2024.7-1.2%201-11.9%2031.4-10.5%2032.4%202.7%202.1%2052.7-17.8%2054.4-18.4-9.4%2010.7-47.7%2018-55%2025.4-1.7%201.7-14.9%2035.6-13.5%2037%2099-32.7%2070.7-21.4%20128.3-50.1-45.3%2034.5-122.3%2050.5-132.3%2058.8-4.3%203.5-17.1%2041.5-15.3%2044%2027.1-14.1%2058.4-17.8%2087-28%2033.4-12%2065.7-34.4%2067.6-30.9-37%2029.4-84.6%2037.3-127%2054-28.4%2011.3-38.3%2019.2-39.9%2052.3%2033.7-20.4%2077.1-15%20113.8-29.4L659%20397c-68.8%2047.2-149.4%2039.2-171%2062.3-5%205.5-17.9%2061.5-15.2%2065.1.5.7%2011.2-8.3%2014-9.7%2047.7-24.9%20122-27.8%20171.7-55l35.7-17c-87%2058.5-200.8%2063.5-220.6%2092.2%27%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E">
 <script nonce="__CSP_NONCE__">
 (function(){try{
   var t=localStorage.getItem('peek-theme')||localStorage.getItem('ds-preview-theme');
@@ -242,9 +242,6 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
-  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
-  --color-brand-folder:   #74a786;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -272,8 +269,14 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --shadow-lightbox: 0 0 0 1px rgba(0,0,0,.06), 0 32px 80px rgba(28,28,26,.22);
 
   /* ---------- type ----------*/
-  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New", monospace;
-  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
+  /* 中文 fallback；各平台系统中文，不引入像素/打包字体*/
+  --font-cjk:  "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+               "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+               "Noto Sans SC", "WenQuanYi Micro Hei";
+  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New",
+               var(--font-cjk), monospace;
+  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk),
+               "Helvetica Neue", sans-serif;
 
   --text-xs:  10.5px;
   --text-sm:  12px;
@@ -389,9 +392,6 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -637,6 +637,20 @@ svg{ display:block; }
   white-space:nowrap;
 }
 .cmd .k b{ color: var(--color-text); font-weight:400; }
+/* 命令栏 confirm 模式——问句占满输入位，右侧 cancel · confirm；沿用 .b 文本按钮*/
+#cmdAsk{
+  flex:1; min-width:0; display:block;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color: var(--color-text);
+}
+#cmdAsk[hidden]{ display:none; }
+#cmdAsk.danger{ color: var(--color-danger); }
+#cmdActs{ display:flex; align-items:baseline; gap: var(--space-1); flex:none; }
+#cmdActs[hidden]{ display:none; }
+#cmdActs .sep{
+  color:var(--color-text-tertiary); font-size:var(--text-xs); line-height:1;
+  margin:0 2px; user-select:none; pointer-events:none;
+}
 
 /* ===== 主体 =====*/
 .bd{
@@ -837,11 +851,25 @@ svg{ display:block; }
 /* 编辑态不再用整框 accent outline；模式由 preview 头的 editing 标签表达*/
 .mn.pv-mode .pv{ display:flex; flex-direction:column; }
 /* ===== app 插件视图 =====*/
-.pluginview{ display:none; flex:1; min-height:0; min-width:0; background:var(--color-surface); }
+.pluginview{ display:none; flex:1; flex-direction:column; min-height:0; min-width:0; background:var(--color-surface); }
 .mn.plugin-mode .pluginview{ display:flex; }
 .mn.plugin-mode .stat, .mn.plugin-mode .chips, .mn.plugin-mode #content,
 .mn.plugin-mode #pager, .mn.plugin-mode .ft, .mn.plugin-mode .pv{ display:none; }
-.pluginview iframe{ width:100%; height:100%; border:0; background:var(--color-surface); }
+/* 旧版浏览器数据导入提示——插件 pane 内横幅，不再是弹层*/
+.plugin-banner{
+  flex:none; display:flex; align-items:center; gap: var(--space-2);
+  min-height: var(--foot-h); padding:0 var(--space-3);
+  background: var(--color-surface-muted);
+  border-bottom: var(--border-w) solid var(--color-border);
+  font-size: var(--text-sm); color: var(--color-text-secondary);
+}
+.plugin-banner[hidden]{ display:none; }
+.plugin-banner #pluginBannerText{
+  flex:1; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.plugin-banner .sp{ flex:none; display:flex; align-items:baseline; gap: var(--space-1); }
+.pluginview iframe{ flex:1; min-height:0; width:100%; height:auto; border:0; background:var(--color-surface); }
 html.plugin-mode .cmd{ display:none; }
 /* #actionbar 的 ID 规则在下方覆盖类选择器，需用更高的 ID+class 选择器隐藏。*/
 html.plugin-mode #actionbar{ display:none; }
@@ -1064,14 +1092,8 @@ html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
 .sd .frow:hover{ background: var(--color-accent-soft); color: var(--color-accent); }
 .sd .frow.on{ color: var(--color-accent); font-weight:500; }
 .sd .frow .dot{ width:var(--dot-sm); height:var(--dot-sm); border-radius:50%; background:currentColor; opacity:.55; flex:none; }
-/* SYSTEM 行用 16px 线性图标替代圆点；与树/文件类型同一套 24 grid / 1.7*/
+/* SYSTEM 行只留 caret 槽的 3px 暗点；隐藏 frow 默认圆点，避免双标记*/
 .sd .frow.sys .dot{ display:none; }
-.sd .frow .sico{
-  width:16px; height:16px; flex:0 0 16px; display:inline-flex; align-items:center;
-  justify-content:center; color:var(--color-text-tertiary);
-}
-.sd .frow .sico svg{ width:16px; height:16px; }
-.sd .frow.on .sico{ color:var(--color-accent); }
 /* 目录树的展开箭头（复用 chevron-right，展开时旋转 90°；空位保持对齐）*/
 .sd .frow .car{
   width:14px; height:14px; flex:none; color: var(--color-text-tertiary);
@@ -1382,6 +1404,9 @@ html.sd-off .sd-resizer, html.pv-full .sd-resizer, html.share-mode .sd-resizer{ 
 @media (max-width:820px){ #pvBody .md{ padding: var(--space-2); } }
 @media (max-width:820px){ .pvhead{ gap: var(--space-2); } .pvh-facts #lbMeta{ display:none; } }
 @media (max-width:820px){ #pvBody .lb-ta{ font-size:16px; } }
+/* iOS Safari 聚焦 <16px 输入框会自动放大；命令栏输入框在手机上固定 16px。
+   保留双指缩放，不改 viewport；桌面仍 13px。*/
+@media (max-width:820px){ .cmd input{ font-size:16px; } }
 
 /* 手机详情：当前 .xsheet 套 sheet 外观*/
 .xsheet{ position:fixed; left:0; right:0; bottom:0; z-index:var(--z-sheet); max-height:var(--sheet-max); display:flex; flex-direction:column; background: var(--color-surface); border-top: var(--border-w) solid var(--color-border); box-shadow: var(--shadow-drawer); transform:translateY(100%); transition: transform var(--dur-base) var(--ease-out); }
@@ -1882,10 +1907,7 @@ html.host-view #content tr > :first-child{ display:none; }
 html.host-view #selBox{ display:none !important; }
 html.host-view #content .cbx{ display:none !important; }
 
-/* 手机 dock 多一个 hosting 后隐藏文本按钮间的中点分隔，保证单行不溢出。*/
-@media (max-width:820px){
-  #actionbar .sp .sep{ display:none; }
-}
+/* 手机 dock 恢复文本按钮间的中点； 已支持横向滑动，不再靠隐藏分隔保证单行。*/
 
 /* hosting 管理视图的流量上限 ∞——绿色下划线，点击切 8/16G。*/
 .hostlist .host-cap{
@@ -2026,10 +2048,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   background:var(--color-surface-muted); color:var(--color-accent);
 }
 .tb .acct-item.danger{ color:var(--color-danger); }
-.tb .logo{ width:13px; height:13px; display:block; flex:none; }
-.tb .logo .folder{ fill: var(--color-brand-folder); }
-.tb .logo .gap{ fill: var(--color-surface-muted); }
-.tb .logo .file{ fill: var(--color-accent); }
+.tb .logo{ width:16px; height:16px; display:block; flex:none; fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/
@@ -2105,11 +2124,15 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
     <header class="tb" id="appbar">
       <div class="brand-wrap">
         <button type="button" class="brand" id="acctBtn" aria-haspopup="menu" aria-expanded="false" title="账户">
-          <svg class="logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg><b>peekserver</b>
+          <!-- 品牌叶片：TinyVectors.com（https://www.tinyvectors.com/license/）；非原创，仅作 PeekServer 品牌标识-->
+<svg class="logo" viewBox="249 40 500 920" width="16" height="16" aria-hidden="true" focusable="false"><path data-brand="leaf" d="M462.2 942.6c49.2 14.5 123.3 4.6 116-3.5-6.2-7-102.2-15-116 3.4m238-430.4c-14.2-14.4 10.8-50.3 17.1-65.7 3.6-8.7 25.5-69.9 22.5-73.2-.3-.4-7.1 2-9.6 2-32.4-.4 3.3-87.6.9-89.8-2.2-2-15 5.6-20.6-13.7s1.3-37.4 1.2-56.6c-25.7 13.6-31.4-18.7-31.7-37.8 0-5.8 4.7-29.7 3.6-30.8-1.3-1.2-11.1 4.7-17.3-4.6-10-15-5.3-72.9-2-92-13.2 13.5-64 47-81.6 44-4.8-.9-9.3-8.8-10.6-8.8-2.6 0-32.4 29.7-43 23.7-2.4-1.4-5.2-9.8-6.2-9.7-5.8.5-44.6 46.6-56.3 38.8-4.6-1.1-5.2-13.9-8.7-12.4-16.8 6.8-43.7 75-68.5 70.2-6.1-1.1-10-12.2-14.2-8.8-16.8 22-32 86.5-53.6 101-11.7 7.8-14.2 1-20.2 1.5-9.2.9-14.3 49.6-15 58.2-.9 12.9 4.4 48.2-10.4 54.6-12.3 5.2-17.6-8.3-15.8 14 3.4 42.7 38 91.6 19.4 105.6-4.3 3.2-7.5 2.5-11.7 4-6.5 2.4 4 7 7 11 20.3 24.7 27.7 53 54.7 75.3 32.4 26.7 81.3 30.7 108 55.4 16.6 15.2 70.4 139.5 72 188 .4 9-3.7 26.5-1.4 33.1.7 2.2 10.5 6.1 13 6.4 6.2.9 9.8-46.7-9-101.8-7.2-21.1-37.2-76.8-36-94 2.6-33.2 67-33.2 91.5-38.7 45.5-10.3 93.1-41.6 98.3-47.5 5.7-6.4-4.4-8.3-5.3-14.1-2-14.5 37.7-41.8 47.5-54.4 3-4 15.8-25.3 12.3-29-.7-.8-12 5-20.3-3.4m-226.6 22.7c-6 8.7-7 29.9-5.2 40.5 39.7-35.9 96.4-37.4 144.5-55.9l5.7 1.4c-40.6 16.9-99.8 21.6-134.4 49.2-16.1 13-17.2 21.8-18.4 42.2 46.6-36.9 109.4-22.8 162.5-43.9l37.7-15c-66 39.7-116.4 32.5-158.5 45.3-13 4-35.8 12.4-39.6 27.2-5.5 22.2 7 8.3 17.2 4.9 34.6-11.6 76 1 107.1 9.6-35-5.8-70.6-13.8-104.2 2-29 13.6-18.4 29-21.4 56-13.2-18.7-12.4-45.9-19.8-66.3-14.3-39.4-86.2-38.3-118-56.8-.7-5.5 15.1 4 27.3 7 26.4 6.5 63.7 8 84 28.4 2.6 2.6 3 7.5 6.3 8.6C453 579.9 365 550 327 536.7c-1-6.7 77 16.3 111.6 47.3 4.6 4 8.4 15.7 7.9-.9-1.5-49-74.6-73-110-95.7-4.4-2.8-37.8-24-34.1-28.1 1.6-1.9 35.5 27.8 41.6 27.8 10.5 1.2 72.8 38.1 76 35.4 2-1.6-26-36.2-28.8-40.5-29.8-46.5-55.4-120.5-46.7-119.3 23.3 90.8 64 135.2 103.7 188l5-48.4c-38-116.8-83.4-126.6-96.4-195.9 30 75.1 60.6 92.8 85.2 147.7 5.3 11.7 12 42.1 16.7 36.8 2.3-2.6 11-60.2 15-68.8-19.7-55.1-50.7-109-55.5-168.3 16.7 67 54.8 159.1 59.7 161.7 1.6-15 21-41.7 19.3-55.2-2.2-17.9-39.5-64.9-49.1-136.3 8-1.3.8 38.2 53.6 130 2.7-1.4 16.9-32.2 16.6-36-16.6-36.5-34-74-35-115.1 5.7-1 0 38.1 38.6 108.9 1.4-15.4 17.2-37.3 18.6-51 1.5-14.2-14.4-28-13.3-86 6.8-.4.4 43.1 15.6 76.6 3.1 6.8 2.5 5.4 19.2-35.7L618.6 115c2.2 9.8-40.1 71.2-36.9 73.8 3 2.4 19.8-9.4 24.6-7.9-6 6.8-21.5 7.5-27.1 13.3-3.1 3-18.3 35.3-16.8 36.8 2.4 2.3 41-12.1 44-13.2a96 96 0 0 1-19.4 10.5c-5.6 2-23.1 5-25.9 6.7-2.4 1.5-16.1 31.3-14.5 32.9 4.5 4.3 52.3-16.8 56.2-18.5-10.3 12.7-49.8 17.9-58 24.7-1.2 1-11.9 31.4-10.5 32.4 2.7 2.1 52.7-17.8 54.4-18.4-9.4 10.7-47.7 18-55 25.4-1.7 1.7-14.9 35.6-13.5 37 99-32.7 70.7-21.4 128.3-50.1-45.3 34.5-122.3 50.5-132.3 58.8-4.3 3.5-17.1 41.5-15.3 44 27.1-14.1 58.4-17.8 87-28 33.4-12 65.7-34.4 67.6-30.9-37 29.4-84.6 37.3-127 54-28.4 11.3-38.3 19.2-39.9 52.3 33.7-20.4 77.1-15 113.8-29.4L659 397c-68.8 47.2-149.4 39.2-171 62.3-5 5.5-17.9 61.5-15.2 65.1.5.7 11.2-8.3 14-9.7 47.7-24.9 122-27.8 171.7-55l35.7-17c-87 58.5-200.8 63.5-220.6 92.2"/></svg><b>peekserver</b>
           <span class="caret" data-icon="chevron-right" data-icon-size="12" aria-hidden="true"></span>
         </button>
         <div class="acct" id="acctMenu" role="menu" hidden>
           <button type="button" class="acct-item" id="acctAction" role="menuitem">logout</button>
+          <!-- 顶栏确认改菜单内两步-->
+          <button type="button" class="acct-item danger" id="acctConfirm" role="menuitem" hidden>confirm logout</button>
+          <button type="button" class="acct-item" id="acctCancel" role="menuitem" hidden>cancel</button>
         </div>
       </div>
       <div class="path" title="__SCOPE_ROOTS__"><b>__SCOPE_TITLE__</b></div>
@@ -2128,6 +2151,12 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
       <span class="p" aria-hidden="true">$</span>
       <span class="mode" id="cmdMode" hidden></span>
       <input id="q" placeholder="filter files…" autocomplete="off" aria-label="过滤文件名">
+      <!-- 命令栏 confirm 模式——短确认不再开弹层-->
+      <span id="cmdAsk" role="alert" aria-live="assertive" hidden></span>
+      <span id="cmdActs" hidden>
+        <button type="button" class="b q" id="confirmCancel">cancel</button>
+        <button type="button" class="b p" id="confirmOk">confirm</button>
+      </span>
       <span class="k" id="cmdHint"><b>↵</b> filter</span>
     </div>
 
@@ -2175,6 +2204,14 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
         <div class="chips" id="chips" hidden></div>
         <div class="list" id="content"></div>
         <div class="pluginview" id="pluginView" hidden>
+          <!-- 旧版浏览器数据导入提示从弹层改为插件 pane 内横幅-->
+          <div class="plugin-banner" id="pluginBanner" hidden>
+            <span id="pluginBannerText"></span>
+            <span class="sp">
+              <button type="button" class="b q" id="pluginImportLater" hidden>later</button>
+              <button type="button" class="b p" id="pluginImportOk" hidden>import</button>
+            </span>
+          </div>
           <iframe id="pluginFrame" title="plugin" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-downloads allow-popups"></iframe>
         </div>
         <div class="foot" id="pager"></div>
@@ -2202,6 +2239,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
           <input type="file" id="serveUpFiles" multiple hidden>
           <span class="uppct" id="serveUpStat" hidden></span>
           <div class="sp">
+            <button type="button" class="b" id="pasteBtn" title="粘贴到当前目录" hidden>paste</button>
             <button type="button" class="b" id="newFolderBtn" title="新建文件夹">new folder</button>
             <button type="button" class="b" id="newFileBtn" title="新建空文件">new file</button>
             <button type="button" class="b" id="uploadBtn" title="上传文件到当前目录">upload</button>
@@ -2209,7 +2247,6 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
             <button type="button" class="b" id="pathsBtn" title="复制选中项的绝对路径（换行分隔）" hidden>paths</button>
             <button type="button" class="b" id="copyBtn" title="复制选中" hidden>copy</button>
             <button type="button" class="b" id="cutBtn" title="剪切选中" hidden>cut</button>
-            <button type="button" class="b" id="pasteBtn" title="粘贴到当前目录" hidden>paste</button>
             <button type="button" class="b" id="renameBtn" title="重命名" hidden>rename</button>
             <button type="button" class="b" id="shareCurlBtn" title="复制 curl 命令" hidden>curl</button>
             <button type="button" class="b" id="zipDl" title="打包下载选中项（文件夹递归，跳过隐藏项）" hidden>download</button>
@@ -2252,6 +2289,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
         <div class="pvfoot">
           <span class="pvinfo" id="pvInfo" hidden></span>
           <div class="sp pvacts" id="pvActs" role="group" aria-label="预览操作" hidden>
+            <button type="button" class="pvi" id="lbCopy" title="copy text" aria-label="copy text" data-icon="copy" data-icon-size="16" hidden></button>
             <button type="button" class="pvi" id="lbEdit" title="edit" aria-label="edit" data-icon="edit" data-icon-size="16" hidden></button>
             <a class="pvi" id="lbDl" href="#" download title="download" aria-label="download" data-icon="download" data-icon-size="16"></a>
             <button type="button" class="pvi" id="lbPrev" title="previous" aria-label="previous" data-icon="chevron-left" data-icon-size="16"></button>
@@ -2358,92 +2396,8 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   </div>
 </aside>
 
-<div class="modal" id="closeOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>关闭预览服务？<button type="button" class="mx" data-close="closeOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">关闭后本链接立即失效，预览服务停止；文件本身不受影响，需要时可重新预览。</div>
-    <div class="mft"><button type="button" class="b q" data-close="closeOv">取消</button><button type="button" class="b danger" id="closeOk">确认关闭</button></div>
-  </div>
-</div>
-
-<!-- 分享接收方的退出/撤销确认；文案与动作由 allow_revoke 决定-->
-<div class="modal" id="shareCloseOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="shareCloseTitle">结束分享？</span><button type="button" class="mx" data-close="shareCloseOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd" id="shareCloseBody"></div>
-    <div class="mft"><button type="button" class="b q" data-close="shareCloseOv">cancel</button><button type="button" class="b danger" id="shareCloseOk">end</button></div>
-  </div>
-</div>
-
-<!-- 分享编辑历史（版本/恢复/删除）-->
-<!-- A1 旧浏览器数据（peek-plugin-storage）一次性导入；旧库保留不删-->
-<div class="modal" id="pluginImportOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>导入 v1 数据？<button type="button" class="mx" data-close="pluginImportOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">发现 <b id="pluginImportN">0</b> 条旧版浏览器数据，导入当前插件的服务端存储。</div>
-    <div class="mft"><button type="button" class="b q" id="pluginImportLater">later</button><button type="button" class="b p" id="pluginImportOk">import</button></div>
-  </div>
-</div>
-
-<!-- 确认按钮用 form 属性直接提交顶栏隐藏的 logout 表单（CSRF 随表单提交，不新增监听器）-->
-<div class="modal" id="logoutOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>退出登录？<button type="button" class="mx" data-close="logoutOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将结束 <b id="logoutWho">当前账号</b> 的会话并返回登录页。</div>
-    <div class="mft"><button type="button" class="b q" data-close="logoutOv">cancel</button><button type="submit" class="b p" id="logoutOk" form="logoutForm">logout</button></div>
-  </div>
-</div>
-
-<div class="modal" id="delOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="delTitle">移到回收站？</span><button type="button" class="mx" data-close="delOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd" id="delBody">将把选中的 <b id="delN">0</b> 项移到回收站。</div>
-    <div class="mft"><button type="button" class="b q" data-close="delOv">cancel</button><button type="button" class="b danger" id="delOk">confirm</button></div>
-  </div>
-</div>
-
-<div class="modal" id="emptyOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>empty trash?<button type="button" class="mx" data-close="emptyOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将永久删除 <b id="emptyN">0</b> 项<span id="emptyRoots"></span>，<b>不可恢复</b>。</div>
-    <div class="mft"><button type="button" class="b q" data-close="emptyOv">cancel</button><button type="button" class="b danger" id="emptyOk">empty</button></div>
-  </div>
-</div>
-
-<div class="modal" id="shareDelOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>revoke link?<button type="button" class="mx" data-close="shareDelOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将停用 <b id="shareDelName"></b> 的链接；已拿到链接的人也无法再访问。</div>
-    <div class="mft"><button type="button" class="b q" data-close="shareDelOv">cancel</button><button type="button" class="b danger" id="shareDelOk">revoke</button></div>
-  </div>
-</div>
-
-<div class="modal" id="shareRegenOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>regenerate link?<button type="button" class="mx" data-close="shareRegenOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将换一个新链接；<b>旧链接立即失效</b>，需要重新发送。到期时间不变。</div>
-    <div class="mft"><button type="button" class="b q" data-close="shareRegenOv">cancel</button><button type="button" class="b p" id="shareRegenOk">regenerate</button></div>
-  </div>
-</div>
-
-<div class="modal" id="shareCleanOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>clean links?<button type="button" class="mx" data-close="shareCleanOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将删除 <b id="shareCleanN">0</b> 条已停用/过期记录；链接变为 404，<b>文件不受影响</b>。</div>
-    <div class="mft"><button type="button" class="b q" data-close="shareCleanOv">cancel</button><button type="button" class="b danger" id="shareCleanOk">clean</button></div>
-  </div>
-</div>
-
-<!-- edited 归档的批量清理；删除 revision，不碰当前文件-->
-<div class="modal" id="editDelOv">
-  <div class="mbox">
-    <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>delete revisions?<button type="button" class="mx" data-close="editDelOv" aria-label="关闭" title="关闭">×</button></div>
-    <div class="mbd">将永久删除 <b id="editDelN">0</b> 个文件的全部编辑归档；<b>文件本身不受影响</b>。</div>
-    <div class="mft"><button type="button" class="b q" data-close="editDelOv">cancel</button><button type="button" class="b danger" id="editDelOk">delete</button></div>
-  </div>
-</div>
-
-<!-- 上传同名冲突——默认 rename；overwrite 会把旧文件移到回收站-->
+<!-- 上传同名冲突——默认 rename；overwrite 会把旧文件移到回收站。
+     唯一保留的确认类弹层——四选一 + 应用到全部是选择而不是 yes/no。-->
 <div class="modal" id="conflictOv">
   <div class="mbox">
     <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>同名文件已存在<button type="button" class="mx" data-close="conflictOv" aria-label="关闭" title="关闭">×</button></div>
@@ -2504,6 +2458,7 @@ window.DS_EDITED_COUNT=__EDITED_COUNT__;
 window.DS_SHARE_TTL=__SHARE_TTL__;
 window.DS_CSRF='__CSRF__';
 window.DS_EPOCH='__EPOCH__';
+window.DS_REV=__REV__;
 window.DS_WATCH_SIG='__WATCH_SIG__';
 window.DS_USER='__USERNAME__';
 (function(){
@@ -2513,6 +2468,7 @@ var BASE=window.DS_BASE||"",SERVICE=!!window.DS_SERVICE,SERVE_UPLOAD=!!window.DS
 var USB_VIEW=!!window.DS_USB_VIEW;
 var ADMIN_URL=window.DS_ADMIN_URL||"";
 var EPOCH=window.DS_EPOCH||"";   /* 0.41.1：索引代数；写请求带上，服务端重建后旧页面返回 409*/
+var SERVICE_REV=(window.DS_REV===null||window.DS_REV===undefined||isNaN(Number(window.DS_REV)))?null:Number(window.DS_REV);   /* 索引修订号*/
 var TRASH_COUNT=parseInt(window.DS_TRASH_COUNT||"0",10)||0,TRASH_TOTAL=TRASH_COUNT;
 var TRASH_MATCHED=0;   /* 服务端分页/搜索*/
 var TRASH_RETENTION=parseInt(window.DS_TRASH_RETENTION||"0",10)||0;
@@ -2521,6 +2477,9 @@ var TRASH_RETENTION_SRC=window.DS_TRASH_RETENTION_SRC||"default";
 /* 保留期只看「一段时间」，UI 提供四挡点击循环；config 仍可写任意 0-365*/
 var RET_STOPS=[0,30,180,365];
 var TRASH_VIEW=false,TRASH_ITEMS=[],CLIP=null;
+/* 触屏/无 hover 设备没有 Ctrl+V，需要常驻 paste 按钮；桌面仍可只用快捷键。*/
+var TOUCH_UI=!!(window.matchMedia&&window.matchMedia("(hover: none)").matches)||
+             (navigator.maxTouchPoints||0)>0;
 var SHARE_COUNT=parseInt(window.DS_SHARE_COUNT||"0",10)||0;
 var HOSTING_COUNT=parseInt(window.DS_HOSTING_COUNT||"0",10)||0;
 var HOSTING_CAP=parseInt(window.DS_HOSTING_CAP||"0",10)||0;
@@ -2871,7 +2830,7 @@ var LS={view:"ds-preview-mode",sort:"ds-preview-sort",theme:"peek-theme",size:"d
 var TYPES=[["","all"],["img","image"],["txt","text"],["html","html"],["video","video"],
   ["audio","audio"],["disk","disk"],["other","other"]];
 var SORT_DEFAULT={name:"asc",type:"asc",size:"desc",mtime:"desc"};
-var UP={busy:false,queue:[],idx:0,xhr:null,loaded:0,total:0,speed:0,lastT:0,lastB:0,timer:null,dir:"",strategy:null,oneStrategy:null,waiting:false,ok:0,skip:0,recv:false,folder:false,batch:false};
+var UP={busy:false,queue:[],idx:0,xhr:null,loaded:0,total:0,speed:0,lastT:0,lastB:0,timer:null,dir:"",strategy:null,oneStrategy:null,waiting:false,ok:0,skip:0,recv:false,folder:false,batch:false,note:""};
 var BATCH=null;   /* 文件夹整批预检后的冲突策略等待态*/
 var ZIP={busy:false};   /* 文件夹打包的 busy 状态（不确定动画，无百分比）*/
 /* 移动/复制的轻量操作态。busy 立即设置，visible 延迟 150ms 才显示，避免同盘快路径闪烁。*/
@@ -3088,6 +3047,7 @@ function openPlugin(id){
   if(PV_VIEW){if(!_pvCanLeave())return;closeLb(true);}
   TRASH_VIEW=false;SHARES_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;
   PLUGIN_VIEW=id;_pluginViewRemember(id);clearSelection();
+  _pluginBannerHide();                       /* 切插件先收起上一条导入横幅*/
   /* launch token 1h，长开页面/重开插件前先换新鲜 URL；失败则用旧 URL。*/
   var stale=!p.expires||(Date.now()/1000>(p.expires-120));
   if(stale){
@@ -3119,6 +3079,7 @@ function _leavePluginDom(){
   PLUGIN_VIEW="";
   _pluginViewRemember("");
   PLUGIN_BRIDGE.reset();
+  _pluginBannerHide();
   var fr=$("pluginFrame");if(fr){fr.removeAttribute("data-src");fr.src="about:blank";}
   var host=$("pluginView");if(host)host.hidden=true;
   _pluginChrome(false);
@@ -3189,6 +3150,10 @@ function _legacyRows(pid){
 }
 function _legacySeenKey(pid){return "peek-legacy-import:"+pid;}
 function _legacyLaterKey(pid){return "peek-legacy-import-later:"+pid;}
+/* 旧数据导入提示改为插件 pane 内横幅，不再开弹层*/
+function _pluginBannerHide(){
+  var b=$("pluginBanner");if(b)b.hidden=true;
+}
 function maybeOfferLegacyImport(pid){
   try{
     if(localStorage.getItem(_legacySeenKey(pid)))return;
@@ -3197,25 +3162,25 @@ function maybeOfferLegacyImport(pid){
   _legacyRows(pid).then(function(rows){
     if(!rows.length||PLUGIN_VIEW!==pid)return;
     IMPORT_PID=pid;IMPORT_ROWS=rows;
-    $("pluginImportN").textContent=String(rows.length);
+    var txt=$("pluginBannerText");
+    if(txt)txt.textContent="发现 "+rows.length+" 条旧版浏览器数据，导入当前插件的服务端存储。";
     $("pluginImportOk").textContent="import";
     $("pluginImportOk").hidden=false;
     $("pluginImportOk").disabled=false;
     $("pluginImportLater").hidden=false;
     $("pluginImportLater").disabled=false;
     IMPORT_PHASE="";
-    openModal("pluginImportOv");
+    var banner=$("pluginBanner");if(banner)banner.hidden=false;
   },function(){});
 }
 function _importBody(text){
-  var ov=$("pluginImportOv");
-  var body=ov&&ov.querySelector(".mbd");
-  if(body)body.textContent=text;
+  var txt=$("pluginBannerText");
+  if(txt)txt.textContent=text;
 }
 function pluginImportClick(){
   if(IMPORT_BUSY)return;
   if(IMPORT_PHASE==="done"||IMPORT_PHASE==="fail"){
-    closeModal("pluginImportOv");return;
+    _pluginBannerHide();return;
   }
   runLegacyImport();
 }
@@ -3223,7 +3188,7 @@ function pluginImportLater(){
   if(IMPORT_PID){
     try{sessionStorage.setItem(_legacyLaterKey(IMPORT_PID),"1");}catch(e){}
   }
-  closeModal("pluginImportOv");
+  _pluginBannerHide();
 }
 function runLegacyImport(){
   if(IMPORT_BUSY||!IMPORT_PID)return;
@@ -3269,7 +3234,7 @@ function render(){
   /* filters 的 clear 只服务搜索词——类型用 TYPE 的 all 行重置。
      只在 q 非空时出现；放在眼睛左侧，出现/消失时眼睛固定在右端不横跳。*/
   var qEl=$("q");
-  if(qEl&&!CMD)qEl.placeholder=TRASH_VIEW?"search trash…":"filter files…";   /**/
+  if(qEl&&!CMD&&!CONFIRM)qEl.placeholder=TRASH_VIEW?"search trash…":"filter files…";   /**/
   $("clearFilters").hidden=!state.filters.q;
   _pvChrome();
   if(PLUGIN_VIEW){renderSidebar();renderPluginView();return;}
@@ -3313,6 +3278,7 @@ var ICONS={
   "chevron-right":'<path d="M9 5l7 7-7 7"/>',
   close:'<path d="M6 6l12 12M18 6L6 18"/>',
   external:'<path d="M14 4h6v6M20 4l-8 8"/><path d="M20 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4"/>',
+  copy:'<rect x="8" y="9" width="11" height="11" rx="2"/><path d="M16 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/><path d="M11 13h5M13.5 13v4"/>',
   download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   folder:'<path d="M3 7a2 2 0 0 1 2-2h3.7l1.8 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
   img:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4.5 17l4.5-4.5 3.5 3.5 3-3 4.5 4.5"/>',
@@ -3354,8 +3320,8 @@ function frow(label,on,count,attrs){
   b.appendChild(lb);b.appendChild(el("span","n",String(count)));
   return b;
 }
-/* SYSTEM 行沿用 DIR 的 caret 槽与缩进；叶子显示暗点，shares 可展开 edited。*/
-var SYS_ICON={trash:"wastebasket",shares:"link",edited:"edited",hosting:"hosting",plugin:"plugins"};
+/* SYSTEM 行沿用 DIR 的 caret 槽与缩进；叶子显示暗点，shares 可展开 edited。
+   不再加 16px 系统图标，只保留与 DIR 叶子一致的 3px 暗点。*/
 function sysRow(label,on,count,attrs,opts){
   var o=opts||{},kids=!!o.kids,open=!!o.open;
   var row=frow(label,on,count,attrs);
@@ -3367,12 +3333,6 @@ function sysRow(label,on,count,attrs,opts){
   }
   row.insertBefore(car,row.firstChild);
   row.classList.add("sys");
-  var icn=SYS_ICON[attrs.f];
-  if(icn){
-    var si=el("span","sico");
-    si.innerHTML=svgIcon(icn,16);
-    row.insertBefore(si,row.querySelector(".lb2"));
-  }
   row.style.paddingLeft=(9+(o.depth||0)*14)+"px";
   return row;
 }
@@ -3869,6 +3829,8 @@ function _topWriteGuard(top){
     b.disabled=!!top;b.title=top?"select a root in DIR":titles[id];});
 }
 function renderActionBar(){
+  /* 选择/视图/目录变化即让确认失效；5s 轮询的同签名 render 不取消。*/
+  if(CONFIRM&&CONFIRM.sig!==confirmSig())cancelConfirm();
   var nf=nKeys(state.selected),nd=nKeys(state.selectedDirs),n=nf+nd;
   var topMulti=!!(SERVICE&&!state.filters.dir&&ROOTS.length>1);
   $("selN").textContent="["+n+"]";
@@ -3974,10 +3936,14 @@ function renderActionBar(){
   if(UP.busy){$("upCancel").hidden=false;return;}
   $("selBox").hidden=false;      /* 预览不替换列表，底栏继续显示选中操作*/
   $("clearSel").hidden=false;$("clearSel").disabled=!n;
-  if(CLIP){
+  var sysPaste=!!(SERVICE&&!SHARE_VIEW&&!RECV_VIEW&&!HOST_VIEW&&!TRASH_VIEW&&
+                  !SHARES_VIEW&&!EDITED_VIEW&&!HOSTING_VIEW&&!PLUGIN_VIEW&&
+                  _pasteDirWritable()&&(TOUCH_UI||_canReadClipboard()));
+  if(CLIP||sysPaste){
     $("pasteBtn").hidden=false;
-    $("pasteBtn").disabled=topMulti||!fsTarget();
-    $("pasteBtn").title=topMulti?"select a root in DIR":"粘贴到当前目录";
+    $("pasteBtn").disabled=topMulti||!fsTarget()||UP.busy;
+    $("pasteBtn").title=topMulti?"select a root in DIR":
+      (CLIP?"粘贴内部剪贴板到当前目录":"粘贴系统剪贴板中的图片/文件");
   }
   if(n===0){
     $("newFolderBtn").hidden=false;$("newFileBtn").hidden=false;$("uploadBtn").hidden=false;
@@ -4056,13 +4022,13 @@ function upShow(){
   clearInterval(UP.timer);UP.timer=setInterval(upPaint,200);renderActionBar();
 }
 function upReset(){
-  clearInterval(UP.timer);UP.timer=null;UP.recv=false;UP.folder=false;UP.batch=false;
+  clearInterval(UP.timer);UP.timer=null;UP.recv=false;UP.folder=false;UP.batch=false;UP.note="";
   $("selBox").hidden=false;$("upBox").hidden=true;$("upCancel").hidden=true;
   $("upFill").style.width="0%";$("upPct").textContent="0%";$("upSpd").textContent="";
   $("upName").textContent="";$("upCnt").textContent="";
 }
 function upFail(msg){
-  UP.busy=false;UP.xhr=null;UP.folder=false;UP.batch=false;clearInterval(UP.timer);UP.timer=null;
+  UP.busy=false;UP.xhr=null;UP.folder=false;UP.batch=false;UP.note="";clearInterval(UP.timer);UP.timer=null;
   $("upBox").classList.add("err");$("upName").textContent=msg;
   $("upPct").textContent="";$("upSpd").textContent="";$("upCnt").textContent="";
   $("upCancel").hidden=true;toast(msg);renderActionBar();
@@ -4160,38 +4126,83 @@ function upStart(files,opts){
   if(!list.length)return;
   UP.busy=true;UP.recv=recv;UP.queue=list;UP.idx=0;UP.dir=target||"";UP.loaded=0;UP.total=0;UP.speed=0;
   UP.lastT=Date.now();UP.lastB=0;UP.strategy=null;UP.oneStrategy=null;
-  UP.waiting=false;UP.ok=0;UP.skip=0;UP.folder=false;UP.batch=false;upShow();upNext();
+  UP.waiting=false;UP.ok=0;UP.skip=0;UP.folder=false;UP.batch=false;
+  UP.note=(opts&&opts.note)||"";upShow();upNext();
 }
-/* USB 页支持剪贴板粘贴文件/截图（不拦截输入框内的文本粘贴）。*/
-function _usbPastedName(file, n){
-  var ext=(file.type||"").split("/")[1]||"bin";
-  if(ext==="jpeg")ext="jpg";
+/* 系统剪贴板文件/图片统一上传（run + USB；原  仅 USB）。
+   内部 copy/cut 的 CLIP 不在这里处理，见 pasteClip()。*/
+function _pastedName(file, n){
+  var mime=String((file&&file.type)||"").toLowerCase();
+  var m=/^image\/(png|jpe?g|gif|webp|bmp|svg\+xml)$/.exec(mime);
+  var ext=m?m[1].replace("jpeg","jpg").replace("svg+xml","svg"):"bin";
+  if(mime==="application/pdf")ext="pdf";
   var d=new Date(),p=function(v){return String(v).padStart(2,"0");};
   return "pasted-"+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+
     p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+"-"+n+"."+ext;
 }
-document.addEventListener("paste",function(e){
-  if(!USB_VIEW||!SERVICE||SHARE_VIEW||RECV_VIEW||!e.clipboardData)return;
-  var t=e.target;
-  if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;
-  var items=e.clipboardData.items||[],files=[];
+function _clipboardFiles(dt){
+  var out=[],items=(dt&&dt.items)||[];
   for(var i=0;i<items.length;i++){
     if(items[i].kind!=="file")continue;
-    var f=items[i].getAsFile();if(!f)continue;
-    if(!f.name)f=new File([f],_usbPastedName(f,i+1),{type:f.type||"application/octet-stream"});
-    files.push(f);
+    var f=items[i].getAsFile();if(f)out.push(f);
   }
-  if(!files.length)return;
+  if(!out.length&&dt&&dt.files)out=Array.prototype.slice.call(dt.files);
+  return out;
+}
+/* 纯文本剪贴板自动落成 Markdown 文件；复用 /upload 的冲突/只读/容量校验。*/
+function _pastedMdName(){
+  var d=new Date(),p=function(v){return String(v).padStart(2,"0");};
+  return "pasted-"+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+
+    p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())+".md";
+}
+function _savePastedText(text){
+  if(MOV.busy||UP.busy){toast("正在上传/移动，稍后再粘贴");return;}
+  if(!fsTarget()){toast("请先进入某个目录");return;}
+  if(!_pasteDirWritable()){toast("当前目录不可写");return;}
+  text=String(text||"");
+  if(!text.trim()){toast("剪贴板没有文本");return;}
+  var name=_pastedMdName();
+  var blob=new Blob([text],{type:"text/markdown;charset=utf-8"});
+  if(blob.size>2*1024*1024){toast("文本超过 2 MiB，未保存");return;}
+  upStart([new File([blob],name,{type:"text/markdown;charset=utf-8"})],
+          {note:"saved "+name});
+}
+document.addEventListener("paste",function(e){
+  if(!(SERVICE&&!SHARE_VIEW&&!RECV_VIEW&&!HOST_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&
+       !EDITED_VIEW&&!HOSTING_VIEW&&!PLUGIN_VIEW))return;
+  var t=e.target;
+  if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;
+  var files=_clipboardFiles(e.clipboardData);
+  if(!files.length){
+    var text=(e.clipboardData&&e.clipboardData.getData)?
+      e.clipboardData.getData("text/plain"):"";
+    if(text&&text.trim()){
+      e.preventDefault();
+      _savePastedText(text);
+    }
+    return;
+  }
+  if(!fsTarget())return;
   e.preventDefault();
   if(UP.busy){toast("正在上传，稍后再粘贴");return;}
+  files=files.map(function(f,i){
+    return f.name?f:new File([f],_pastedName(f,i+1),{type:f.type||"application/octet-stream"});
+  });
   upStart(files,{});
   toast("已粘贴 "+files.length+" 个文件");
 });
+function noteRev(j){
+  /* 上传响应带服务端当前 rev；只前进不后退。*/
+  if(!j||j.rev===undefined||j.rev===null)return;
+  var rv=Number(j.rev);
+  if(isNaN(rv))return;
+  if(SERVICE_REV===null||rv>SERVICE_REV)SERVICE_REV=rv;
+}
 function upNext(){
   if(UP.idx>=UP.queue.length){
-    var folder=UP.folder,okN=UP.ok,skipN=UP.skip;
+    var folder=UP.folder,okN=UP.ok,skipN=UP.skip,note=UP.note;
     UP.busy=false;UP.xhr=null;upReset();renderActionBar();
-    var msg="已上传 "+okN+" 个文件"+(skipN?"，跳过 "+skipN+" 个":"");
+    var msg=(note&&okN)?note:("已上传 "+okN+" 个文件"+(skipN?"，跳过 "+skipN+" 个":""));
     toast(msg);
     if(folder)rescan(true,true);       /* 嵌套文件不在当前层，整目录重拉*/
     return;
@@ -4219,6 +4230,7 @@ function upNext(){
     if(UP.xhr!==xhr)return;
     var j=null;try{j=JSON.parse(xhr.responseText||"{}");}catch(e){j=null;}
     if(xhr.status>=200&&xhr.status<300&&j&&j.success){
+      noteRev(j);
       if(UP.recv){
         var t=recvType(j.name);
         F.push({k:"r"+(++RECV_SEQ),n:j.name,s:j.size,t:t,mt:Date.now()/1000,dl:1});
@@ -4457,7 +4469,19 @@ function zipDownload(){
     }
     if(!j.files&&!j.dirs){zipHide();toast("没有可下载的文件");return;}
     var msg=j.files+" 个文件"+(j.bytes?"，约 "+fmt(j.bytes):"");
-    if(j.warn&&!confirm("将打包 "+msg+"，可能需要较长时间。继续？")){zipHide();return;}
+    if(j.warn){
+      /* 计划过大改命令栏确认；取消回 zipHide，确认才真正打包*/
+      startConfirm({mode:"zip:",text:"将打包 "+msg+"，可能需要较长时间。继续？",
+        danger:false,ok:"zip",trigger:$("zipDl"),
+        onOk:function(){
+          zipShow("正在打包 "+j.files+" 个文件…");
+          if(!zipSubmit(ks,ds,j.plan)){zipHide();return true;}
+          setTimeout(zipHide,600);   /* 服务端已缓存路径，响应头立即到；浏览器下载界面接管*/
+          return true;
+        },
+        onCancel:zipHide});
+      return;
+    }
     zipShow("正在打包 "+j.files+" 个文件…");
     if(!zipSubmit(ks,ds,j.plan)){zipHide();return;}
     setTimeout(zipHide,600);   /* 服务端已缓存路径，响应头立即到；浏览器下载界面接管*/
@@ -4470,6 +4494,70 @@ function zipDownload(){
    安全：所有节点 createElement/textContent；URL 只允许 http(s)/mailto/相对路径，
    javascript:/data:/协议相对一律丢弃；相对图片按 `rb`（raw 基址）解析。*/
 var MD_MAX=1024*1024;
+
+/* Markdown 内联解析的 O(n²) 收敛。不可信 md 可含大量未闭合 `[`/
+   反引号，旧实现每个 `[` 都向段尾重扫配对 `]`、每个反引号都重数 run，1 MiB 级可
+   卡死预览标签页。这里两层处理：
+   ① `_mdBracketIndex`/`_mdBacktickIndex` 每段内联文本只预扫描一次，`_mdLinkAt`/
+      `_mdRefAt`/行内代码改查表 O(1)；索引只加速，输出与旧逐字符扫描逐字节一致。
+   ② `_mdSpend` 是兜底工作量预算：其余扫描（链接目标括号、强调、自动链接、引用
+      标签归一化）仍可能按段长重复，累计扫描字符超预算即抛 mdOver；`_lbRender`
+      捕获后降级为 textContent 纯文本并 toast，绝不执行 HTML。*/
+var _MD_WORK=0,_MD_BUDGET=4000000;
+function _mdSpend(n){
+  _MD_WORK+=n;
+  if(_MD_WORK>_MD_BUDGET){
+    var err=new Error("markdown work budget exceeded");
+    err.mdOver=true;throw err;
+  }
+}
+function _mdFind(text,needle,from){       /* indexOf + 计费：扫描工作量进预算*/
+  var p=text.indexOf(needle,from);
+  _mdSpend(p<0?text.length-from:p-from+needle.length);
+  return p;
+}
+/* `[`→`]` 配对表：m[i] 存匹配 `]` 的下标+1（0=未闭合）。语义与旧扫描一致：
+   `\` 跳过下一个字符，方括号按深度配对（栈的 LIFO 结果即从该 `[` 起深度归零处）。*/
+function _mdBracketIndex(text){
+  var n=text.length,m=new Int32Array(n),st=[],j;
+  for(j=0;j<n;j++){
+    var c=text.charAt(j);
+    if(c==="\\"){j++;continue;}
+    if(c==="[")st.push(j);
+    else if(c==="]"&&st.length)m[st.pop()]=j+1;
+  }
+  return m;
+}
+/* 反引号 run 索引：起点/长度 + 区间最大值的段树，用来 O(log R) 查“之后第一个长度
+   ≥ n 的 run”。旧实现用 indexOf(n 个反引号) 从每个反引号位置重扫，是全函数热点。*/
+function _mdBacktickIndex(text){
+  var n=text.length,st=[],ln=[],i=0,j;
+  while(i<n){
+    i=text.indexOf("`",i);
+    if(i<0)break;
+    j=i+1;
+    while(j<n&&text.charAt(j)==="`")j++;
+    st.push(i);ln.push(j-i);i=j;
+  }
+  var R=st.length,sz=1,k;
+  while(sz<R)sz<<=1;
+  var tree=new Int32Array(sz*2);
+  for(k=0;k<R;k++)tree[sz+k]=ln[k];
+  for(k=sz-1;k>0;k--)tree[k]=tree[k*2]>tree[k*2+1]?tree[k*2]:tree[k*2+1];
+  var suf=new Int32Array(R+1);            /* suf[k]=k..R-1 的最大 run 长度，快速判无解*/
+  for(k=R-1;k>=0;k--)suf[k]=ln[k]>suf[k+1]?ln[k]:suf[k+1];
+  return {st:st,ln:ln,R:R,sz:sz,tree:tree,suf:suf};
+}
+function _mdRunSearch(b,node,nl,nr,ql,thr){
+  if(nr<=ql||b.tree[node]<thr)return -1;
+  if(nr-nl===1)return nl<b.R?nl:-1;
+  var mid=(nl+nr)>>1,p=_mdRunSearch(b,node*2,nl,mid,ql,thr);
+  return p>=0?p:_mdRunSearch(b,node*2+1,mid,nr,ql,thr);
+}
+function _mdNextRun(b,ql,thr){
+  if(ql>=b.R||b.suf[ql]<thr)return -1;
+  return _mdRunSearch(b,1,0,b.sz,ql,thr);
+}
 function _mdDecode(s){
   return String(s==null?"":s)
     .replace(/&(amp|lt|gt|quot||nbsp);/g,function(m,k){
@@ -4492,17 +4580,13 @@ function _mdUrl(raw,base){
   try{var a=document.createElement("a");a.href=base+u;return a.getAttribute("href");}
   catch(e){return null;}
 }
-function _mdLinkAt(text,i){
+function _mdLinkAt(text,i,ix){
   if(text.charAt(i)!=="[")return null;
-  var depth=0,j=i;
-  for(;j<text.length;j++){
-    var c=text.charAt(j);
-    if(c==="\\"){j++;continue;}
-    if(c==="[")depth++;
-    else if(c==="]"){depth--;if(depth===0)break;}
-  }
-  if(j>=text.length||text.charAt(j+1)!=="(")return null;
-  var k=j+2,depth2=0,end=-1,quote="";
+  /* 配对 `]` 直接查预扫描表，不再从 i 扫到段尾（未闭合 `[` 时旧版 O(n²)）。*/
+  var j=(ix&&ix.br?ix.br[i]:0)-1;
+  if(j<0)return null;
+  if(text.charAt(j+1)!=="(")return null;
+  var from=j+2,k=from,depth2=0,end=-1,quote="";
   for(;k<text.length;k++){
     var ch=text.charAt(k);
     if(ch==="\\"){k++;continue;}
@@ -4511,34 +4595,33 @@ function _mdLinkAt(text,i){
     if(ch==="(")depth2++;
     else if(ch===")"){if(depth2===0){end=k;break;}depth2--;}
   }
+  _mdSpend(k-from);                       /* 链接目标的括号扫描仍可能很长，计费*/
   if(end<0)return null;
-  var inner=text.slice(j+2,end).trim(),url=inner,title=null;
+  var inner=text.slice(from,end).trim(),url=inner,title=null;
   var m=inner.match(/^(\S+)(?:\s+["'](.*)["'])?$/);
   if(m){url=m[1];title=m[2]||null;}
   return {label:text.slice(i+1,j),url:url,title:title,end:end+1};
 }
 
 /* Markdown P1/P2——脚注、引用式链接、语言角标、轻量高亮。全部 DOM/textContent。*/
-var _MD_REFS={},_MD_FOOT={},_MD_FOOT_ORDER=[];
+var _MD_REFS={},_MD_REFS_ANY=false,_MD_FOOT={},_MD_FOOT_ORDER=[];
 function _mdKey(s){return String(s==null?"":s).trim().toLowerCase().replace(/\s+/g," ");}
 function _mdFootNum(key){
   var f=_MD_FOOT[key];if(!f)return 0;
   if(!f.num){f.num=_MD_FOOT_ORDER.length+1;_MD_FOOT_ORDER.push(key);}
   return f.num;
 }
-function _mdRefAt(text,i){
+function _mdRefAt(text,i,ix){
   if(text.charAt(i)!=="[")return null;
-  var j=i,depth=0;
-  for(;j<text.length;j++){
-    var c=text.charAt(j);
-    if(c==="\\"){j++;continue;}
-    if(c==="[")depth++;
-    else if(c==="]"){depth--;if(depth===0)break;}
-  }
-  if(j>=text.length)return null;
+  /* 全文没有任何引用定义时直接失败——否则每个已闭合 `[` 都要对大段 label
+     做 trim/lowercase 归一化，平衡嵌套方括号会再次 O(n²)。*/
+  if(!_MD_REFS_ANY)return null;
+  var j=(ix&&ix.br?ix.br[i]:0)-1;
+  if(j<0)return null;
   var label=text.slice(i+1,j),key=_mdKey(label),end=j+1,ref=null;
+  _mdSpend(j-i+1);                        /* label 归一化按步计费*/
   if(text.charAt(end)==="["){
-    var close=text.indexOf("]",end+1);
+    var close=_mdFind(text,"]",end+1);
     if(close<0)return null;
     var id=_mdKey(text.slice(end+1,close))||key;
     ref=_MD_REFS[id];end=close+1;
@@ -4565,7 +4648,7 @@ function _mdPrepare(lines){
     var rm=line.match(/^ {0,3}\[([^\]^][^\]]*)\]:\s*(\S+)(?:\s+["'(](.*)["')])?\s*$/);
     if(rm){
       var rk=_mdKey(rm[1]);
-      if(rk&&!_MD_REFS[rk])_MD_REFS[rk]={url:rm[2],title:rm[3]||null};
+      if(rk&&!_MD_REFS[rk]){_MD_REFS[rk]={url:rm[2],title:rm[3]||null};_MD_REFS_ANY=true;}
       out.push("");continue;
     }
     out.push(line);
@@ -4663,15 +4746,34 @@ function _mdAppendFootnotes(root,base){
 }
 
 function _mdInline(text,base){
-  var frag=document.createDocumentFragment(),buf="",i=0;
+  var frag=document.createDocumentFragment(),buf="",i=0,ix=null,btRun=-1,spent=0;
   function flush(){if(buf){frag.appendChild(document.createTextNode(_mdDecode(buf)));buf="";}}
+  /* 按需建索引（纯文本段落不分配）；同一段内所有查表共用一份。
+     没有 `]` 时任何 `[` 都不可能配对，跳过配对表（1 MiB 全是 `[` 的恶意文本省 4 MB/一次扫描）。*/
+  function mdIx(){
+    if(!ix){
+      ix={br:null,bt:null};
+      if(text.indexOf("[")>=0&&text.indexOf("]")>=0)ix.br=_mdBracketIndex(text);
+      if(text.indexOf("`")>=0)ix.bt=_mdBacktickIndex(text);
+    }
+    return ix;
+  }
+  function btRunAt(pos){                  /* pos 单调递增 → 游标只前进，总计 O(run 数)*/
+    var b=ix.bt;
+    while(btRun+1<b.R&&b.st[btRun+1]<=pos)btRun++;
+    if(btRun>=0&&pos<b.st[btRun]+b.ln[btRun])return btRun;
+    return -1;
+  }
   while(i<text.length){
+    /* 预算兜底（本地累计，每 1024 步同步一次，避免每字符写全局/函数调用开销）。*/
+    spent++;
+    if((spent&1023)===0){_mdSpend(spent);spent=0;}
     var c=text.charAt(i);
     if(c==="\\"&&i+1<text.length&&/[\\`*_{}\[\]()#+\-.!>~|]/.test(text.charAt(i+1))){
       buf+=text.charAt(i+1);i+=2;continue;
     }
     if(c==="["&&text.charAt(i+1)==="^"){
-      var fend=text.indexOf("]",i+2);
+      var fend=_mdFind(text,"]",i+2);
       if(fend>i+2){
         var fkey=_mdKey(text.slice(i+2,fend));
         if(_MD_FOOT[fkey]){
@@ -4685,16 +4787,21 @@ function _mdInline(text,base){
       }
     }
     if(c==="`"){
-      var n=1;while(text.charAt(i+n)==="`")n++;
-      var close=text.indexOf(new Array(n+1).join("`"),i+n);
-      if(close>=0){
+      mdIx();
+      var btr=btRunAt(i);
+      if(btr<0){buf+=c;i++;continue;}
+      var bt=ix.bt,n=bt.ln[btr]-(i-bt.st[btr]);
+      var btNext=_mdNextRun(bt,btr+1,n);  /* 旧版每个反引号都 indexOf 重扫*/
+      if(btNext>=0){
+        var btClose=bt.st[btNext];
         flush();var code=document.createElement("code");
-        code.textContent=_mdDecode(text.slice(i+n,close).replace(/\n/g," "));
-        frag.appendChild(code);i=close+n;continue;
+        code.textContent=_mdDecode(text.slice(i+n,btClose).replace(/\n/g," "));
+        frag.appendChild(code);i=btClose+n;continue;
       }
     }
     if(c==="!"&&text.charAt(i+1)==="["){
-      var pic=_mdLinkAt(text,i+1);if(!pic)pic=_mdRefAt(text,i+1);
+      mdIx();
+      var pic=_mdLinkAt(text,i+1,ix);if(!pic)pic=_mdRefAt(text,i+1,ix);
       if(pic){
         flush();var pu=_mdUrl(pic.url,base);
         if(pu){
@@ -4708,7 +4815,8 @@ function _mdInline(text,base){
       }
     }
     if(c==="["){
-      var lk=_mdLinkAt(text,i);if(!lk)lk=_mdRefAt(text,i);
+      mdIx();
+      var lk=_mdLinkAt(text,i,ix);if(!lk)lk=_mdRefAt(text,i,ix);
       if(lk){
         flush();var href=_mdUrl(lk.url,base);
         if(href){
@@ -4720,7 +4828,7 @@ function _mdInline(text,base){
       }
     }
     if(c==="<"){
-      var gt=text.indexOf(">",i+1);
+      var gt=_mdFind(text,">",i+1);
       if(gt>i){
         var inner=text.slice(i+1,gt);
         if(/^(https?:\/\/|mailto:)/i.test(inner)){
@@ -4735,8 +4843,8 @@ function _mdInline(text,base){
       if(c==="~"){
         if(text.charAt(i+1)!=="~"){buf+=c;i++;continue;}mark="~~";
       }else if(text.charAt(i+1)===c){mark=c+c;}
-      var close2=text.indexOf(mark,i+mark.length);
-      while(close2>=0&&text.charAt(close2-1)==="\\")close2=text.indexOf(mark,close2+mark.length);
+      var close2=_mdFind(text,mark,i+mark.length);
+      while(close2>=0&&text.charAt(close2-1)==="\\")close2=_mdFind(text,mark,close2+mark.length);
       if(close2>i+mark.length){
         flush();var e=document.createElement(mark==="~~"?"del":(mark.length===2?"strong":"em"));
         e.appendChild(_mdInline(text.slice(i+mark.length,close2),base));frag.appendChild(e);
@@ -4753,6 +4861,7 @@ function _mdInline(text,base){
     }
     buf+=c;i++;
   }
+  if(spent)_mdSpend(spent);
   flush();return frag;
 }
 function _mdSplitRow(line){
@@ -4916,8 +5025,12 @@ function _mdBlocks(lines,start,end,parent,base){
   }
 }
 function mdRender(src,base){
-  var lines=String(src==null?"":src).replace(/\r\n?/g,"\n").split("\n");
-  _MD_REFS={};_MD_FOOT={};_MD_FOOT_ORDER=[];
+  var s=String(src==null?"":src),
+      lines=s.replace(/\r\n?/g,"\n").split("\n");
+  /* 预算与文档大小成正比（下限保护小文档），把最坏工作量收敛到 O(n)；
+     超限抛 mdOver → _lbRender 降级纯文本。正常 md 不会触达（见  自测）。*/
+  _MD_WORK=0;_MD_BUDGET=Math.max(4000000,s.length*8);
+  _MD_REFS={};_MD_REFS_ANY=false;_MD_FOOT={};_MD_FOOT_ORDER=[];
   lines=_mdPrepare(lines);
   var root=document.createElement("div");root.className="md";
   _mdBlocks(lines,0,lines.length,root,base||"");
@@ -5047,9 +5160,30 @@ function _lbEditBtn(on,label){
   b.setAttribute("aria-label",label);b.title=label;
   b.setAttribute("aria-pressed",on?"true":"false");
 }
+/* 文本预览复制整份源文本（不复制文件、不复制渲染后的 md/reflow）。*/
+function _syncLbCopy(x){
+  var b=$("lbCopy");if(!b)return;
+  var isText=!!(x&&x.t==="txt"&&!LBED.on);
+  b.hidden=!isText;
+  if(!isText)return;
+  var ready=LBED.key===x.k&&typeof LBED.orig==="string";
+  b.disabled=!ready;
+  b.title=ready?"copy text":"copy text (loading)";
+  b.setAttribute("aria-label",b.title);
+}
+function copyLbText(){
+  var x=_lbX();
+  if(!PV_VIEW||!x||x.t!=="txt"||LBED.on||LBED.key!==x.k)return;
+  var text=LBED.orig||"";
+  _copyText(text,function(){toast("copied "+text.length+" chars");},
+            function(){toast("失败：无法复制文本");});
+}
 function _lbResetEdit(){LBED={on:false,dirty:false,orig:"",buf:"",saving:false,key:null};}
 function openLb(k,trigger){
   endCmd();                                  /* 进入预览即取消未提交的命令*/
+  /* 编辑缓冲保护——编辑未保存时点另一个文件不静默丢弃 textarea 缓冲；
+     同文件重开（LBED.key===k）与非编辑态不拦。*/
+  if(PV_VIEW&&LBED.on&&LBED.dirty&&LBED.key&&LBED.key!==k){toast("先保存或退出编辑");return;}
   var _dlx=byKey(k);
   /* 服务模式 html/svg 点击进灯箱默认沙箱渲染；disk/其它下载专用仍直接下载。*/
   if(_dlx&&_dlx.dl&&!_dlx.tx){location.href=_dlx.d||_dlx.u;return;}
@@ -5374,7 +5508,10 @@ function _lbRender(x,text){
       _mdWireTasks(x,root,text);
       _syncReflowBtn(x);_syncLinesBtn(x);
       return;
-    }catch(e){}
+    }catch(e){
+      /* 畸形 md 触发工作量预算时，降级为纯文本（textContent）并提示。*/
+      if(e&&e.mdOver)toast("文档过大，已按纯文本显示");
+    }
   }
   var shown=(!LINES&&_lbReflowable(x)&&_lbReflowOn(x))?_reflowText(text):text;
   if(LINES&&_lbLineable(x)&&shown.split("\n").length>LINES_MAX){
@@ -5391,20 +5528,23 @@ function _lbText(x){
   var body=$("pvBody"),ed=$("lbEdit"),gen=++_lbGen;
   if((x.s||0)>2097152){
     body.appendChild(el("pre","txt","文件较大（"+fmt(x.s)+"），行内不加载，请下载查看。"));
-    ed.hidden=true;return;
+    ed.hidden=true;$("lbCopy").hidden=true;return;
   }
   var pre=el("pre","txt","加载中…");body.appendChild(pre);
   fetch(x.u).then(function(r){return r.arrayBuffer();}).then(function(buf){
     if(gen!==_lbGen)return;                 /* 已切到别的文件：丢弃过期响应*/
     var t;
     try{t=new TextDecoder("utf-8",{fatal:true}).decode(buf);}
-    catch(e){pre.textContent="该文件不是 UTF-8，无法行内预览/编辑，请下载查看。";ed.hidden=true;return;}
+    catch(e){pre.textContent="该文件不是 UTF-8，无法行内预览/编辑，请下载查看。";ed.hidden=true;
+      $("lbCopy").hidden=true;return;}
     LBED.key=x.k;LBED.orig=t;LBED.buf=t;LBED.dirty=false;
     _lbRender(x,t);
+    _syncLbCopy(x);
     if(_lbEditable(x)){ed.hidden=false;ed.disabled=false;}
   }).catch(function(){
     if(gen!==_lbGen)return;
     pre.textContent="读取失败，请下载查看。";ed.hidden=true;
+    $("lbCopy").hidden=true;
   });
 }
 function _lbEditor(x){
@@ -5432,6 +5572,7 @@ function _lbEditor(x){
   });
   wrap.appendChild(ta);body.appendChild(wrap);
   LBED.on=true;
+  $("lbCopy").hidden=true;
   $("pv").classList.add("editing");         /* 状态类保留，整框 outline 已移除*/
   $("pvhMode").hidden=false;                /* 模式由 editing 标签表达*/
   $("pvhDirty").hidden=true;                /* 干净编辑不显示 **/
@@ -5465,6 +5606,7 @@ function _lbPreview(){
   renderActionBar();
   if(x&&x.pv){showLb();return;}             /* 保存后回沙箱渲染*/
   _lbRender(x,LBED.buf||"");
+  _syncLbCopy(x);
 }
 function _lbFetchSourceForEdit(x){
   var eb=$("lbEdit"),gen=_lbGen;
@@ -5550,6 +5692,7 @@ function showLb(){
   var x=lbSet[lbIdx],body=$("pvBody");body.innerHTML="";
   _lbGen++;                                  /* 作废上一文件的异步文本读取*/
   _lbResetEdit();
+  $("lbCopy").hidden=true;
   $("lbCap").textContent=x.n;$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
   _syncLbRename();                          /* 可写根显示点击改名入口*/
   $("lbDl").href=x.d;$("lbDl").setAttribute("download",x.n);
@@ -5642,6 +5785,7 @@ function showLb(){
   var meta=$("lbMeta");
   meta.textContent=typeName(x.t)+((x.tx&&!x.pv)?" · 源码":"")+" · "+fmt(x.s)+" · "+fmtTime(x.mt);
   meta.title=x.p?disp(x.p):"";
+  _syncLbCopy(x);
   renderActionBar();
 }
 function closeLb(skipFocus){
@@ -5650,7 +5794,7 @@ function closeLb(skipFocus){
   PV_VIEW=false;
   _pvFullSet(false);                        /* 退出预览自动退全屏*/
   $("pv").classList.remove("editing");
-  $("pvBody").innerHTML="";$("lbEdit").hidden=true;
+  $("pvBody").innerHTML="";$("lbEdit").hidden=true;$("lbCopy").hidden=true;
   $("lbReflow").hidden=true;$("lbLines").hidden=true;
   $("lbNet").hidden=true;
   $("lbHosting").hidden=true;
@@ -5690,6 +5834,7 @@ function _utilHideIfClosed(){
   var mn=document.querySelector(".mn");if(mn)mn.classList.remove("util-mode");
 }
 function openModal(id,trigger){
+  if(CONFIRM)cancelConfirm();                 /* 打开其它 modal 时先收确认*/
   if(id==="shareOv"||id==="hostingOv"||id==="shareHistoryOv")_utilShow(id);
   _rememberFocus(trigger);$(id).classList.add("open");
   var f=$(id).querySelector(".danger,.x,button");if(f&&f.focus)f.focus();
@@ -5769,21 +5914,23 @@ var SERVICE_WATCH_WARNED=false;
 function _rescanDrain(){
   if(!RESCAN_PENDING)return;
   var p=RESCAN_PENDING;RESCAN_PENDING=null;
-  rescan(p.silent,p.forceFiles,p.keepPath);
+  rescan(p.silent,p.forceFiles,p.keepPath,p.onlyIfChanged,p.keepPreview);
 }
-function rescan(silent,forceFiles,keepPath,onlyIfChanged){
+function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
   if(PV_VIEW&&!forceFiles&&!_pvCanLeave())return;
   var b=$("refresh");
   if(TRASH_VIEW&&!forceFiles){loadTrash();return;}
   if(HOSTING_VIEW){loadHosting();return;}
   if(SHARES_VIEW){loadShares();return;}
-  if(b.disabled){RESCAN_PENDING={silent:silent,forceFiles:forceFiles,keepPath:keepPath};return;}
+  if(b.disabled){RESCAN_PENDING={silent:silent,forceFiles:forceFiles,keepPath:keepPath,
+    onlyIfChanged:onlyIfChanged,keepPreview:keepPreview};return;}
   b.disabled=true;
   var pvk=PV_VIEW&&_lbX()?_lbX().k:null;      /* 刷新后仍停在当前文件*/
   /* 服务模式的写接口要 CSRF；旧版漏了这个 header，POST /refresh 收到 403 HTML，
      r.json() 抛错 → 页面报"无法连接预览服务"，只能重启服务（真机反馈）。
      5s 轮询只请求签名；手动/写后强制 full，兜住内容-only 修改。*/
   var rurl=BASE+"/refresh"+(onlyIfChanged?"":"?full=1");
+  if(onlyIfChanged&&SERVICE_REV!==null)rurl+="?since="+encodeURIComponent(SERVICE_REV);
   fetch(rurl,{method:"POST",headers:{"X-CSRF-Token":CSRF,"X-State-Epoch":EPOCH}})
   .then(function(r){
     if(r.status===409)return r.json().then(function(j){
@@ -5791,6 +5938,12 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged){
     if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}).then(function(j){
     b.disabled=false;
     SERVICE_WATCH_WARNED=false;
+    if(j&&j.success&&typeof j.rev==="number"){
+      /* 只丢弃“更旧的空响应”；带全量 files 的响应以服务端为准
+         （USB 重启后 rev 归零，不能因为本地 rev 更大就永远拒绝）。*/
+      if(j.changed===false&&SERVICE_REV!==null&&j.rev<SERVICE_REV){_rescanDrain();return;}
+      SERVICE_REV=j.rev;
+    }
     if(!j||!j.success){
       if(!silent)toast((j&&j.error)||"重新扫描失败");
       _rescanDrain();return;
@@ -5835,7 +5988,9 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged){
           var ent=byKey(targetKey);
           if(ent){lbSet=[ent];lbIdx=0;}   /* 新名不在当前筛选时仍保留预览*/
         }
-        if(lbIdx<0)closeLb(true);else showLb();
+        if(lbIdx<0)closeLb(true);
+        else if(keepPreview)$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
+        else showLb();
       }
     }else{
       render();
@@ -5894,17 +6049,50 @@ $("filterBtn").addEventListener("click",function(){
 $("filterClose").addEventListener("click",function(){var sb=$("sidebar");
   sb.classList.remove("sheet","open");$("scrim").classList.remove("show");syncSidebarBtn();});
 $("theme").addEventListener("click",function(){applyTheme(document.documentElement.dataset.theme!=="light",true);});
-$("ttl").addEventListener("click",function(){openModal("closeOv",$("ttl"));});
-var ACCT_OPEN=false;
+$("ttl").addEventListener("click",function(e){
+  if(e&&e.stopPropagation)e.stopPropagation();   /* 别让 document 的“点外部关菜单”立刻收起*/
+  acctAsk("close",$("ttl"));
+});
+var ACCT_OPEN=false,ACCT_CONFIRM=null;
 function acctSet(open){
   var b=$("acctBtn"),m=$("acctMenu"),a=$("acctAction");
   if(!b||!m)return;
   ACCT_OPEN=!!open;
   m.hidden=!ACCT_OPEN;
   b.setAttribute("aria-expanded",ACCT_OPEN?"true":"false");
-  if(ACCT_OPEN&&a&&a.focus)a.focus();
+  if(!ACCT_OPEN)acctReset();                 /* 直接收起菜单也结束两步态*/
+  if(ACCT_OPEN&&a&&!a.hidden&&a.focus)a.focus();
+}
+/* 顶栏确认改菜单内两步——先隐藏动作项，显示 confirm/cancel*/
+function acctReset(){
+  if(!ACCT_CONFIRM)return;
+  ACCT_CONFIRM=null;
+  var a=$("acctAction"),c=$("acctConfirm"),x=$("acctCancel");
+  if(a)a.hidden=false;
+  if(c){c.hidden=true;c.classList.remove("danger");}
+  if(x)x.hidden=true;
+  syncAcctAction();                         /* 恢复当前视图的动作名（share/close/logout）*/
+}
+function acctAsk(action,trigger){
+  var a=$("acctAction"),c=$("acctConfirm"),x=$("acctCancel");
+  if(!a||!c||!x)return;
+  ACCT_CONFIRM={action:action,trigger:trigger||$("acctBtn")};
+  c.textContent=action==="logout"?"confirm logout":
+    (action==="share"?(RECV_VIEW?"confirm end receive":"confirm end share"):"confirm close");
+  c.classList.add("danger");c.hidden=false;x.hidden=false;a.hidden=true;
+  acctSet(true);
+  /* 默认焦点 cancel：回车不误确认；不移焦输入框、移动端不弹键盘*/
+  try{x.focus();}catch(e){}
+}
+function acctRun(){
+  var act=ACCT_CONFIRM?ACCT_CONFIRM.action:null;
+  acctReset();acctClose(true);
+  if(act==="logout"){$("logoutForm").submit();return;}
+  if(act==="share"){closeShare();return;}
+  if(act==="close")closePreviewService();
 }
 function acctClose(refocus){
+  acctReset();
   if(!ACCT_OPEN)return;
   acctSet(false);
   if(refocus!==false){var b=$("acctBtn");if(b&&b.focus)b.focus();}
@@ -5912,6 +6100,7 @@ function acctClose(refocus){
 function syncAcctAction(){
   var b=$("acctBtn"),a=$("acctAction");
   if(!b||!a)return;
+  if(ACCT_CONFIRM)return;                    /* 两步确认期间不改动作项*/
   if(USB_VIEW){
     var ulabel=ADMIN_URL?"login":"";
     a.textContent=ulabel;a.hidden=!ADMIN_URL;a.classList.remove("danger");
@@ -5935,13 +6124,10 @@ $("acctBtn").addEventListener("click",function(e){
 });
 $("acctAction").addEventListener("click",function(e){
   e.preventDefault();e.stopPropagation();
-  acctClose(true);
-  if(USB_VIEW){if(ADMIN_URL)location.href=ADMIN_URL;return;}
-  if(SHARE_VIEW){openShareClose();return;}
-  if(PV_VIEW&&!_pvCanLeave())return;
-  if(SERVICE){var w=$("logoutWho");if(w)w.textContent=USER||"当前账号";
-    openModal("logoutOv",$("acctBtn"));return;}
-  openModal("closeOv",$("acctBtn"));
+  if(USB_VIEW){acctClose(true);if(ADMIN_URL)location.href=ADMIN_URL;return;}
+  if(SHARE_VIEW){acctAsk("share",$("acctBtn"));return;}
+  if(PV_VIEW&&!_pvCanLeave()){acctClose(true);return;}
+  acctAsk(SERVICE?"logout":"close",$("acctBtn"));
 });
 /* 手机端全屏无缩放——绿点仍显示，但语义上不可用：
    aria-hidden + 不可聚焦 + disabled，读屏/Tab/点击都不会把它当可用控件。*/
@@ -5966,6 +6152,7 @@ $("q").addEventListener("focus",function(){
   if(!_pvKeepOnListChange()){this.blur();return;}
 });
 $("q").addEventListener("blur",function(){
+  if(CONFIRM)return;                         /* 确认模式收起输入不结束命令态*/
   if(CMD)endCmd();                          /* 离开输入即放弃未提交的命令*/
   if(WCMD&&!WCMD.busy)endWebCmd(true);      /* 离开命令输入恢复原搜索*/
 });
@@ -6178,6 +6365,15 @@ $("actionbar").addEventListener("change",function(e){
 document.addEventListener("click",function(e){
   var t=e.target;
   if(ACCT_OPEN&&(!t||!t.closest||!t.closest("#acctBtn,#acctMenu")))acctClose(false);
+  /* 命令栏确认与顶栏菜单两步都走这一条委托（不新增事件绑定）*/
+  if(t&&t.id==="confirmOk"){confirmAccept(true);return;}
+  if(t&&t.id==="confirmCancel"){cancelConfirm();return;}
+  if(t&&t.id==="acctConfirm"){acctRun();return;}
+  if(t&&t.id==="acctCancel"){
+    acctReset();
+    var aa=$("acctAction");if(aa&&aa.focus)aa.focus();
+    return;
+  }
   var htb=t&&t.closest?t.closest("#hostingTrafficTok"):null;
   if(htb){cycleHostingTraffic();return;}
   var sb=t&&t.closest?t.closest("#shareTtlTok,#shareEditTok,#shareSizeTok,#shareSpeedTok"):null;
@@ -6188,16 +6384,10 @@ document.addEventListener("click",function(e){
     else if(sb.id==="shareSpeedTok")cycleShareSpeed();
     return;
   }
-  if(t.id==="delOk"){deleteSelected();return;}
-  if(t.id==="emptyOk"){emptyTrash();return;}
   if(t.id==="retTok"){cycleRetention();return;}
   if(t.id==="retReset"){applyReset();return;}
   if(t.id==="pluginImportOk"){pluginImportClick();return;}
   if(t.id==="pluginImportLater"){pluginImportLater();return;}
-  if(t.id==="shareDelOk"){revokeShare();return;}
-  if(t.id==="shareCleanOk"){cleanShares();return;}
-  if(t.id==="shareRegenOk"){regenerateShare();return;}
-  if(t.id==="editDelOk"){deleteEditedRevisions();return;}
   if(t.id==="shareCreate"){createShare();return;}
   if(t.id==="hostingCreate"){submitHostingPublish();return;}
   if(t.id==="shareCopy"){copyShare();return;}
@@ -6209,8 +6399,6 @@ document.addEventListener("click",function(e){
   var se=t.closest?t.closest("[data-share-edit]"):null;
   if(se){shareEditAdmin(se.getAttribute("data-share-edit"),se.getAttribute("data-share-act"));return;}
   if(t.id==="shareHistoryClear"){clearShareHistory();return;}
-  if(t.id==="shareCloseOk"){closeShare();return;}
-  if(t.id==="shareEditorOk"){applyShareEditor();return;}
   if(t.id==="lbCap"){                        /* 点预览头文件名 → 顶部命令行改名*/
     var nx=_lbX();
     if(_lbRenameOK(nx)){
@@ -6246,11 +6434,17 @@ $("hiddenToggle").addEventListener("click",function(){
     if(j&&j.success){location.reload();return;}
     toast((j&&j.error)||"切换失败");}).catch(function(){toast("切换失败：无法连接服务");});
 });
-$("closeOk").addEventListener("click",function(){
-  post("/close",{}).then(function(j){closeModal("closeOv");
-    toast(j&&j.success?"预览服务已关闭，链接失效":"关闭失败，请重试");})
-    .catch(function(){closeModal("closeOv");toast("已关闭或无法连接（服务已停止）");});});
+/* 从原 #closeOk 提炼——供顶栏菜单两步与 TTL 共用*/
+function closePreviewService(){
+  post("/close",{}).then(function(j){
+    toast(j&&j.success?"预览服务已关闭，链接失效":"关闭失败，请重试");
+  }).catch(function(){toast("已关闭或无法连接（服务已停止）");});
+}
 $("lbClose").addEventListener("click",requestCloseLb);
+/* F5/关标签前提示，避免编辑未保存的 textarea 缓冲被静默丢弃。*/
+window.addEventListener("beforeunload",function(e){
+  if(LBED&&LBED.dirty){e.preventDefault();e.returnValue="";}
+});
 $("utilClose").addEventListener("click",function(){closeModal("shareOv");closeModal("hostingOv");closeModal("shareHistoryOv");});
 Array.prototype.forEach.call(document.querySelectorAll(".util-tabs .ut"),function(b){
   b.addEventListener("click",function(){
@@ -6277,6 +6471,7 @@ $("conflictOv").addEventListener("click",function(e){
   if(c){_chooseConflict(c.getAttribute("data-conflict"));return;}
   if(t.closest("[data-close]"))_cancelConflict();
 });
+$("lbCopy").addEventListener("click",function(e){e.stopPropagation();copyLbText();});
 $("lbPrev").addEventListener("click",function(e){e.stopPropagation();if(LBED.on)return;stepLb(-1);});
 $("lbNext").addEventListener("click",function(e){e.stopPropagation();if(LBED.on)return;stepLb(1);});
 /* 卡片式外壳：滚动容器是卡片内的 #content。固定框架（顶栏、左侧筛选栏、
@@ -6294,6 +6489,23 @@ document.addEventListener("wheel",function(e){
   e.preventDefault();_contentBox.scrollTop+=e.deltaY;},{passive:false});
 document.addEventListener("keydown",function(e){
   if(e.isComposing)return;                    /* 输入法组合期间不抢 Enter/Esc*/
+  /* 命令栏确认模式优先处理——y 确认、n/Esc 取消、空 Enter 取消、
+     Enter 仅在焦点 #confirmOk 时确认、Delete 忽略。*/
+  if(CONFIRM){
+    var ck=String(e.key||"");
+    if(ck==="y"||ck==="Y"){e.preventDefault();confirmAccept(false);return;}
+    if(ck==="n"||ck==="N"||ck==="Escape"){e.preventDefault();cancelConfirm();return;}
+    /* 确认条内左右键按空间位置移焦，Enter 激活当前焦点*/
+    if(ck==="ArrowLeft"){e.preventDefault();$("confirmCancel").focus();return;}
+    if(ck==="ArrowRight"){e.preventDefault();$("confirmOk").focus();return;}
+    if(ck==="Enter"){
+      e.preventDefault();
+      if(document.activeElement===$("confirmOk"))confirmAccept(false);
+      else cancelConfirm();
+      return;
+    }
+    if(ck==="Delete"){e.preventDefault();return;}
+  }
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"&&LBED.on){
     e.preventDefault();_lbSave(false);return;      /* 保存并留在编辑*/
   }
@@ -6310,9 +6522,7 @@ document.addEventListener("keydown",function(e){
     if(CMD&&CMD.fromPreview){e.preventDefault();endCmd();return;}  /* 只取消命令*/
     endCmd();
     if($("conflictOv").classList.contains("open")){_cancelConflict();return;}
-    closeModal("closeOv");closeModal("xsheet");closeModal("delOv");
-    closeModal("emptyOv");closeModal("logoutOv");
-    closeModal("editDelOv");
+    closeModal("xsheet");
     lbEsc();return;
   }
   if(WCMD&&e.target&&e.target.id==="q"){
@@ -6329,7 +6539,11 @@ document.addEventListener("keydown",function(e){
     var mod=e.ctrlKey||e.metaKey;
     if(mod&&e.key.toLowerCase()==="c"){e.preventDefault();clipSelection("copy");return;}
     if(mod&&e.key.toLowerCase()==="x"){e.preventDefault();clipSelection("cut");return;}
-    if(mod&&e.key.toLowerCase()==="v"){e.preventDefault();pasteClip();return;}
+    if(mod&&e.key.toLowerCase()==="v"){
+      if(e.shiftKey)return;   /* Ctrl+Shift+V 跳过内部 CLIP，强制系统剪贴板*/
+      if(CLIP){e.preventDefault();pasteClip();return;}   /* 内部剪贴板仍优先*/
+      return;                  /* CLIP 为空时放行原生 paste（系统文件/图片）*/
+    }
     if(mod&&e.shiftKey&&e.key.toLowerCase()==="n"){e.preventDefault();startCmd("mkdir");return;}
     if(e.key==="F2"){e.preventDefault();startCmd("rename");return;}
     if(e.key==="Delete"){e.preventDefault();openDelete();return;}
@@ -6340,7 +6554,7 @@ document.addEventListener("keydown",function(e){
   if(e.key==="ArrowRight")stepLb(1);});
 
 /* ---------- 主题 / 视图 / 初始化 ----------*/
-/* 品牌 favicon：同一 peek box 几何，按当前主题/accent 生成 data URI；
+/* 品牌 favicon：叶片 path 从页面内联 mark 读取，按当前主题/accent 生成 data URI；
    不写死颜色，切主题与 Web accent 命令后立即重设。*/
 function _brandHex(v,fallback){
   v=String(v||"").trim();
@@ -6350,13 +6564,6 @@ function _brandHex(v,fallback){
   if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
   return fallback;
 }
-function _brandMix(a,b,t){
-  var x=parseInt(a,16),y=parseInt(b,16),out=[];
-  for(var i=16;i>=0;i-=8){
-    out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
-  }
-  return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
-}
 function brandFaviconHref(){
   var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
   function tok(name,fallback){
@@ -6364,21 +6571,28 @@ function brandFaviconHref(){
   }
   var accent=tok("--color-accent","2d7d4f");
   var surface=tok("--color-surface","ffffff");
-  var border=tok("--color-border","d0d0cb");
-  var folder=_brandMix(accent,surface,0.65);
+  var p=document.querySelector(".tb .logo path,.login-logo path");
+  if(!p)return "";
+  var d=p.getAttribute("d")||"";
+  if(!d)return "";
+  var vb="249 40 500 920";
+  try{
+    if(p.getBBox){
+      var b=p.getBBox();
+      if(b&&b.width>0&&b.height>0)vb=(b.x-10)+" "+(b.y-10)+" "+(b.width+20)+" "+(b.height+20);
+    }
+  }catch(e){}
   var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
     +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
-    +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
-    +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
-    +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
-    +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
-    +"</svg>";
+    +"<svg x='6' y='6' width='52' height='52' viewBox='"+vb+"' preserveAspectRatio='xMidYMid meet'>"
+    +"<path fill='#"+accent+"' d='"+d+"'/></svg></svg>";
   return "data:image/svg+xml,"+encodeURIComponent(svg);
 }
 function syncBrandFavicon(){
   var l=document.getElementById("brandIcon");
   if(!l)return;
-  try{l.href=brandFaviconHref();}catch(e){}
+  var href=brandFaviconHref();
+  if(href)try{l.href=href;}catch(e){}
 }
 function applyTheme(light,persist){
   document.documentElement.dataset.theme=light?"light":"dark";
@@ -6475,6 +6689,82 @@ function clearAllFilters(){
   $("q").value="";state.page=1;render();}
 /* ---------- M5 文件管理 / 回收站 ----------*/
 var CMD=null,WCMD=null;   /* WCMD=Web 命令态（peekserver ...）*/
+/* ---------- 命令栏 confirm 模式 ----------
+   短确认不再开弹层：`.cmd` 显示 `动作名 问句 … cancel · confirm`。
+   状态机保存/恢复原搜索词（沿用 startCmd 语义）；Esc/n 取消，y/Enter 确认；
+   默认焦点 cancel（不聚焦输入框，移动端不弹键盘）；指针确认有 220ms 臂延迟。*/
+var CONFIRM=null;
+function confirmSig(){
+  var sel=Object.keys(state.selected||{}).sort().join("\n");
+  var dirs=Object.keys(state.selectedDirs||{}).sort().join("\n");
+  return [TRASH_VIEW?"trash":"",SHARES_VIEW?"shares":"",EDITED_VIEW?"edited":"",
+          HOSTING_VIEW?"hosting":"",state.filters.dir||"",sel,dirs].join("\u0000");
+}
+function _confirmArm(on){
+  var okBtn=$("confirmOk"),noBtn=$("confirmCancel");
+  if(okBtn)okBtn.disabled=!!on;
+  if(noBtn)noBtn.disabled=!!on;
+}
+function cancelConfirm(skipCancel){
+  if(!CONFIRM)return;
+  var st=CONFIRM;CONFIRM=null;
+  var q=$("q"),ask=$("cmdAsk"),acts=$("cmdActs"),hint=$("cmdHint"),mode=$("cmdMode");
+  if(q){q.hidden=false;q.value=st.savedValue;q.placeholder=st.savedPlaceholder;
+        q.inputMode=st.savedInputMode||"";}
+  if(ask){ask.hidden=true;ask.classList.remove("danger");ask.textContent="";}
+  if(acts)acts.hidden=true;
+  if(hint)hint.hidden=false;
+  if(mode){mode.hidden=true;mode.textContent="";}
+  _confirmArm(false);
+  if(!skipCancel&&st.onCancel){try{st.onCancel();}catch(e){}}
+  var tr=st.trigger;
+  if(tr&&tr.isConnected&&!tr.hidden&&tr.offsetParent!==null&&tr.focus){
+    try{tr.focus();return;}catch(e){}
+  }
+  /* 触屏不主动聚焦 #q，避免取消确认后弹出软键盘*/
+  var touch=window.matchMedia&&window.matchMedia("(hover:none)").matches;
+  if(q&&q.focus&&!touch){try{q.focus();}catch(e){}}
+}
+function startConfirm(opts){
+  if(!opts)return;
+  if(CONFIRM)cancelConfirm();
+  endCmd();
+  endWebCmd(true);
+  var q=$("q"),ask=$("cmdAsk"),acts=$("cmdActs"),hint=$("cmdHint"),mode=$("cmdMode"),
+      okBtn=$("confirmOk"),noBtn=$("confirmCancel");
+  if(!q||!ask||!acts||!hint||!mode||!okBtn||!noBtn)return;
+  var savedValue=q.value,savedPlaceholder=q.placeholder,savedInputMode=q.inputMode||"";
+  mode.textContent=opts.mode||"confirm:";mode.hidden=false;
+  ask.textContent=opts.text||"";
+  ask.title=opts.text||"";                    /* 窄屏截断时悬浮看完整问句*/
+  ask.classList.toggle("danger",!!opts.danger);
+  okBtn.textContent=opts.ok||"confirm";
+  okBtn.className="b"+(opts.danger?" danger":" p");
+  noBtn.className="b q";
+  ask.hidden=false;acts.hidden=false;q.hidden=true;hint.hidden=true;
+  CONFIRM={mode:opts.mode||"",text:opts.text||"",danger:!!opts.danger,ok:opts.ok||"",
+    onOk:opts.onOk||null,onCancel:opts.onCancel||null,trigger:opts.trigger||null,
+    savedValue:savedValue,savedPlaceholder:savedPlaceholder,savedInputMode:savedInputMode,
+    sig:confirmSig(),armed:Date.now()+220,busy:false};
+  _confirmArm(false);
+  /* 默认焦点 cancel：Enter（未聚焦 confirm）即取消；移动端不弹键盘*/
+  try{noBtn.focus();}catch(e){}
+}
+function confirmAccept(fromPointer){
+  var st=CONFIRM;if(!st||st.busy)return;
+  if(fromPointer&&Date.now()<st.armed)return;
+  st.busy=true;_confirmArm(true);
+  function done(okFlag){
+    if(CONFIRM!==st)return;      /* 期间已取消/被新确认替换*/
+    st.busy=false;
+    if(okFlag===false){_confirmArm(false);return;}
+    cancelConfirm(true);         /* 成功不触发 onCancel（如 zip 的收尾动画）*/
+  }
+  var r=null;
+  try{r=st.onOk?st.onOk():true;}catch(e){r=false;}
+  if(r&&typeof r.then==="function")r.then(function(v){done(v!==false);},function(){done(false);});
+  else done(r!==false);
+}
 function baseName(p){var a=String(p||"").split("/");return a[a.length-1]||p;}
 function fsTarget(){return (TRASH_VIEW||SHARES_VIEW)?null:uploadTarget();}
 function selPayload(){return {files:Object.keys(state.selected),dirs:Object.keys(state.selectedDirs)};}
@@ -6620,9 +6910,96 @@ function resumeMoveJob(){
   renderActionBar();
   movPoll();
 }
+/* 系统剪贴板读取（仅 HTTPS + 用户手势；手机 paste 按钮与 Ctrl+Shift+V 走这里）。
+   只认图片/PDF；Safari 的 read() 不保证暴露文件管理器里的任意文件，读不到时提示 upload。*/
+function _canReadClipboard(){
+  return !!(navigator.clipboard&&navigator.clipboard.read&&window.isSecureContext);
+}
+function _pasteDirWritable(){
+  var id=fsTarget();if(!id)return false;
+  var d=dirById(id);
+  /* 单根顶层没有 DIR 记录（syncRootRec 只在多根时建），回退用当前路径/根名。*/
+  var p=d?d.path:(state.filters.dir||(ROOTS.length===1?ROOTS[0]:""));
+  return !!p&&writableDir(p);
+}
+function _clipboardErr(err){
+  /* HTTPS 只在非安全上下文提示；其余按浏览器错误分流。*/
+  if(!window.isSecureContext)return "读取剪贴板需要 HTTPS；请用 upload";
+  var name=(err&&err.name)||"";
+  try{if(window.console)console.warn("[paste]",name||err,(err&&err.message)||"");}catch(e){}
+  if(name==="NotAllowedError"||name==="SecurityError"){
+    return "失败：无法读取剪贴板，请允许 Safari 粘贴或再点一次";
+  }
+  return "失败：无法读取剪贴板"+(name?("（"+name+"）"):"");
+}
+function _clipboardEmptyToast(){
+  toast("失败：剪贴板为空或已被系统清理，请重新复制后再粘贴");
+}
+function _clipboardTextFallback(err){
+  if(!(navigator.clipboard&&navigator.clipboard.readText)){
+    toast(_clipboardErr(err));return;
+  }
+  navigator.clipboard.readText().then(function(text){
+    if(text&&text.trim()){_savePastedText(text);return;}
+    _clipboardEmptyToast();
+  }).catch(function(err2){toast(_clipboardErr(err2));});
+}
+function pasteFromClipboard(){
+  if(MOV.busy||UP.busy){toast("正在上传/移动，稍后再粘贴");return;}
+  if(!fsTarget()){toast("请先进入某个目录");return;}
+  if(!_pasteDirWritable()){toast("当前目录不可写");return;}
+  var secure=!!window.isSecureContext;
+  var canRead=!!(navigator.clipboard&&navigator.clipboard.read&&secure);
+  var canText=!!(navigator.clipboard&&navigator.clipboard.readText&&secure);
+  if(!canRead&&!canText){
+    toast(secure?"当前浏览器不支持读取剪贴板":"读取剪贴板需要 HTTPS；请用 upload");
+    return;
+  }
+  if(canRead){
+    navigator.clipboard.read().then(function(items){
+      var jobs=[],seq=0,textJob=null;
+      (items||[]).forEach(function(it){
+        var types=(it&&it.types)||[],pick=null;
+        for(var i=0;i<types.length;i++){
+          if(/^image\/(png|jpe?g|gif|webp|bmp|svg\+xml)$/i.test(types[i])||
+             types[i]==="application/pdf"){pick=types[i];break;}
+        }
+        if(pick){
+          seq++;
+          var n=seq;
+          jobs.push(it.getType(pick).then(function(blob){
+            return new File([blob],_pastedName({type:pick},n),
+                            {type:blob.type||pick});
+          }));
+        }else if(!textJob&&types.indexOf("text/plain")>=0){
+          textJob=it.getType("text/plain").then(function(blob){return blob.text();});
+        }
+      });
+      return Promise.all([Promise.all(jobs),textJob]);
+    }).then(function(res){
+      var files=(res&&res[0])||[],text=(res&&res[1])||"";
+      if(files.length){
+        if(UP.busy){toast("正在上传，稍后再粘贴");return;}
+        upStart(files,{});
+        toast("已粘贴 "+files.length+" 个图片/文件");
+        return;
+      }
+      if(text&&text.trim()){_savePastedText(text);return;}
+      _clipboardEmptyToast();
+    }).catch(function(err){
+      /* 富读取被拒（iOS 权限/清空剪贴板）时，文字仍可用 readText 取回。*/
+      _clipboardTextFallback(err);
+    });
+    return;
+  }
+  navigator.clipboard.readText().then(function(text){
+    if(text&&text.trim())_savePastedText(text);
+    else _clipboardEmptyToast();
+  }).catch(function(err){toast(_clipboardErr(err));});
+}
 function pasteClip(){
   if(MOV.busy){toast("正在移动…");return;}
-  if(!CLIP){toast("剪贴板为空");return;}
+  if(!CLIP){pasteFromClipboard();return;}
   var target=fsTarget();
   if(!target){toast("请先进入某个目录");return;}
   var clip=CLIP;
@@ -6648,6 +7025,7 @@ function pasteClip(){
 }
 function startPageCmd(pages){
   /* 点 1/2 → 命令栏 `page:` 模式（沿用 startCmd 的 saved/恢复语义），只收 0-9*/
+  if(CONFIRM)cancelConfirm();                 /**/
   if(WCMD)endWebCmd(true);
   if(CMD)endCmd();
   if(!(pages>1))return;
@@ -6660,6 +7038,7 @@ function startPageCmd(pages){
   $("q").focus();$("q").select();
 }
 function startCmd(kind,target){
+  if(CONFIRM)cancelConfirm();                 /* 进入 CMD 即取消确认*/
   if(TRASH_VIEW||SHARES_VIEW||!SERVICE)return;
   if(WCMD)endWebCmd(true);
   if(CMD)endCmd();                           /* 先收掉上一条命令，避免 saved 被覆盖*/
@@ -6699,6 +7078,7 @@ function webCmdAllowed(){
 }
 function _webCmdHint(html){var h=$("cmdHint");if(h)h.innerHTML=html;}
 function beginWebCmd(){
+  if(CONFIRM)cancelConfirm();                 /**/
   if(WCMD||CMD)return;
   WCMD={saved:state.filters.q,busy:false};
   _webCmdHint("<b>↵</b> run");
@@ -6770,42 +7150,40 @@ function cmdSubmit(){
   }).catch(function(){toast("失败：无法连接服务");});
 }
 function openDelete(){
+  if(document.documentElement.classList.contains("pv-full")){toast("先退出全屏再删除");return;}
   if(MOV.busy){toast("正在移动…");return;}
   if(TRASH_VIEW||SHARES_VIEW)return;
   var n=selCount();if(!n){toast("没有选中项");return;}
-  $("delN").textContent=n;
   if(USB_VIEW){
-    $("delTitle").textContent="永久删除？";
-    $("delBody").innerHTML='将永久删除选中的 <b id="delN">'+n+'</b> 项，不可恢复。';
+    startConfirm({mode:"delete:",text:"永久删除 "+n+" 项？不可恢复",danger:true,ok:"delete",
+      onOk:deleteSelected,trigger:$("trashBtn")});
+    return;
   }
-  openModal("delOv",$("trashBtn"));
+  startConfirm({mode:"trash:",text:"移到回收站 "+n+" 项？",danger:false,ok:"trash",
+    onOk:deleteSelected,trigger:$("trashBtn")});
 }
 function deleteSelected(){
-  if(MOV.busy)return;
-  post("/fs/delete",selPayload()).then(function(j){
+  if(MOV.busy)return Promise.resolve(false);
+  return post("/fs/delete",selPayload()).then(function(j){
     if(fsAfter(j,(USB_VIEW?"deleted ":"moved ")+((j&&j.done)||0)+(USB_VIEW?"":" to trash"))){
-      closeModal("delOv");clearSelection();rescan(true);
+      clearSelection();rescan(true);return true;
     }
-  }).catch(function(){toast("失败：无法连接服务");});
+    return false;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 function openEmpty(){
-  $("emptyN").textContent=TRASH_COUNT;
-  var counts={};
-  TRASH_ITEMS.forEach(function(it){var r=it.root_name||"root";counts[r]=(counts[r]||0)+1;});
-  var names=Object.keys(counts);
-  $("emptyRoots").textContent=names.length>1?
-    "（"+names.map(function(n){return n+" "+counts[n];}).join("、")+"）":"";
-  openModal("emptyOv",$("emptyBtn"));
+  startConfirm({mode:"empty:",text:"清空回收站 "+TRASH_COUNT+" 项？不可恢复",danger:true,ok:"empty",
+    onOk:emptyTrash,trigger:$("emptyBtn")});
 }
 function emptyTrash(){
-  post("/trash/empty",{}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"失败");return;}
+  return post("/trash/empty",{}).then(function(j){
+    if(!j||!j.success){toast((j&&j.error)||"失败");return false;}
     var errs=j.errors||[];
-    closeModal("emptyOv");
     TRASH_COUNT=(j.trash_count!==undefined)?j.trash_count:0;TRASH_TOTAL=TRASH_COUNT;
     loadTrash();
     toast(errs.length?("emptied；失败 "+errs.length):"emptied");
-  }).catch(function(){toast("失败：无法连接服务");});
+    return true;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 function restoreSelection(){
   var ids=Object.keys(state.selected);
@@ -7028,31 +7406,41 @@ function copyHostingUrls(){
 function unpublishHosting(){
   var sel=selectedHosting();
   if(!sel.length){toast("没有选中项");return;}
-  if(!confirm("停用 "+sel.length+" 条托管链接？源文件不受影响。"))return;
-  post("/hosting/unpublish",{ids:sel.map(function(it){return it.id;})}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"失败");return;}
-    toast("已停用 "+j.done+" 条");clearSelection();loadHosting();
-  }).catch(function(){toast("失败：无法连接服务");});
+  startConfirm({mode:"unpublish:",text:"停用 "+sel.length+" 条托管链接？源文件不受影响。",
+    danger:true,ok:"unpublish",trigger:$("hostUnpublishBtn"),
+    onOk:function(){
+      return post("/hosting/unpublish",{ids:sel.map(function(it){return it.id;})}).then(function(j){
+        if(!j||!j.success){toast((j&&j.error)||"失败");return false;}
+        toast("已停用 "+j.done+" 条");clearSelection();loadHosting();return true;
+      }).catch(function(){toast("失败：无法连接服务");return false;});
+    }});
 }
 function rotateHosting(){
   var sel=selectedHosting();
   if(sel.length!==1){toast("请只选一条");return;}
-  if(!confirm("换新 token？旧链接立即失效，统计/cap 保留。"))return;
-  post("/hosting/rotate",{id:sel[0].id}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"失败");return;}
-    _copyText(j.url,function(){toast("已换链接，新 URL 已复制");},
-              function(){toast("已换链接");});
-    clearSelection();loadHosting();
-  }).catch(function(){toast("失败：无法连接服务");});
+  startConfirm({mode:"rotate:",text:"换新 token？旧链接立即失效，统计/cap 保留。",
+    danger:false,ok:"rotate",trigger:$("hostRotateBtn"),
+    onOk:function(){
+      var id=sel[0].id;
+      return post("/hosting/rotate",{id:id}).then(function(j){
+        if(!j||!j.success){toast((j&&j.error)||"失败");return false;}
+        _copyText(j.url,function(){toast("已换链接，新 URL 已复制");},
+                  function(){toast("已换链接");});
+        clearSelection();loadHosting();return true;
+      }).catch(function(){toast("失败：无法连接服务");return false;});
+    }});
 }
 function resetHosting(){
   var sel=selectedHosting();
   if(!sel.length){toast("没有选中项");return;}
-  if(!confirm("清零 "+sel.length+" 条条目的流量计数？"))return;
-  post("/hosting/reset",{ids:sel.map(function(it){return it.id;})}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"失败");return;}
-    toast("已清零 "+j.done+" 条");clearSelection();loadHosting();
-  }).catch(function(){toast("失败：无法连接服务");});
+  startConfirm({mode:"reset:",text:"清零 "+sel.length+" 条条目的流量计数？",
+    danger:false,ok:"reset",trigger:$("hostResetBtn"),
+    onOk:function(){
+      return post("/hosting/reset",{ids:sel.map(function(it){return it.id;})}).then(function(j){
+        if(!j||!j.success){toast((j&&j.error)||"失败");return false;}
+        toast("已清零 "+j.done+" 条");clearSelection();loadHosting();return true;
+      }).catch(function(){toast("失败：无法连接服务");return false;});
+    }});
 }
 
 function _retToast(j){
@@ -7245,29 +7633,30 @@ function openEditDelete(){
   var sel=selectedEdited();
   if(!sel.length){toast("没有选中编辑归档");return;}
   EDIT_DEL_PENDING=sel.slice();
-  $("editDelN").textContent=String(sel.length);
-  openModal("editDelOv",$("editDeleteBtn"));
+  startConfirm({mode:"delete revisions:",text:"删除 "+sel.length+" 个文件的全部编辑归档？",
+    danger:true,ok:"delete",onOk:deleteEditedRevisions,trigger:$("editDeleteBtn")});
 }
 function deleteEditedRevisions(){
-  if(!EDIT_DEL_PENDING.length)return;
+  if(!EDIT_DEL_PENDING.length)return Promise.resolve(false);
   var list=EDIT_DEL_PENDING.slice();EDIT_DEL_PENDING=[];
-  var done=0,failed=0,i=0,okBtn=$("editDelOk");
-  if(okBtn)okBtn.disabled=true;
-  function finish(){
-    if(okBtn)okBtn.disabled=false;
-    closeModal("editDelOv");clearSelection();loadEdited();
-    toast(failed?("已删除 "+done+"；失败 "+failed):("已删除 "+done+" 个归档"));
-  }
-  function next(){
-    if(i>=list.length){finish();return;}
-    var it=list[i++];
-    post("/share/history/clear",{share_id:parseInt(it.share_id,10),
-      ord:parseInt(it.ord,10)}).then(function(j){
-      if(j&&j.success)done++;else failed++;
-      next();
-    }).catch(function(){failed++;next();});
-  }
-  next();
+  var done=0,failed=0,i=0;
+  return new Promise(function(resolve){
+    function finish(){
+      clearSelection();loadEdited();
+      toast(failed?("已删除 "+done+"；失败 "+failed):("已删除 "+done+" 个归档"));
+      resolve(true);
+    }
+    function next(){
+      if(i>=list.length){finish();return;}
+      var it=list[i++];
+      post("/share/history/clear",{share_id:parseInt(it.share_id,10),
+        ord:parseInt(it.ord,10)}).then(function(j){
+        if(j&&j.success)done++;else failed++;
+        next();
+      }).catch(function(){failed++;next();});
+    }
+    next();
+  });
 }
 function renderEdited(){
   $("count").innerHTML="<b>"+EDITED_ITEMS.length+"</b> edited files";
@@ -7706,56 +8095,57 @@ function openShareRevoke(){
   if(!sel.length){toast("没有选中链接");return;}
   if(!sel.every(function(it){return it.active;})){toast("只能停用全部选中的有效链接");return;}
   SHARE_PENDING=sel.map(function(it){return it.id;});
-  $("shareDelName").textContent=sel.length+" 个链接";
-  openModal("shareDelOv",$("shareRevokeBtn"));
+  startConfirm({mode:"revoke:",text:"停用 "+sel.length+" 条链接？",danger:true,ok:"revoke",
+    onOk:revokeShare,trigger:$("shareRevokeBtn")});
 }
 function revokeShare(){
-  if(!SHARE_PENDING.length)return;
-  post("/share/revoke",{ids:SHARE_PENDING}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"停用失败");return;}
+  if(!SHARE_PENDING.length)return Promise.resolve(false);
+  return post("/share/revoke",{ids:SHARE_PENDING}).then(function(j){
+    if(!j||!j.success){toast((j&&j.error)||"停用失败");return false;}
     var errs=j.errors||[];
     SHARE_COUNT=(j.share_count!==undefined)?j.share_count:SHARE_COUNT;
-    SHARE_PENDING=[];clearSelection();closeModal("shareDelOv");
+    SHARE_PENDING=[];clearSelection();
     toast(errs.length?("已停用 "+((j.done)||0)+"；失败 "+errs.length):
                       ("已停用 "+((j.done)||0)));
-    loadShares();
-  }).catch(function(){toast("失败：无法连接服务");});
+    loadShares();return true;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 var SHARE_REGEN_PENDING=null;
 function openShareRegenerate(){
   var sel=selectedShares();
   if(sel.length!==1||!sel[0].active){toast("请选择一条有效链接");return;}
   SHARE_REGEN_PENDING=sel[0].id;
-  openModal("shareRegenOv",$("shareRegenBtn"));
+  startConfirm({mode:"regenerate:",text:"换新 token？旧链接立即失效。",danger:true,ok:"regenerate",
+    onOk:regenerateShare,trigger:$("shareRegenBtn")});
 }
 function regenerateShare(){
-  if(!SHARE_REGEN_PENDING)return;
+  if(!SHARE_REGEN_PENDING)return Promise.resolve(false);
   var id=SHARE_REGEN_PENDING;SHARE_REGEN_PENDING=null;
-  post("/share/regenerate",{id:id}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"重新生成失败");return;}
-    closeModal("shareRegenOv");clearSelection();loadShares();
-    toast("已重新生成链接");
-  }).catch(function(){toast("失败：无法连接服务");});
+  return post("/share/regenerate",{id:id}).then(function(j){
+    if(!j||!j.success){toast((j&&j.error)||"重新生成失败");return false;}
+    clearSelection();loadShares();
+    toast("已重新生成链接");return true;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 function openShareClean(){
   var sel=selectedShares();
   if(!sel.length){toast("没有选中链接");return;}
   if(!sel.every(function(it){return !it.active;})){toast("只能清理已停用或过期的链接");return;}
   SHARE_CLEAN_PENDING=sel.map(function(it){return it.id;});
-  $("shareCleanN").textContent=String(sel.length);
-  openModal("shareCleanOv",$("shareCleanBtn"));
+  startConfirm({mode:"clean:",text:"清理 "+sel.length+" 条已停用/过期记录？",danger:true,ok:"clean",
+    onOk:cleanShares,trigger:$("shareCleanBtn")});
 }
 function cleanShares(){
-  if(!SHARE_CLEAN_PENDING.length)return;
-  post("/share/clean",{ids:SHARE_CLEAN_PENDING}).then(function(j){
-    if(!j||!j.success){toast((j&&j.error)||"清理失败");return;}
+  if(!SHARE_CLEAN_PENDING.length)return Promise.resolve(false);
+  return post("/share/clean",{ids:SHARE_CLEAN_PENDING}).then(function(j){
+    if(!j||!j.success){toast((j&&j.error)||"清理失败");return false;}
     var errs=j.errors||[];
     SHARE_COUNT=(j.share_count!==undefined)?j.share_count:SHARE_COUNT;
-    SHARE_CLEAN_PENDING=[];clearSelection();closeModal("shareCleanOv");
+    SHARE_CLEAN_PENDING=[];clearSelection();
     toast(errs.length?("已清理 "+((j.done)||0)+"；失败 "+errs.length):
                       ("已清理 "+((j.done)||0)));
-    loadShares();
-  }).catch(function(){toast("失败：无法连接服务");});
+    loadShares();return true;
+  }).catch(function(){toast("失败：无法连接服务");return false;});
 }
 setInterval(function(){if(SHARES_VIEW)paintShareExpiry();},1000);
 function fmtShareTtl(s){
@@ -7808,30 +8198,16 @@ function recvDropFiles(dt){
   }
   upStart(dt&&dt.files,{recv:true});
 }
-function openShareClose(){
-  if(!SHARE_VIEW||HOST_VIEW)return;
-  var recv=RECV_VIEW;
-  $("shareCloseTitle").textContent="结束分享？";
-  $("shareCloseBody").textContent=recv
-    ?"结束后链接立即失效，所有接收方都无法再上传。"
-    :"结束后链接立即失效，所有接收方都无法再访问。";
-  var b=$("shareCloseOk");
-  if(b){b.textContent="end";b.classList.add("danger");b.classList.remove("q");b.disabled=false;}
-  openModal("shareCloseOv",$("acctBtn"));
-}
+/* 结束分享的确认已在顶栏菜单内两步（acctAsk("share") → acctRun），这里只执行*/
 function closeShare(){
   if(!SHARE_VIEW)return;
-  var action="revoke";
-  var b=$("shareCloseOk");
-  if(b&&b.disabled)return;
-  if(b)b.disabled=true;
-  fetch(BASE+"/"+action,{method:"POST",
+  fetch(BASE+"/revoke",{method:"POST",
     headers:{"Content-Type":"application/json"},body:"{}"})
     .then(function(r){return r.json();})
     .then(function(j){
-      if(!j||!j.success){if(b)b.disabled=false;toast((j&&j.error)||"失败");return;}
+      if(!j||!j.success){toast((j&&j.error)||"失败");return;}
       location.href=BASE;
-    }).catch(function(){if(b)b.disabled=false;toast("失败：无法连接服务");});
+    }).catch(function(){toast("失败：无法连接服务");});
 }
 function applyShareMode(){
   if(!SHARE_VIEW)return;
@@ -8017,7 +8393,10 @@ function init(){
     watchButtonSeps(sp);
   });
   watchButtonSeps(document.querySelector(".pvh-facts"));
-  /* 其余文本按钮组——各确认弹层、手机详情抽屉*/
+  /* 命令栏确认按钮之间补 `·`（与列表底栏同款）*/
+  watchButtonSeps($("cmdActs"));
+  watchButtonSeps(document.querySelector("#pluginBanner .sp"));
+  /* 其余文本按钮组——手机详情抽屉*/
   watchButtonSeps($("xacts"));
   Array.prototype.forEach.call(document.querySelectorAll(".modal .mft"),function(m){
     watchButtonSeps(m);
@@ -8112,16 +8491,26 @@ function serveWatchPoll() {
     if (j.sig !== SERVE_WATCH_SIG) { SERVE_WATCH_SIG = j.sig; rescan(true); }
   }).catch(function () {});
 }
-function serviceWatchPoll() {
+function _servicePollNow() {
   if (!SERVICE || SHARE_VIEW || RECV_VIEW || document.hidden) return;
-  if (PV_VIEW || TRASH_VIEW || SHARES_VIEW || EDITED_VIEW || HOSTING_VIEW) return;
+  if (TRASH_VIEW || SHARES_VIEW || EDITED_VIEW || HOSTING_VIEW) return;
   if (UP.busy || MOV.busy || ZIP.busy || LBED.on) return;
-  if (document.querySelector(".modal.open") || document.querySelector(".xsheet.show")) return;
-  var a = document.activeElement;
-  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
-  rescan(true, false, null, true);
+  /* 抽屉实际用 .open（.show 只用于 scrim/toast）；旧选择器恒为 null 等于不拦刷新。*/
+  if (document.querySelector(".modal.open") || document.querySelector(".xsheet.open")) return;
+  /* 搜索框/命令输入有焦点不再暂停；render() 不重建 #q，焦点与输入值不受影响。*/
+  rescan(true, false, null, true, true);
 }
-if (SERVICE && !SHARE_VIEW && !RECV_VIEW) setInterval(serviceWatchPoll, 5000);
+function serviceWatchPoll() { _servicePollNow(); }
+if (SERVICE && !SHARE_VIEW && !RECV_VIEW) {
+  setInterval(serviceWatchPoll, 5000);
+  /* 手机后台切回/bfcache 恢复时立刻补一次，不等下一个 5s tick。*/
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) _servicePollNow();
+  });
+  window.addEventListener("pageshow", function () {
+    if (!document.hidden) _servicePollNow();
+  });
+}
 if (SERVE_UPLOAD) {
   setInterval(serveWatchPoll, 3000);
   var _dz = $("dropZone");
@@ -8148,7 +8537,7 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23ffffff'/%3E%3Crect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='%23d0d0cb' stroke-width='1.5'/%3E%3Crect x='10' y='22' width='44' height='32' fill='%2374a786'/%3E%3Crect x='34' y='8' width='24' height='24' fill='%23ffffff'/%3E%3Crect x='38' y='12' width='16' height='16' fill='%232d7d4f'/%3E%3C/svg%3E">
+<link rel="icon" id="brandIcon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2712%27%20fill%3D%27%23fdfdfb%27%2F%3E%3Csvg%20x%3D%276%27%20y%3D%276%27%20width%3D%2752%27%20height%3D%2752%27%20viewBox%3D%27249%2040%20500%20920%27%20preserveAspectRatio%3D%27xMidYMid%20meet%27%3E%3Cpath%20fill%3D%27%232d7d4f%27%20d%3D%27M462.2%20942.6c49.2%2014.5%20123.3%204.6%20116-3.5-6.2-7-102.2-15-116%203.4m238-430.4c-14.2-14.4%2010.8-50.3%2017.1-65.7%203.6-8.7%2025.5-69.9%2022.5-73.2-.3-.4-7.1%202-9.6%202-32.4-.4%203.3-87.6.9-89.8-2.2-2-15%205.6-20.6-13.7s1.3-37.4%201.2-56.6c-25.7%2013.6-31.4-18.7-31.7-37.8%200-5.8%204.7-29.7%203.6-30.8-1.3-1.2-11.1%204.7-17.3-4.6-10-15-5.3-72.9-2-92-13.2%2013.5-64%2047-81.6%2044-4.8-.9-9.3-8.8-10.6-8.8-2.6%200-32.4%2029.7-43%2023.7-2.4-1.4-5.2-9.8-6.2-9.7-5.8.5-44.6%2046.6-56.3%2038.8-4.6-1.1-5.2-13.9-8.7-12.4-16.8%206.8-43.7%2075-68.5%2070.2-6.1-1.1-10-12.2-14.2-8.8-16.8%2022-32%2086.5-53.6%20101-11.7%207.8-14.2%201-20.2%201.5-9.2.9-14.3%2049.6-15%2058.2-.9%2012.9%204.4%2048.2-10.4%2054.6-12.3%205.2-17.6-8.3-15.8%2014%203.4%2042.7%2038%2091.6%2019.4%20105.6-4.3%203.2-7.5%202.5-11.7%204-6.5%202.4%204%207%207%2011%2020.3%2024.7%2027.7%2053%2054.7%2075.3%2032.4%2026.7%2081.3%2030.7%20108%2055.4%2016.6%2015.2%2070.4%20139.5%2072%20188%20.4%209-3.7%2026.5-1.4%2033.1.7%202.2%2010.5%206.1%2013%206.4%206.2.9%209.8-46.7-9-101.8-7.2-21.1-37.2-76.8-36-94%202.6-33.2%2067-33.2%2091.5-38.7%2045.5-10.3%2093.1-41.6%2098.3-47.5%205.7-6.4-4.4-8.3-5.3-14.1-2-14.5%2037.7-41.8%2047.5-54.4%203-4%2015.8-25.3%2012.3-29-.7-.8-12%205-20.3-3.4m-226.6%2022.7c-6%208.7-7%2029.9-5.2%2040.5%2039.7-35.9%2096.4-37.4%20144.5-55.9l5.7%201.4c-40.6%2016.9-99.8%2021.6-134.4%2049.2-16.1%2013-17.2%2021.8-18.4%2042.2%2046.6-36.9%20109.4-22.8%20162.5-43.9l37.7-15c-66%2039.7-116.4%2032.5-158.5%2045.3-13%204-35.8%2012.4-39.6%2027.2-5.5%2022.2%207%208.3%2017.2%204.9%2034.6-11.6%2076%201%20107.1%209.6-35-5.8-70.6-13.8-104.2%202-29%2013.6-18.4%2029-21.4%2056-13.2-18.7-12.4-45.9-19.8-66.3-14.3-39.4-86.2-38.3-118-56.8-.7-5.5%2015.1%204%2027.3%207%2026.4%206.5%2063.7%208%2084%2028.4%202.6%202.6%203%207.5%206.3%208.6C453%20579.9%20365%20550%20327%20536.7c-1-6.7%2077%2016.3%20111.6%2047.3%204.6%204%208.4%2015.7%207.9-.9-1.5-49-74.6-73-110-95.7-4.4-2.8-37.8-24-34.1-28.1%201.6-1.9%2035.5%2027.8%2041.6%2027.8%2010.5%201.2%2072.8%2038.1%2076%2035.4%202-1.6-26-36.2-28.8-40.5-29.8-46.5-55.4-120.5-46.7-119.3%2023.3%2090.8%2064%20135.2%20103.7%20188l5-48.4c-38-116.8-83.4-126.6-96.4-195.9%2030%2075.1%2060.6%2092.8%2085.2%20147.7%205.3%2011.7%2012%2042.1%2016.7%2036.8%202.3-2.6%2011-60.2%2015-68.8-19.7-55.1-50.7-109-55.5-168.3%2016.7%2067%2054.8%20159.1%2059.7%20161.7%201.6-15%2021-41.7%2019.3-55.2-2.2-17.9-39.5-64.9-49.1-136.3%208-1.3.8%2038.2%2053.6%20130%202.7-1.4%2016.9-32.2%2016.6-36-16.6-36.5-34-74-35-115.1%205.7-1%200%2038.1%2038.6%20108.9%201.4-15.4%2017.2-37.3%2018.6-51%201.5-14.2-14.4-28-13.3-86%206.8-.4.4%2043.1%2015.6%2076.6%203.1%206.8%202.5%205.4%2019.2-35.7L618.6%20115c2.2%209.8-40.1%2071.2-36.9%2073.8%203%202.4%2019.8-9.4%2024.6-7.9-6%206.8-21.5%207.5-27.1%2013.3-3.1%203-18.3%2035.3-16.8%2036.8%202.4%202.3%2041-12.1%2044-13.2a96%2096%200%200%201-19.4%2010.5c-5.6%202-23.1%205-25.9%206.7-2.4%201.5-16.1%2031.3-14.5%2032.9%204.5%204.3%2052.3-16.8%2056.2-18.5-10.3%2012.7-49.8%2017.9-58%2024.7-1.2%201-11.9%2031.4-10.5%2032.4%202.7%202.1%2052.7-17.8%2054.4-18.4-9.4%2010.7-47.7%2018-55%2025.4-1.7%201.7-14.9%2035.6-13.5%2037%2099-32.7%2070.7-21.4%20128.3-50.1-45.3%2034.5-122.3%2050.5-132.3%2058.8-4.3%203.5-17.1%2041.5-15.3%2044%2027.1-14.1%2058.4-17.8%2087-28%2033.4-12%2065.7-34.4%2067.6-30.9-37%2029.4-84.6%2037.3-127%2054-28.4%2011.3-38.3%2019.2-39.9%2052.3%2033.7-20.4%2077.1-15%20113.8-29.4L659%20397c-68.8%2047.2-149.4%2039.2-171%2062.3-5%205.5-17.9%2061.5-15.2%2065.1.5.7%2011.2-8.3%2014-9.7%2047.7-24.9%20122-27.8%20171.7-55l35.7-17c-87%2058.5-200.8%2063.5-220.6%2092.2%27%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E">
 <title>PeekServer · __MODE__</title>
 <script nonce="__CSP_NONCE__">
 (function(){
@@ -8194,9 +8583,6 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
-  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
-  --color-brand-folder:   #74a786;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -8224,8 +8610,14 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --shadow-lightbox: 0 0 0 1px rgba(0,0,0,.06), 0 32px 80px rgba(28,28,26,.22);
 
   /* ---------- type ----------*/
-  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New", monospace;
-  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
+  /* 中文 fallback；各平台系统中文，不引入像素/打包字体*/
+  --font-cjk:  "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+               "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+               "Noto Sans SC", "WenQuanYi Micro Hei";
+  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New",
+               var(--font-cjk), monospace;
+  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk),
+               "Helvetica Neue", sans-serif;
 
   --text-xs:  10.5px;
   --text-sm:  12px;
@@ -8341,9 +8733,6 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -8535,10 +8924,7 @@ body{
   background:var(--color-surface-muted);
   flex:none;
 }
-.login-logo{width:13px; height:13px; display:block; flex:none;}
-.login-logo .folder{fill:var(--color-brand-folder);}
-.login-logo .gap{fill:var(--color-surface-muted);}
-.login-logo .file{fill:var(--color-accent);}
+.login-logo{width:16px; height:16px; display:block; flex:none; fill:var(--color-accent);}
 .login-path{
   font-size:var(--text-sm);
   color:var(--color-text-secondary);
@@ -8791,7 +9177,8 @@ body{
 <div class="login-wrap">
   <main class="login-win" aria-label="登录">
     <header class="login-tb">
-      <svg class="login-logo" viewBox="0 0 64 64" width="13" height="13" aria-hidden="true" focusable="false"><rect class="folder" x="10" y="22" width="44" height="32"/><rect class="gap" x="34" y="8" width="24" height="24"/><rect class="file" x="38" y="12" width="16" height="16"/></svg>
+      <!-- 品牌叶片：TinyVectors.com（https://www.tinyvectors.com/license/）；非原创，仅作 PeekServer 品牌标识-->
+<svg class="login-logo" viewBox="249 40 500 920" width="16" height="16" aria-hidden="true" focusable="false"><path data-brand="leaf" d="M462.2 942.6c49.2 14.5 123.3 4.6 116-3.5-6.2-7-102.2-15-116 3.4m238-430.4c-14.2-14.4 10.8-50.3 17.1-65.7 3.6-8.7 25.5-69.9 22.5-73.2-.3-.4-7.1 2-9.6 2-32.4-.4 3.3-87.6.9-89.8-2.2-2-15 5.6-20.6-13.7s1.3-37.4 1.2-56.6c-25.7 13.6-31.4-18.7-31.7-37.8 0-5.8 4.7-29.7 3.6-30.8-1.3-1.2-11.1 4.7-17.3-4.6-10-15-5.3-72.9-2-92-13.2 13.5-64 47-81.6 44-4.8-.9-9.3-8.8-10.6-8.8-2.6 0-32.4 29.7-43 23.7-2.4-1.4-5.2-9.8-6.2-9.7-5.8.5-44.6 46.6-56.3 38.8-4.6-1.1-5.2-13.9-8.7-12.4-16.8 6.8-43.7 75-68.5 70.2-6.1-1.1-10-12.2-14.2-8.8-16.8 22-32 86.5-53.6 101-11.7 7.8-14.2 1-20.2 1.5-9.2.9-14.3 49.6-15 58.2-.9 12.9 4.4 48.2-10.4 54.6-12.3 5.2-17.6-8.3-15.8 14 3.4 42.7 38 91.6 19.4 105.6-4.3 3.2-7.5 2.5-11.7 4-6.5 2.4 4 7 7 11 20.3 24.7 27.7 53 54.7 75.3 32.4 26.7 81.3 30.7 108 55.4 16.6 15.2 70.4 139.5 72 188 .4 9-3.7 26.5-1.4 33.1.7 2.2 10.5 6.1 13 6.4 6.2.9 9.8-46.7-9-101.8-7.2-21.1-37.2-76.8-36-94 2.6-33.2 67-33.2 91.5-38.7 45.5-10.3 93.1-41.6 98.3-47.5 5.7-6.4-4.4-8.3-5.3-14.1-2-14.5 37.7-41.8 47.5-54.4 3-4 15.8-25.3 12.3-29-.7-.8-12 5-20.3-3.4m-226.6 22.7c-6 8.7-7 29.9-5.2 40.5 39.7-35.9 96.4-37.4 144.5-55.9l5.7 1.4c-40.6 16.9-99.8 21.6-134.4 49.2-16.1 13-17.2 21.8-18.4 42.2 46.6-36.9 109.4-22.8 162.5-43.9l37.7-15c-66 39.7-116.4 32.5-158.5 45.3-13 4-35.8 12.4-39.6 27.2-5.5 22.2 7 8.3 17.2 4.9 34.6-11.6 76 1 107.1 9.6-35-5.8-70.6-13.8-104.2 2-29 13.6-18.4 29-21.4 56-13.2-18.7-12.4-45.9-19.8-66.3-14.3-39.4-86.2-38.3-118-56.8-.7-5.5 15.1 4 27.3 7 26.4 6.5 63.7 8 84 28.4 2.6 2.6 3 7.5 6.3 8.6C453 579.9 365 550 327 536.7c-1-6.7 77 16.3 111.6 47.3 4.6 4 8.4 15.7 7.9-.9-1.5-49-74.6-73-110-95.7-4.4-2.8-37.8-24-34.1-28.1 1.6-1.9 35.5 27.8 41.6 27.8 10.5 1.2 72.8 38.1 76 35.4 2-1.6-26-36.2-28.8-40.5-29.8-46.5-55.4-120.5-46.7-119.3 23.3 90.8 64 135.2 103.7 188l5-48.4c-38-116.8-83.4-126.6-96.4-195.9 30 75.1 60.6 92.8 85.2 147.7 5.3 11.7 12 42.1 16.7 36.8 2.3-2.6 11-60.2 15-68.8-19.7-55.1-50.7-109-55.5-168.3 16.7 67 54.8 159.1 59.7 161.7 1.6-15 21-41.7 19.3-55.2-2.2-17.9-39.5-64.9-49.1-136.3 8-1.3.8 38.2 53.6 130 2.7-1.4 16.9-32.2 16.6-36-16.6-36.5-34-74-35-115.1 5.7-1 0 38.1 38.6 108.9 1.4-15.4 17.2-37.3 18.6-51 1.5-14.2-14.4-28-13.3-86 6.8-.4.4 43.1 15.6 76.6 3.1 6.8 2.5 5.4 19.2-35.7L618.6 115c2.2 9.8-40.1 71.2-36.9 73.8 3 2.4 19.8-9.4 24.6-7.9-6 6.8-21.5 7.5-27.1 13.3-3.1 3-18.3 35.3-16.8 36.8 2.4 2.3 41-12.1 44-13.2a96 96 0 0 1-19.4 10.5c-5.6 2-23.1 5-25.9 6.7-2.4 1.5-16.1 31.3-14.5 32.9 4.5 4.3 52.3-16.8 56.2-18.5-10.3 12.7-49.8 17.9-58 24.7-1.2 1-11.9 31.4-10.5 32.4 2.7 2.1 52.7-17.8 54.4-18.4-9.4 10.7-47.7 18-55 25.4-1.7 1.7-14.9 35.6-13.5 37 99-32.7 70.7-21.4 128.3-50.1-45.3 34.5-122.3 50.5-132.3 58.8-4.3 3.5-17.1 41.5-15.3 44 27.1-14.1 58.4-17.8 87-28 33.4-12 65.7-34.4 67.6-30.9-37 29.4-84.6 37.3-127 54-28.4 11.3-38.3 19.2-39.9 52.3 33.7-20.4 77.1-15 113.8-29.4L659 397c-68.8 47.2-149.4 39.2-171 62.3-5 5.5-17.9 61.5-15.2 65.1.5.7 11.2-8.3 14-9.7 47.7-24.9 122-27.8 171.7-55l35.7-17c-87 58.5-200.8 63.5-220.6 92.2"/></svg>
       <span class="login-path">peekserver@local:~/$ <b>__MODE__</b></span>
       <button type="button" class="login-theme" id="loginTheme" title="切换深浅色" aria-label="切换深浅色"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/></svg></button>
     </header>
@@ -8848,7 +9235,7 @@ body{
 <script nonce="__CSP_NONCE__">
 (function(){
   "use strict";
-  /* 品牌 favicon：与主壳同一 peek box，按当前主题/accent 生成*/
+  /* 品牌 favicon：与主壳同一叶片，按当前主题/accent 生成*/
   function _brandHex(v,fallback){
     v=String(v||"").trim();
     var m=/^#([0-9a-f]{6})$/i.exec(v);
@@ -8857,13 +9244,6 @@ body{
     if(m)return (m[1][0]+m[1][0]+m[1][1]+m[1][1]+m[1][2]+m[1][2]).toLowerCase();
     return fallback;
   }
-  function _brandMix(a,b,t){
-    var x=parseInt(a,16),y=parseInt(b,16),out=[];
-    for(var i=16;i>=0;i-=8){
-      out.push(Math.round((((x>>i)&255)*t)+(((y>>i)&255)*(1-t))));
-    }
-    return out.map(function(n){var s=n.toString(16);return s.length<2?"0"+s:s;}).join("");
-  }
   function brandFaviconHref(){
     var cs=window.getComputedStyle?window.getComputedStyle(document.documentElement):null;
     function tok(name,fallback){
@@ -8871,21 +9251,28 @@ body{
     }
     var accent=tok("--color-accent","2d7d4f");
     var surface=tok("--color-surface","ffffff");
-    var border=tok("--color-border","d0d0cb");
-    var folder=_brandMix(accent,surface,0.65);
+    var p=document.querySelector(".login-logo path,.tb .logo path");
+    if(!p)return "";
+    var d=p.getAttribute("d")||"";
+    if(!d)return "";
+    var vb="249 40 500 920";
+    try{
+      if(p.getBBox){
+        var b=p.getBBox();
+        if(b&&b.width>0&&b.height>0)vb=(b.x-10)+" "+(b.y-10)+" "+(b.width+20)+" "+(b.height+20);
+      }
+    }catch(e){}
     var svg="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
       +"<rect width='64' height='64' rx='12' fill='#"+surface+"'/>"
-      +"<rect x='0.75' y='0.75' width='62.5' height='62.5' rx='11.25' fill='none' stroke='#"+border+"' stroke-width='1.5'/>"
-      +"<rect x='10' y='22' width='44' height='32' fill='#"+folder+"'/>"
-      +"<rect x='34' y='8' width='24' height='24' fill='#"+surface+"'/>"
-      +"<rect x='38' y='12' width='16' height='16' fill='#"+accent+"'/>"
-      +"</svg>";
+      +"<svg x='6' y='6' width='52' height='52' viewBox='"+vb+"' preserveAspectRatio='xMidYMid meet'>"
+      +"<path fill='#"+accent+"' d='"+d+"'/></svg></svg>";
     return "data:image/svg+xml,"+encodeURIComponent(svg);
   }
   function syncBrandFavicon(){
     var l=document.getElementById("brandIcon");
     if(!l)return;
-    try{l.href=brandFaviconHref();}catch(e){}
+    var href=brandFaviconHref();
+    if(href)try{l.href=href;}catch(e){}
   }
   var theme=document.getElementById("loginTheme");
   function apply(t){
@@ -8950,9 +9337,6 @@ _TOOL_CSS = r"""/* ============================================================
   --color-accent:         #2d7d4f;
   --color-accent-soft:    rgba(45,125,79,.07);
   --color-on-accent:      #ffffff;
-  /* 品牌 mark：文件夹本体是 accent 的浅色调；文件用 accent 本体*/
-  --color-brand-folder:   #74a786;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   /* 二维码静区：深浅色都必须白底，扫描器需要高对比留白*/
   --color-qr-bg:          #ffffff;
 
@@ -8980,8 +9364,14 @@ _TOOL_CSS = r"""/* ============================================================
   --shadow-lightbox: 0 0 0 1px rgba(0,0,0,.06), 0 32px 80px rgba(28,28,26,.22);
 
   /* ---------- type ----------*/
-  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New", monospace;
-  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Helvetica Neue", sans-serif;
+  /* 中文 fallback；各平台系统中文，不引入像素/打包字体*/
+  --font-cjk:  "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+               "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+               "Noto Sans SC", "WenQuanYi Micro Hei";
+  --font-mono: "SF Mono", Menlo, Consolas, "Cascadia Code", "Courier New",
+               var(--font-cjk), monospace;
+  --font-ui:   -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-cjk),
+               "Helvetica Neue", sans-serif;
 
   --text-xs:  10.5px;
   --text-sm:  12px;
@@ -9097,9 +9487,6 @@ _TOOL_CSS = r"""/* ============================================================
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -9252,9 +9639,6 @@ button,input,select,textarea{font:inherit;color:inherit}
   --color-accent:         #7ee787;
   --color-accent-soft:    rgba(126,231,135,.10);
   --color-on-accent:      #0a0c0a;
-  /* 品牌 mark（dark）：同一混色公式，fallback 取深色主题的中绿*/
-  --color-brand-folder:   #5ba065;
-  --color-brand-folder:   color-mix(in srgb, var(--color-accent) 65%, var(--color-surface));
   --color-qr-bg:          #ffffff;
 
   --color-warning:        #ffb000;
@@ -9489,6 +9873,7 @@ __SB_JS__
 # 错误基类、预览状态文件、网络/主机探测。业务域（auth/fs/shares/...）应依赖本模块，
 # 反方向禁止；合并顺序见 build.sh 的 ORDER（config → core → ... → server）。
 
+import http.server
 import ipaddress
 import json
 import os
@@ -9595,6 +9980,8 @@ _WRITE_BODY_MAX = _EDIT_MAX_BYTES + 64 * 1024
 # htmldata/data 已退役，这里只保留 `.peek` 安全守卫。
 _PV_DATA_DIRNAME = ".peek"
 _TRASH_DIR = ".trash"
+# USB 自动寻盘标记；USB 面把它当保留只读名，不发布、不可删/改名。
+_USB_MARKER = ".peekserver-usb"
 # 内部临时名（上传/复制/目录移动/编辑）；服务启动时只清理**带标记**的遗留。
 _TEMP_PREFIXES = (".peek-upload-", ".peek-copy-", ".peek-move-", ".peek-write-")
 _TEMP_MARK_SUFFIX = ".owner"
@@ -9608,6 +9995,21 @@ _TEMP_RUN_ID = secrets.token_hex(8)
 _UPLOAD_FREE_MARGIN = 16 * 1024 * 1024
 # 索引取号/目录 id 的共享 state 写锁（并发 /ls、上传、刷新）
 _STATE_LOCK = threading.RLock()
+
+
+def _bump_index_rev(st):
+    """索引修订号单调递增；所有改索引的写路径都调用，客户端用 rev 判变更。
+
+    只在 `_STATE_LOCK` 内自增，保证 `/refresh` 在锁内取到的 rev 与 files 快照一致；
+    不持久化——进程重启后 rev 归零，页面重新加载会拿到新值。
+    """
+    if not isinstance(st, dict):
+        return
+    with _STATE_LOCK:
+        try:
+            st["index_rev"] = int(st.get("index_rev") or 0) + 1
+        except (TypeError, ValueError):
+            st["index_rev"] = 1
 
 
 # ---- 根/路径判定 ----
@@ -9637,6 +10039,28 @@ def _is_protected(st, path):
         if real == protected or real.startswith(protected + os.sep):
             return True
     return False
+def _contains_protected_path(st, path):
+    """`path`（realpath）是否等于或包含某个服务保留路径。
+
+    `_is_protected` 只回答“该路径自身是否在保留路径下”；这里回答的是
+    “该路径的后代里是否有保留路径”，供复制/移动/重命名/删除目录时拒绝整棵子树。
+    """
+    if not path:
+        return False
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        real = str(path)
+    for protected in (st or {}).get("protected_paths") or []:
+        if not protected:
+            continue
+        try:
+            target = os.path.realpath(protected)
+        except OSError:
+            target = str(protected)
+        if target == real or target.startswith(real + os.sep):
+            return True
+    return False
 def _cached_target_ok(st, target):
     """缓存路径（files/dir_paths）在服务前复查，拒绝被换成根外软链。"""
     try:
@@ -9644,6 +10068,11 @@ def _cached_target_ok(st, target):
             return False
         real = os.path.realpath(target)
     except OSError:
+        return False
+    # 祖先目录被换成软链时 realpath 会与缓存路径不同；拒绝一切祖先软链。
+    if real != os.path.normpath(os.path.abspath(target)):
+        return False
+    if _is_protected(st, real):
         return False
     roots = st.get("roots_real") or []
     if roots and not _within_roots(real, roots):
@@ -9657,6 +10086,77 @@ def _root_alias(roots_real, root):
         return "r%d" % (list(roots_real or []).index(root) + 1)
     except ValueError:
         return ""
+
+
+# ---- 有界 HTTP server ----
+
+_SERVICE_MAX_CONNECTIONS = 128
+
+
+class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """有界连接槽的 ThreadingHTTPServer。
+
+    `ThreadingMixIn` 每 accept 一个连接就起一个线程；`timeout` 只能让单连接在
+    60s 空闲后断开，挡不住“同时开 N 条连接保持慢发”的匿名耗尽。这里用
+    `BoundedSemaphore` 限制同时处理的连接数，满时直接 503 + close，不进入排队。
+    """
+
+    def __init__(self, addr, handler, max_connections=_SERVICE_MAX_CONNECTIONS):
+        self.max_connections = max(1, int(max_connections))
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(addr, handler)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
+                                b"Connection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+# ---- 访问日志脱敏 ----
+
+_ACCESS_PCT = r"(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})"
+_ACCESS_DOT = r"(?:\.|%2[Ee])"
+
+
+def _redact_access_log(line):
+    """访问日志里的 bearer token / 私有 id 一律替换。
+
+    路由侧会 `_unquote`，所以 `%2E` 编码的分隔符也必须识别；blob/session id
+    同属 capability，不能只覆盖字面字符。
+    """
+    line = re.sub(r"/s/" + _ACCESS_PCT + r"{12,}", "/s/<redacted>", line)
+    line = re.sub(r"/h/" + _ACCESS_PCT + r"{12,}", "/h/<redacted>", line)
+    line = re.sub(
+        r"/pv/" + _ACCESS_PCT + r"+" + _ACCESS_DOT + _ACCESS_PCT + r"+(?:"
+        + _ACCESS_DOT + _ACCESS_PCT + r"+)*",
+        "/pv/<redacted>", line)
+    line = re.sub(
+        r"/apps/([^/\s\"']+)/" + _ACCESS_PCT + r"+(?:" + _ACCESS_DOT
+        + _ACCESS_PCT + r"+)+",
+        r"/apps/\1/<redacted>", line)
+    line = re.sub(
+        r"/api/plugins/([^/\s\"']+)/blob/session/" + _ACCESS_PCT + r"+",
+        r"/api/plugins/\1/blob/session/<redacted>", line)
+    line = re.sub(
+        r"/api/plugins/([^/\s\"']+)/blob/(?!session(?:/|$))" + _ACCESS_PCT + r"+",
+        r"/api/plugins/\1/blob/<redacted>", line)
+    return line
 
 
 # ---- 错误基类 ----
@@ -10474,26 +10974,30 @@ def _auth_record_failure(data_dir, username, max_failures, steps):
     """记一次失败；到阈值返回本次锁定秒数，否则 0。
 
     阶段按 `failures // max_failures` 取 `steps`，越界用最后一档；成功后清零。
+    读改写并入 `_AUTH_FAIL_LOCK`——并发登录否则会读到同一个旧
+    failures 再各自 +1，互相覆盖导致少计/多计。本函数只取这一把锁，不反向嵌套
+    per-ip 尝试锁（调用方持 per-ip 锁再取本锁，顺序固定）。
     """
     now = time.time()
-    conn = _auth_connect(data_dir)
-    try:
-        row = conn.execute("SELECT failures, locked_until FROM auth_state WHERE username=?",
-                           (username,)).fetchone()
-        failures = int(row["failures"]) if row else 0
-        until = float(row["locked_until"]) if row else 0.0
-        failures += 1
-        lock = 0
-        if max_failures > 0 and failures % max_failures == 0:
-            stage = min(failures // max_failures - 1, len(steps) - 1)
-            lock = int(steps[stage])
-            until = now + lock
-        conn.execute(
-            "INSERT OR REPLACE INTO auth_state(username, failures, locked_until, updated_at)"
-            " VALUES(?,?,?,?)", (username, failures, until, now))
-        conn.commit()
-    finally:
-        conn.close()
+    lock = 0
+    with _AUTH_FAIL_LOCK:
+        conn = _auth_connect(data_dir)
+        try:
+            row = conn.execute("SELECT failures, locked_until FROM auth_state WHERE username=?",
+                               (username,)).fetchone()
+            failures = int(row["failures"]) if row else 0
+            until = float(row["locked_until"]) if row else 0.0
+            failures += 1
+            if max_failures > 0 and failures % max_failures == 0:
+                stage = min(failures // max_failures - 1, len(steps) - 1)
+                lock = int(steps[stage])
+                until = now + lock
+            conn.execute(
+                "INSERT OR REPLACE INTO auth_state(username, failures, locked_until, updated_at)"
+                " VALUES(?,?,?,?)", (username, failures, until, now))
+            conn.commit()
+        finally:
+            conn.close()
     return lock
 
 
@@ -10511,6 +11015,36 @@ def _auth_clear_failures(data_dir, username):
 
 # 同一来源 IP 的读改写要串行，避免并发登录双双判成“首次失败”而多推全局计数。
 _AUTH_FAIL_LOCK = threading.Lock()
+
+# 登录的“判锁 → 验密 → 记账”按来源 ip_key 串行。同 IP 并发请求若都
+# 先通过判锁再各自 scrypt 验密，会同时记账，把 auth_ip_state.failures 放大到并发数
+# （旧行为 12 并发 → 12 次计数，设计是 5 次/15 分钟）。锁表按键懒建、容量有界；
+# `_auth_record_failure` 内部只取 `_AUTH_FAIL_LOCK`，与这里的顺序固定为
+# per-ip 锁 → _AUTH_FAIL_LOCK，不反向嵌套，避免死锁。
+_AUTH_ATTEMPT_LOCKS = {}
+_AUTH_ATTEMPT_LOCKS_LOCK = threading.Lock()
+_AUTH_ATTEMPT_LOCKS_MAX = 4096
+
+
+def _auth_attempt_lock(ip_key):
+    """取该来源 ip_key 的登录尝试锁（同 key 复用同一把，无则新建）。"""
+    key = str(ip_key or "")
+    with _AUTH_ATTEMPT_LOCKS_LOCK:
+        lock = _AUTH_ATTEMPT_LOCKS.get(key)
+        if lock is not None:
+            return lock
+        if len(_AUTH_ATTEMPT_LOCKS) >= _AUTH_ATTEMPT_LOCKS_MAX:
+            # 容量上限：先清当前未被持有的旧项，避免换 IP 轮换把内存撑大；极端情况
+            # （4096 个来源同时在尝试登录）整表重建——已发出的锁对象仍被原调用方
+            # 引用，最坏只是该键新旧两把锁短暂并存，内存有界优先。
+            for old_key, old_lock in list(_AUTH_ATTEMPT_LOCKS.items()):
+                if not old_lock.locked():
+                    _AUTH_ATTEMPT_LOCKS.pop(old_key, None)
+            if len(_AUTH_ATTEMPT_LOCKS) >= _AUTH_ATTEMPT_LOCKS_MAX:
+                _AUTH_ATTEMPT_LOCKS.clear()
+        lock = threading.Lock()
+        _AUTH_ATTEMPT_LOCKS[key] = lock
+        return lock
 
 
 def _auth_ip_key(ip):
@@ -10875,10 +11409,42 @@ def _auth_origin_ok(handler):
 
 
 def _auth_safe_next(value):
+    """登录 next 只允许站内单斜杠路径；拒绝 C0/DEL 控制符与编码绕过。
+
+    旧实现只挡 `\\n`，但 `/\\t/evil.example`、`/\\r/evil.example` 在浏览器/代理
+    剥离控制符后可能变成 `//evil.example`（跨站开放重定向）。控制符一律拒绝，
+    再用 `urlsplit` 复核 scheme/netloc 为空，异常回 "/"。
+    """
+    if not isinstance(value, str):
+        return "/"
     value = value or "/"
-    if not value.startswith("/") or value.startswith("//") or "\\" in value or "\n" in value:
+    if not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return "/"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return "/"
+    try:
+        parsed = _urlsplit(value)
+    except ValueError:
+        return "/"
+    if parsed.scheme or parsed.netloc:
         return "/"
     return value
+
+
+def _auth_const_eq(a, b):
+    """客户端凭据串的常数时间比较；非 str/编码失败一律不等。
+
+    `hmac.compare_digest(str, str)` 只接受 ASCII：客户端把非 ASCII 的 CSRF token /
+    launch token 送进来会抛 TypeError（表现为连接重置/500）。统一按 UTF-8 字节比较，
+    代理字符用 surrogateescape 还原字节，任何输入错误都只返回 False。
+    """
+    if not isinstance(a, str) or not isinstance(b, str):
+        return False
+    try:
+        return hmac.compare_digest(a.encode("utf-8", "surrogateescape"),
+                                   b.encode("utf-8", "surrogateescape"))
+    except (UnicodeEncodeError, TypeError):
+        return False
 
 
 def _login_flash_value(kind, wait=0):
@@ -10929,10 +11495,19 @@ def _page_csp(nonce):
 
 try:
     from .auth import _auth_audit
-    from .core import _TRASH_DIR, _FsError, _trash_remove_tree, _upload_root_of, _within_roots
+    from .core import (
+        _TRASH_DIR,
+        _FsError,
+        _temp_file,
+        _temp_unmark,
+        _trash_remove_tree,
+        _upload_root_of,
+        _within_roots,
+    )
 except ImportError:
     pass  # 合并模式：auth/core 先拼接，名字已在全局空间
 
+import errno
 import hashlib
 import json
 import os
@@ -10944,6 +11519,23 @@ _TRASH_MANIFEST = ".manifest.json"
 _TRASH_COUNT_TTL = 30   # trash 计数缓存 TTL（外部改动兜底）
 _TRASH_PAGE_DEFAULT = 500   # 不带 limit 时保持 Phase 1 的 500 条口径
 _TRASH_PAGE_MAX = 500       # 回收站每页上限
+
+
+class _TrashMovedError(_FsError):
+    """已完整复制进回收站、但删源失败。批次里已有副本，调用方不得回滚批次。"""
+
+
+def _trash_dir_guard(root):
+    """写侧回收站目录守卫（对齐读侧 `_trash_batches` 的软链语义）。
+
+    共享/网络根上若被预置 `.trash -> 根外`，`os.makedirs(..., exist_ok=True)` 会跟随
+    软链，把删除/覆盖上传的 rename 目标搬到允许根之外。存在但不是“真目录”一律 403，
+    绝不通过 makedirs 跟随。
+    """
+    trash = os.path.join(root, _TRASH_DIR)
+    if os.path.lexists(trash) and (os.path.islink(trash) or not os.path.isdir(trash)):
+        raise _FsError(403, "回收站目录异常，拒绝写入")
+    return trash
 
 
 def _trash_batches(root):
@@ -10976,29 +11568,125 @@ def _trash_manifest(batch):
 
 
 def _trash_manifest_write(batch, items):
+    """写批次清单：成功返回 True，失败返回 False（清理 `.tmp`，由调用方决定如何报告）。
+
+    写失败时必须把“文件已进批次、但清单缺失”的恢复性风险透传给调用方，
+    不能再像旧实现那样静默吞掉——否则删除/覆盖上传看似成功，回收站列表却看不到。
+    """
     tmp = os.path.join(batch, _TRASH_MANIFEST + ".tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump({"items": items}, fh, ensure_ascii=False)
         os.chmod(tmp, 0o600)
         os.replace(tmp, os.path.join(batch, _TRASH_MANIFEST))
+        return True
     except OSError:
         try:
             os.unlink(tmp)
         except OSError:
             pass
+        return False
+
+
+def _trash_copy_file(src, dest):
+    """跨设备回退用的文件复制（同目录临时名 + `os.replace`，不覆盖已有 dest）。"""
+    fd, tmp = _temp_file(os.path.dirname(dest), "trashcopy")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out, 1024 * 1024)
+        shutil.copystat(src, tmp)
+        os.replace(tmp, dest)
+        _temp_unmark(tmp)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        _temp_unmark(tmp)
+        raise
+
+
+def _trash_copy_tree(src, dst):
+    """跨设备回退用的目录复制：保留全部条目与软链，特殊文件明确 400。"""
+    os.makedirs(dst, exist_ok=True)
+    for entry in os.scandir(src):
+        target = os.path.join(dst, entry.name)
+        if entry.is_symlink():
+            os.symlink(os.readlink(entry.path), target)
+        elif entry.is_dir(follow_symlinks=False):
+            _trash_copy_tree(entry.path, target)
+        elif entry.is_file(follow_symlinks=False):
+            _trash_copy_file(entry.path, target)
+        else:
+            raise _FsError(400, "目录含特殊文件，暂不支持跨设备移入回收站")
+    try:
+        shutil.copystat(src, dst)
+    except OSError:
+        pass
+
+
+def _trash_move_into(src, dest, is_dir):
+    """把 src 移进回收站目标路径（不写 manifest）。
+
+    同设备走一次 `os.rename`；跨设备（`st_dev` 不同或 rename 抛 EXDEV）回退为
+    “复制到 dest → 成功后删源”，复制失败时源保持不动。复制已完成但删源失败的
+    情形抛 `_TrashMovedError`：批次内已有完整副本，调用方不得回滚批次。
+    """
+    parent = os.path.dirname(dest)
+    os.makedirs(parent, exist_ok=True)
+    if os.path.lexists(dest):
+        raise _FsError(409, "回收站已有同名条目")
+    try:
+        try:
+            # 能预判跨设备就直接走复制回退，避免 rename 的 EXDEV 之外再制造半成品。
+            same_device = os.stat(src).st_dev == os.stat(parent).st_dev
+        except OSError:
+            same_device = True      # 拿不到设备号：交给 rename 的 EXDEV 兜底
+        if same_device:
+            os.rename(src, dest)
+            return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    try:
+        if is_dir:
+            _trash_copy_tree(src, dest)
+        else:
+            _trash_copy_file(src, dest)
+    except BaseException as exc:
+        # 复制失败：源完整未动，清掉批次里的半成品（由外层 rmtree 批次兜底亦可）。
+        try:
+            if is_dir and os.path.isdir(dest) and not os.path.islink(dest):
+                _trash_remove_tree(dest)
+            elif os.path.lexists(dest):
+                os.unlink(dest)
+        except OSError:
+            pass
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            raise _FsError(507, "磁盘剩余空间不足")
+        raise
+    try:
+        if is_dir:
+            _trash_remove_tree(src)
+        else:
+            os.unlink(src)
+    except OSError as exc:
+        raise _TrashMovedError(
+            500, "已复制进回收站但删除源失败，请手工检查：%s" % exc)
 
 
 def _trash_move_path(st, src, is_dir, data_dir=None, event="fs_move_trash"):
-    """把 src 原子移进它所属根的 `.trash/<批次>/`，写 manifest 并审计。
+    """把 src 移进它所属根的 `.trash/<批次>/`，写 manifest 并审计。
 
     跨根移动的“源删除”走这里：与 `_fs_delete` 同一套批次/manifest 语义，
     故 `trash restore` 能把源恢复到原位置。批次内保留原相对层级。
+    写侧先过 `_trash_dir_guard`；rename 跨设备时回退复制；manifest 写失败
+    抛 500 但保留已移动的批次（文件仍在回收站，可手工恢复）。
     """
     root = _upload_root_of(src, st.get("roots_real") or [])
     if not root:
         raise _FsError(404, "路径不在允许根内")
-    trash = os.path.join(root, _TRASH_DIR)
+    trash = _trash_dir_guard(root)
     os.makedirs(trash, mode=0o700, exist_ok=True)
     batch = os.path.join(trash, time.strftime("%Y%m%d-%H%M%S")
                          + "-" + secrets.token_hex(3))
@@ -11007,13 +11695,16 @@ def _trash_move_path(st, src, is_dir, data_dir=None, event="fs_move_trash"):
     dest = os.path.join(batch, rel)
     moved = False
     try:
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        if os.path.lexists(dest):
-            raise _FsError(409, "回收站已有同名条目")
-        os.rename(src, dest)
+        try:
+            _trash_move_into(src, dest, is_dir)
+        except _TrashMovedError:
+            moved = True            # 副本已完整进批次，不动批次
+            raise
         moved = True
-        _trash_manifest_write(batch, [{"rel": rel, "name": os.path.basename(rel),
-                                       "dir": bool(is_dir)}])
+        if not _trash_manifest_write(batch, [{"rel": rel,
+                                              "name": os.path.basename(rel),
+                                              "dir": bool(is_dir)}]):
+            raise _FsError(500, "已移入回收站但清单写入失败，请用 trash list/手工恢复")
     except BaseException:
         if not moved:
             shutil.rmtree(batch, ignore_errors=True)
@@ -11226,8 +11917,8 @@ try:
     from .auth import _auth_audit
     from .core import (
         _PV_DATA_DIRNAME,
-        _TRASH_DIR,
         _UPLOAD_FREE_MARGIN,
+        _FsError,
         _is_protected,
         _temp_file,
         _temp_unmark,
@@ -11235,7 +11926,13 @@ try:
         _upload_root_of,
         _within_roots,
     )
-    from .trash import _trash_count_adjust, _trash_manifest_write
+    from .trash import (
+        _trash_count_adjust,
+        _trash_dir_guard,
+        _trash_manifest_write,
+        _trash_move_into,
+        _TrashMovedError,
+    )
 except ImportError:
     pass  # 合并模式：auth/core/trash 先拼接，名字已在全局空间
 
@@ -11259,7 +11956,12 @@ def _upload_rel_parts(raw):
     raw = raw.rstrip("/")
     if not raw:
         raise _UploadError(400, "路径不合法")
-    if len(raw.encode("utf-8")) > _SERVE_UPLOAD_MAX_PATH:
+    try:
+        raw_bytes = raw.encode("utf-8")
+    except UnicodeEncodeError:
+        # 孤立代理项无法 UTF-8 编码，不能裸抛 UnicodeEncodeError（500）。
+        raise _UploadError(400, "路径编码不合法")
+    if len(raw_bytes) > _SERVE_UPLOAD_MAX_PATH:
         raise _UploadError(400, "路径过长")
     parts = raw.split("/")
     if len(parts) > _SERVE_UPLOAD_MAX_DEPTH:
@@ -11271,7 +11973,11 @@ def _upload_rel_parts(raw):
             raise _UploadError(400, "不接收隐藏文件/目录")
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in part):
             raise _UploadError(400, "路径不合法")
-        if len(part.encode("utf-8")) > _UPLOAD_NAME_MAX:
+        try:
+            part_bytes = part.encode("utf-8")
+        except UnicodeEncodeError:
+            raise _UploadError(400, "文件名编码不合法")
+        if len(part_bytes) > _UPLOAD_NAME_MAX:
             raise _UploadError(400, "文件名过长")
     return parts
 
@@ -11294,6 +12000,83 @@ _FOLDER_UPLOAD_JSON_MAX = 4 * 1024 * 1024
 _UPLOAD_LOCK = threading.Lock()
 
 
+# ---- USB 容量配额 ----
+# USB 是匿名面，容量必须在**请求开始时原子预留**，否则并发上传/异步复制会各自
+# 读到旧的 `usb_used` 并把盘写超 `--size`。预留只记账，不碰磁盘；实际写入后由
+# USB 层刷新 `usb_used`。非 USB 状态（run/serve）全部 no-op。
+
+def _usb_quota_refresh(st):
+    """把 `upload.max_bytes` 更新为 cap-used-reserved（只对 USB 状态）。"""
+    if not st.get("usb"):
+        return
+    cap = int(st.get("usb_capacity") or 0)
+    used = int(st.get("usb_used") or 0)
+    reserved = int(st.get("usb_reserved") or 0)
+    upload = st.get("upload")
+    if isinstance(upload, dict):
+        upload["max_bytes"] = max(0, cap - used - reserved)
+
+
+def _usb_quota_reserve(st, n):
+    """在配额锁内预留 n 字节；不够返回 False。非 USB/无锁时 no-op。"""
+    if not st.get("usb"):
+        return True
+    n = max(0, int(n or 0))
+    lock = st.get("usb_quota_lock")
+    if lock is None:
+        return True
+    with lock:
+        cap = int(st.get("usb_capacity") or 0)
+        used = int(st.get("usb_used") or 0)
+        reserved = int(st.get("usb_reserved") or 0)
+        if cap <= 0 or used + reserved + n > cap:
+            return False
+        st["usb_reserved"] = reserved + n
+        _usb_quota_refresh(st)
+        return True
+
+
+def _usb_quota_release(st, n):
+    """释放预留；只动记账，不扫描磁盘（调用方随后刷新用量）。"""
+    if not st.get("usb"):
+        return
+    n = max(0, int(n or 0))
+    if not n:
+        return
+    lock = st.get("usb_quota_lock")
+    if lock is None:
+        st["usb_reserved"] = max(0, int(st.get("usb_reserved") or 0) - n)
+    else:
+        with lock:
+            st["usb_reserved"] = max(0, int(st.get("usb_reserved") or 0) - n)
+    _usb_quota_refresh(st)
+
+
+def _usb_quota_settle(st, n):
+    """写入完成/失败后结算预留：先在锁内重扫实际用量，再释放预留。
+
+    不能只 `release` 后等异步的 `_usb_after_write`——两者之间的窗口会让并发请求
+    读到旧的 `usb_used` 并再次超配额。非 USB no-op。
+    """
+    if not st.get("usb"):
+        return
+    n = max(0, int(n or 0))
+    lock = st.get("usb_quota_lock")
+    if lock is None:
+        st["usb_reserved"] = max(0, int(st.get("usb_reserved") or 0) - n)
+        _usb_quota_refresh(st)
+        return
+    with lock:
+        usage = st.get("usb_usage")
+        if callable(usage):
+            try:
+                st["usb_used"] = int(usage())
+            except OSError:
+                pass
+        st["usb_reserved"] = max(0, int(st.get("usb_reserved") or 0) - n)
+        _usb_quota_refresh(st)
+
+
 class _UploadError(Exception):
     """上传失败：带 HTTP 状态码与可直接展示给用户的中文消息。
 
@@ -11306,6 +12089,16 @@ class _UploadError(Exception):
         self.status = status
         self.message = message
         self.code = code
+
+
+class _UploadFsError(_UploadError, _FsError):
+    """同时满足“上传错误”与“文件操作错误”两种契约的异常。
+
+    `_trash_existing_for_upload` 内层 `_trash_dir_guard`/`_trash_move_into` 抛的是
+    `_FsError`（403/409/500/507），但上传路由只按 `_UploadError` 统一回 JSON
+    （routes_files.py 不在本批改动范围）。继承两者：HTTP 层仍按上传错误出 JSON，
+    直接调用方也可按 `_FsError` 捕获——不会变成未处理异常导致断连。
+    """
 
 
 def _upload_boundary(content_type):
@@ -11373,7 +12166,12 @@ def _upload_sanitize_name(raw):
         raise _UploadError(400, "文件名不合法")
     if name.startswith("."):
         raise _UploadError(400, "不允许上传隐藏文件（以 . 开头）")
-    if len(name.encode("utf-8")) > _UPLOAD_NAME_MAX:
+    try:
+        name_bytes = name.encode("utf-8")
+    except UnicodeEncodeError:
+        # 孤立代理项（JSON/multipart 里的 "\ud800"）按 400，不落成 500。
+        raise _UploadError(400, "文件名编码不合法")
+    if len(name_bytes) > _UPLOAD_NAME_MAX:
         raise _UploadError(400, "文件名过长")
     return name
 
@@ -11567,26 +12365,46 @@ def _upload_publish_rename(tmp, final):
 
 
 def _trash_existing_for_upload(st, src, data_dir=None):
-    """覆盖上传前把旧文件移进该根 `.trash/<批次>/`（同盘 rename，可恢复）。"""
+    """覆盖上传前把旧文件移进该根 `.trash/<批次>/`（同盘 rename，可恢复）。
+
+    建批次前先过写侧 ``_trash_dir_guard``（`.trash` 是软链/非目录 → 403，绝不
+    跟随到根外）；rename 抛 EXDEV 时回退为复制进批次后再删源；manifest 写失败时
+    **不回滚已移动的文件**（仍在批次里、可手工恢复），但明确报 500。
+    上传路由只统一处理 `_UploadError`，故这里把 `_FsError` 转成同状态码/同文案的
+    `_UploadError`，避免 403/500 变成未处理异常导致断连。
+    """
     root = _upload_root_of(src, st.get("roots_real") or [])
     if not root:
         raise _UploadError(404, "路径不在允许根内")
-    trash = os.path.join(root, _TRASH_DIR)
+    try:
+        trash = _trash_dir_guard(root)
+    except _FsError as exc:
+        raise _UploadFsError(exc.status, exc.message)
     os.makedirs(trash, mode=0o700, exist_ok=True)
     batch = os.path.join(trash, time.strftime("%Y%m%d-%H%M%S")
                          + "-" + secrets.token_hex(3))
     os.mkdir(batch, 0o700)
     rel = os.path.relpath(src, root)
     dest = os.path.join(batch, rel)
+    moved = False
     try:
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        if os.path.lexists(dest):
-            raise _UploadError(409, "回收站已有同名条目")
-        os.rename(src, dest)                 # 不在不同文件系统间移动（.trash 在根内）
-        _trash_manifest_write(batch, [{"rel": rel, "name": os.path.basename(rel),
-                                       "dir": False}])
+        try:
+            _trash_move_into(src, dest, False)
+        except _TrashMovedError:
+            moved = True            # 副本已在批次里，失败也不得回滚批次
+            raise
+        moved = True
+        if not _trash_manifest_write(batch, [{"rel": rel,
+                                              "name": os.path.basename(rel),
+                                              "dir": False}]):
+            raise _FsError(500, "已移入回收站但清单写入失败，请用 trash list/手工恢复")
+    except _FsError as exc:
+        if not moved:
+            shutil.rmtree(batch, ignore_errors=True)
+        raise _UploadFsError(exc.status, exc.message)
     except BaseException:
-        shutil.rmtree(batch, ignore_errors=True)
+        if not moved:
+            shutil.rmtree(batch, ignore_errors=True)
         raise
     _auth_audit(data_dir, "upload_overwrite_trash", root=root, rel=rel)
     _trash_count_adjust(st, 1)     # 覆盖上传新增一个 trash 条目
@@ -11611,6 +12429,10 @@ def _recv_upload_budget(remaining, free, margin=None):
 
 def _upload_target_dir(st, dir_id):
     """把服务端 dir_id 解析成可写目标目录；只读根/`.peek`/根外一律拒绝。"""
+    # 非字符串 id（list/dict 等）作为 dict key 会 TypeError unhashable；先规整成
+    # 空串，落到下面现有的 400「目标目录无效」，而不是 500。
+    if not isinstance(dir_id, str):
+        dir_id = ""
     dirpath = (st.get("dir_paths") or {}).get(dir_id)
     if not dirpath or not os.path.isdir(dirpath):
         raise _UploadError(400, "目标目录无效")
@@ -11791,6 +12613,9 @@ try:
         _PV_DATA_DIRNAME,
         _TRASH_DIR,
         _UPLOAD_FREE_MARGIN,
+        _USB_MARKER,
+        _bump_index_rev,
+        _contains_protected_path,
         _FsCanceled,
         _FsError,
         _is_protected,
@@ -11807,16 +12632,25 @@ try:
         _trash_cleanup_batch,
         _trash_count,
         _trash_count_invalidate,
+        _trash_dir_guard,
         _trash_manifest,
         _trash_manifest_write,
+        _trash_move_into,
         _trash_move_path,
         _trash_scan,
     )
-    from .upload import _upload_publish, _upload_sanitize_name, _UploadError
+    from .upload import (
+        _upload_publish,
+        _upload_sanitize_name,
+        _UploadError,
+        _usb_quota_reserve,
+        _usb_quota_settle,
+    )
 except ImportError:
     pass  # 合并模式：auth/core/trash/upload 先拼接，名字已在全局空间
 
 import errno
+import math
 import os
 import re
 import secrets
@@ -11842,7 +12676,10 @@ def _fs_dir_path(st, dir_id):
     path = (st.get("dir_paths") or {}).get(str(dir_id or ""))
     if not path or not os.path.isdir(path):
         raise _FsError(400, "目标目录无效")
-    path = os.path.realpath(path)
+    real = os.path.realpath(path)
+    if real != os.path.normpath(os.path.abspath(path)):
+        raise _FsError(404, "目标目录不可用")
+    path = real
     if not _within_roots(path, st.get("roots_real") or []):
         raise _FsError(404, "目标目录不可用")
     if _is_protected(st, path):
@@ -11862,11 +12699,17 @@ def _fs_write_guard(st, path):
     放在只读根之后判断，保证真正的只读根仍报「该目录是只读的」。
     """
     real = os.path.realpath(path)
+    # 祖先目录被换成软链时，后续写操作也不能跟着走到别的目录。
+    if real != os.path.normpath(os.path.abspath(path)):
+        raise _FsError(403, "路径含软链接，拒绝操作")
     if not _within_roots(real, st.get("roots_real") or []):
         raise _FsError(404, "路径不在允许根内")
     root = _upload_root_of(real, st.get("roots_real") or [])
     if (st.get("root_read_only") or {}).get(root):
         raise _FsError(403, "该目录是只读的")
+    # USB 自动寻盘标记是保留只读名；匿名面不可删/改名/移动/编辑。
+    if st.get("usb") and os.path.basename(real) == _USB_MARKER:
+        raise _FsError(403, "U 盘标记文件是保留命名空间，只读")
     if _is_protected(st, real):
         raise _FsError(403, "服务自身目录是保留命名空间，只读")
     if _PV_DATA_DIRNAME in os.path.relpath(real, root).split(os.sep):
@@ -11885,24 +12728,38 @@ def _fs_sources(st, files, dirs):
     out, seen = [], set()
     roots = st.get("roots_real") or []
     for key in files:
+        # 非字符串 key（list/dict 等）作为 dict key 会 TypeError unhashable；
+        # 页面参数异常按 400 处理，别落成 500。
+        if not isinstance(key, str):
+            raise _FsError(400, "文件参数无效")
         path = (st.get("files") or {}).get(key)
         if not path:
             raise _FsError(400, "文件不存在或已失效")
         real = os.path.realpath(path)
         if (os.path.islink(path) or not os.path.isfile(real)
-                or not _within_roots(real, roots)):
+                or real != os.path.normpath(os.path.abspath(path))
+                or not _within_roots(real, roots)
+                or _is_protected(st, real)):
             raise _FsError(400, "文件不可操作")
+        if st.get("usb") and os.path.basename(real) == _USB_MARKER:
+            raise _FsError(403, "U 盘标记文件是保留命名空间，只读")
         if real not in seen:
             seen.add(real)
             out.append((real, False))
     for did in dirs:
+        # 原因同上；目录 id 只能是字符串。
+        if not isinstance(did, str):
+            raise _FsError(400, "目录参数无效")
         path = (st.get("dir_paths") or {}).get(did)
         if not path or not os.path.isdir(path):
             raise _FsError(400, "目录不存在或已失效")
         real = os.path.realpath(path)
-        if (os.path.islink(path) or not _within_roots(real, roots)
+        if (os.path.islink(path) or real != os.path.normpath(os.path.abspath(path))
+                or not _within_roots(real, roots)
                 or _fs_is_root(st, real)):
             raise _FsError(400, "目录不可操作")
+        if _contains_protected_path(st, real):
+            raise _FsError(403, "目录包含服务保留目录，不能操作")
         if real not in seen:
             seen.add(real)
             out.append((real, True))
@@ -11931,6 +12788,8 @@ def _fs_publish_noreplace(src, final, is_dir):
 
     文件用 `os.link` + unlink（同目录/同盘），不支持硬链接时回退 O_EXCL 占位 +
     `os.replace`；目录先用 `mkdir` 占位再 `rename`（覆盖的是我们刚建的空目录）。
+    link/rename 抛 EXDEV（跨设备，如 `.trash`/目标目录是另一个挂载点）时
+    回退为“复制到 final → 成功后删源”，不再把 EXDEV 裸抛成 500。
     """
     if is_dir:
         try:
@@ -11939,18 +12798,22 @@ def _fs_publish_noreplace(src, final, is_dir):
             raise _FsError(409, "同名文件已存在")
         try:
             os.rename(src, final)
-        except BaseException:
+        except BaseException as exc:
             try:
                 os.rmdir(final)
             except OSError:
                 pass
+            if isinstance(exc, OSError) and exc.errno == errno.EXDEV:
+                return _fs_publish_copy_fallback(src, final, True)
             raise
         return
     try:
         os.link(src, final)
     except FileExistsError:
         raise _FsError(409, "同名文件已存在")
-    except OSError:
+    except OSError as exc:
+        if exc.errno == errno.EXDEV:
+            return _fs_publish_copy_fallback(src, final, False)
         # 网络盘/不支持硬链接：O_EXCL 占位 + rename，竞态窗口与上传回退一致。
         try:
             fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -11959,11 +12822,13 @@ def _fs_publish_noreplace(src, final, is_dir):
         os.close(fd)
         try:
             os.replace(src, final)
-        except BaseException:
+        except BaseException as exc:
             try:
                 os.unlink(final)
             except OSError:
                 pass
+            if isinstance(exc, OSError) and exc.errno == errno.EXDEV:
+                return _fs_publish_copy_fallback(src, final, False)
             raise
         return
     try:
@@ -12066,46 +12931,82 @@ def _fs_move_tree_scan(path):
 
     与 `_fs_tree_size` 的差别：移动是整棵目录搬迁，隐藏项也必须计入；
     软链/特殊文件不能像复制那样静默跳过（否则等于丢数据），由调用方整项拒绝。
+    扫描中的 OSError（无权限/目录刚被删）降级——把该子项当作不可读、
+    blocked 保持 False 并继续；逐项失败留给真正的复制/挂名阶段报错，计划阶段
+    不再整请求 500。
     """
     total, count, blocked = 0, 0, False
-    for entry in os.scandir(path):
-        if entry.is_symlink():
-            blocked = True
-            continue
-        if entry.is_dir(follow_symlinks=False):
-            sub, sub_count, sub_blocked = _fs_move_tree_scan(entry.path)
-            total += sub
-            count += sub_count
-            blocked = blocked or sub_blocked
-        elif entry.is_file(follow_symlinks=False):
-            count += 1
-            try:
-                total += entry.stat(follow_symlinks=False).st_size
-            except OSError:
-                pass
-        else:
-            blocked = True
+    try:
+        entries = os.scandir(path)
+    except OSError:
+        return total, count, blocked
+    try:
+        for entry in entries:
+            if entry.is_symlink():
+                blocked = True
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    sub, sub_count, sub_blocked = _fs_move_tree_scan(entry.path)
+                except OSError:
+                    continue
+                total += sub
+                count += sub_count
+                blocked = blocked or sub_blocked
+            elif entry.is_file(follow_symlinks=False):
+                count += 1
+                try:
+                    total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
+            else:
+                blocked = True
+    except OSError:
+        pass    # 遍历中目录消失等，按“不计大小”降级
+    finally:
+        try:
+            entries.close()
+        except OSError:
+            pass
     return total, count, blocked
 
 
 def _fs_tree_stats(path, show_hidden=False):
-    """复制目录的进度总量：返回 (总字节数, 文件数)，跳过隐藏/软链/`.trash`。"""
+    """复制目录的进度总量：返回 (总字节数, 文件数)，跳过隐藏/软链/`.trash`。
+
+    扫描 OSError 降级为“不计大小”，避免 `_fs_transfer_plan` 因不可读子目录 500。
+    """
     total, count = 0, 0
-    for entry in os.scandir(path):
-        if entry.is_symlink() or entry.name == _TRASH_DIR:
-            continue
-        if entry.name.startswith(".") and not show_hidden:
-            continue
-        if entry.is_dir(follow_symlinks=False):
-            sub, sub_count = _fs_tree_stats(entry.path, show_hidden)
-            total += sub
-            count += sub_count
-        elif entry.is_file(follow_symlinks=False):
-            count += 1
-            try:
-                total += entry.stat(follow_symlinks=False).st_size
-            except OSError:
-                pass
+    try:
+        entries = os.scandir(path)
+    except OSError:
+        return total, count
+    try:
+        for entry in entries:
+            if entry.is_symlink() or entry.name == _TRASH_DIR:
+                continue
+            if entry.name.startswith(".") and not show_hidden:
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    sub, sub_count = _fs_tree_stats(entry.path, show_hidden)
+                except OSError:
+                    continue
+                total += sub
+                count += sub_count
+            elif entry.is_file(follow_symlinks=False):
+                count += 1
+                try:
+                    total += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    finally:
+        try:
+            entries.close()
+        except OSError:
+            pass
     return total, count
 
 
@@ -12122,6 +13023,61 @@ def _fs_move_tree_copy(src, dst, should_stop=None, progress=None):
             _fs_copy_file(entry.path, target, should_stop, progress)
         else:
             raise _FsError(400, "目录含特殊文件，暂不支持跨根移动")
+
+
+def _fs_publish_copy_fallback(src, final, is_dir):
+    """`_fs_publish_noreplace` 的 EXDEV 回退——复制到 final 成功后再删源。
+
+    失败时保留源并清理半成品；复制成功但删源失败时源与副本都在，抛
+    `_FsError(500, ...)` 明确提示手工清理（绝不静默丢数据）。
+    """
+    if is_dir:
+        try:
+            os.mkdir(final, 0o700)
+        except FileExistsError:
+            raise _FsError(409, "同名文件已存在")
+        try:
+            _fs_move_tree_copy(src, final)
+            try:
+                shutil.copystat(src, final)
+            except OSError:
+                pass
+        except BaseException as exc:
+            try:
+                _trash_remove_tree(final)
+            except OSError:
+                pass
+            if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+                raise _FsError(507, "磁盘剩余空间不足")
+            raise
+        try:
+            _trash_remove_tree(src)
+        except OSError as exc:
+            raise _FsError(500, "已复制到目标但删除源失败，请手工检查：%s" % exc)
+        return
+    try:
+        fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        raise _FsError(409, "同名文件已存在")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out, 1024 * 1024)
+        try:
+            shutil.copystat(src, final)
+        except OSError:
+            pass
+    except BaseException as exc:
+        try:
+            os.unlink(final)
+        except OSError:
+            pass
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            raise _FsError(507, "磁盘剩余空间不足")
+        raise
+    try:
+        os.unlink(src)
+    except OSError as exc:
+        raise _FsError(500, "已复制到目标但删除源失败，请手工检查：%s" % exc)
 
 
 def _fs_copy(st, files, dirs, to_dir_id, should_stop=None, tracker=None):
@@ -12165,6 +13121,8 @@ def _fs_copy(st, files, dirs, to_dir_id, should_stop=None, tracker=None):
             errors.append({"name": name, "status": exc.status, "error": exc.message})
         except OSError as exc:
             errors.append({"name": name, "status": 500, "error": str(exc)})
+    if done:
+        _bump_index_rev(st)          # 复制出的条目对其他客户端可见
     return done, errors
 
 
@@ -12182,11 +13140,13 @@ def _fs_move_file_same_device(st, src, final, data_dir=None, tracker=None):
     硬链接保留“源进 trash / 可 restore”的语义，trash 与目标指向同一 inode。
     文件系统不支持硬链接（EXDEV/EPERM/EMLINK/EOPNOTSUPP）时返回 False，
     调用方回退到复制+trash。
+    建批次前先过 `_trash_dir_guard`；trash 目录跨设备则直接回退；
+    manifest 写失败时源尚未移动，清理硬链接/批次并报 500（不静默当成功）。
     """
     root = _upload_root_of(src, st.get("roots_real") or [])
     if not root:
         raise _FsError(404, "路径不在允许根内")
-    trash = os.path.join(root, _TRASH_DIR)
+    trash = _trash_dir_guard(root)
     os.makedirs(trash, mode=0o700, exist_ok=True)
     batch = os.path.join(trash, time.strftime("%Y%m%d-%H%M%S")
                          + "-" + secrets.token_hex(3))
@@ -12199,6 +13159,8 @@ def _fs_move_file_same_device(st, src, final, data_dir=None, tracker=None):
         if os.path.lexists(dest):
             raise _FsError(409, "回收站已有同名条目")
         try:
+            if os.stat(src).st_dev != os.stat(os.path.dirname(dest)).st_dev:
+                raise OSError(errno.EXDEV, "跨设备")
             os.link(src, dest)
             linked = True
         except OSError as exc:
@@ -12208,8 +13170,16 @@ def _fs_move_file_same_device(st, src, final, data_dir=None, tracker=None):
                 raise
             shutil.rmtree(batch, ignore_errors=True)
             return False
-        _trash_manifest_write(batch, [{"rel": rel, "name": os.path.basename(rel),
-                                       "dir": False}])
+        if not _trash_manifest_write(batch, [{"rel": rel,
+                                              "name": os.path.basename(rel),
+                                              "dir": False}]):
+            # 源仍在原位（只有硬链接），清掉批次并如实报错，让调用方按失败处理。
+            try:
+                os.unlink(dest)
+            except OSError:
+                pass
+            shutil.rmtree(batch, ignore_errors=True)
+            raise _FsError(500, "回收站清单写入失败，源文件未移动")
         try:
             _fs_publish_noreplace(src, final, False)
         except BaseException:
@@ -12324,6 +13294,8 @@ def _fs_move(st, files, dirs, to_dir_id, data_dir=None, should_stop=None, tracke
             errors.append({"name": name, "status": exc.status, "error": exc.message})
         except OSError as exc:
             errors.append({"name": name, "status": 500, "error": str(exc)})
+    if done:
+        _bump_index_rev(st)          # 移动后源/目标都变了
     return done, errors
 
 
@@ -12342,20 +13314,28 @@ def _fs_transfer_plan(st, files, dirs, to_dir_id, copy=False):
     for src, is_dir in sources:
         # 不在计划阶段抛逐项错误（只读/软链/同名）：保持既有“逐项失败、200 + errors”
         # 语义；这些仍由 _fs_move/_fs_copy 在同步或 job 内逐项处理。
-        if is_dir:
-            if copy:
-                need, files_n = _fs_tree_stats(src, show_hidden)
-            else:
-                scan = _fs_move_tree_scan(src)
-                need, files_n = scan[0], scan[1]
-            count += files_n
-        else:
-            need = os.path.getsize(src)
-            count += 1
-        total += need
-        same = _fs_same_device(src, target)
         src_root = _upload_root_of(src, roots)
         dst_root = _upload_root_of(target, roots)
+        # 同根目录移动就是一次 rename（瞬时），不必全树扫描；同时避免不可读
+        # 子目录把计划阶段变成 500。
+        if is_dir and not copy and src_root == dst_root:
+            continue
+        try:
+            if is_dir:
+                if copy:
+                    need, files_n = _fs_tree_stats(src, show_hidden)
+                else:
+                    scan = _fs_move_tree_scan(src)
+                    need, files_n = scan[0], scan[1]
+            else:
+                need = os.path.getsize(src)
+                files_n = 1
+        except OSError:
+            # 扫描/stat 失败降级为“不计大小”，逐项错误留给落盘阶段。
+            need, files_n = 0, 0
+        total += need
+        count += files_n
+        same = _fs_same_device(src, target)
         if not copy and src_root == dst_root:
             continue                    # 同根 rename 是瞬时的，不必 job
         if is_dir:
@@ -12394,6 +13374,10 @@ def _fs_job_public(job):
         started = job.get("started")
         finished = job.get("finished")
         t0 = job.get("_t0") or time.monotonic()
+    # 终态与 phase 分两步赋值，轮询可能读到 state=done 而 phase 仍是
+    # finalizing（全量用例偶发断言失败）；终态一律对外报 phase=done。
+    if state in ("done", "error", "canceled"):
+        phase = "done"
     pct = 100 if state == "done" else (
         min(100, int(done * 100 / total)) if total > 0 else 0)
     eta = None
@@ -12456,11 +13440,24 @@ def _fs_job_run(job, st, kind, files, dirs, to_dir_id, data_dir):
         job["state"] = "error"
         job["error"] = str(exc) or exc.__class__.__name__
     finally:
+        # job 终态释放配额并刷新用量/索引；USB handler 在启动阶段的
+        # `_usb_after_write` 看不到 job 完成后的实际占用，必须在这里补一次。
+        reserved = int(job.get("usb_reserved") or 0)
+        if reserved:
+            _usb_quota_settle(st, reserved)
+            job["usb_reserved"] = 0
+        refresh = st.get("usb_after_write")
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:
+                pass
         job["phase"] = "done"
         job["finished"] = time.time()
 
 
-def _fs_job_start(st, kind, files, dirs, to_dir_id, plan, data_dir=None):
+def _fs_job_start(st, kind, files, dirs, to_dir_id, plan, data_dir=None,
+                  usb_reserved=0):
     """创建并启动一个后台 move/copy job；同一时间只允许一个。"""
     with _FS_JOBS_LOCK:
         _fs_job_purge_locked()
@@ -12472,7 +13469,8 @@ def _fs_job_start(st, kind, files, dirs, to_dir_id, plan, data_dir=None):
                "n": int(plan.get("n") or 0), "total": int(plan.get("total") or 0),
                "done": 0, "current": "", "error": None, "result": None,
                "started": time.time(), "finished": None,
-               "_t0": time.monotonic(), "cancel": threading.Event()}
+               "_t0": time.monotonic(), "cancel": threading.Event(),
+               "usb_reserved": int(usb_reserved or 0)}
         _FS_JOBS[job_id] = job
     threading.Thread(target=_fs_job_run,
                      args=(job, st, kind, files, dirs, to_dir_id, data_dir),
@@ -12488,6 +13486,7 @@ def _fs_rename(st, key, dir_id, name):
     if final == src:
         return src
     _fs_publish_noreplace(src, final, is_dir)
+    _bump_index_rev(st)              # 改名后旧快照失效
     return final
 
 
@@ -12496,6 +13495,7 @@ def _fs_mkdir(st, dir_id, name):
     _fs_write_guard(st, target)
     final = _fs_target(target, name)
     os.mkdir(final, 0o755)
+    _bump_index_rev(st)              # 新目录进索引/树
     return final
 
 
@@ -12505,6 +13505,7 @@ def _fs_newfile(st, dir_id, name):
     final = _fs_target(target, name)
     fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     os.close(fd)
+    _bump_index_rev(st)              # 新空文件进索引
     return final
 
 
@@ -12524,6 +13525,10 @@ def _fs_edit(st, key, content, mt):
     try:
         mt = float(mt)
     except (TypeError, ValueError):
+        raise _FsError(400, "缺少文件 mtime")
+    # NaN/Infinity 能通过 float()，却会让下面的 `abs(cur_mt - mt) > 0.001`
+    # 恒为 False，从而绕过冲突检测——与分享编辑  同口径直接 400。
+    if not math.isfinite(mt):
         raise _FsError(400, "缺少文件 mtime")
     path = (st.get("files") or {}).get(key)
     if not path:
@@ -12560,23 +13565,42 @@ def _fs_edit(st, key, content, mt):
     text = content.replace("\r\n", "\n")
     if "\r\n" in original:                    # 保留原行尾风格，避免整文件 diff
         text = text.replace("\n", "\r\n")
-    data = text.encode("utf-8-sig" if bom else "utf-8")
+    try:
+        data = text.encode("utf-8-sig" if bom else "utf-8")
+    except UnicodeEncodeError:
+        # 孤立代理项（如 JSON 里的 "\ud800"）无法 UTF-8 编码，按 400 处理，
+        # 不要让 UnicodeEncodeError 裸抛成 500。
+        raise _FsError(400, "内容含无法按 UTF-8 编码的字符")
     if len(data) > _EDIT_MAX_BYTES:
         raise _FsError(413, "文件超过编辑上限（2 MiB）")
-    fd, tmp = _temp_file(os.path.dirname(real), "write")
+    usb_reserved = 0
+    if st.get("usb"):
+        growth = max(0, len(data) - len(raw))
+        if growth and not _usb_quota_reserve(st, growth):
+            raise _FsError(413, "U 盘容量不足")
+        usb_reserved = growth
     try:
-        with os.fdopen(fd, "wb") as out:
-            out.write(data)
-        os.chmod(tmp, mode)
-        os.replace(tmp, real)                 # 覆盖同一文件；临时文件已在同目录
-        _temp_unmark(tmp)
-    except BaseException:
+        fd, tmp = _temp_file(os.path.dirname(real), "write")
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        _temp_unmark(tmp)
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            os.chmod(tmp, mode)
+            os.replace(tmp, real)             # 覆盖同一文件；临时文件已在同目录
+            _temp_unmark(tmp)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            _temp_unmark(tmp)
+            raise
+    except BaseException:
+        if st.get("usb"):
+            _usb_quota_settle(st, usb_reserved)
         raise
+    if st.get("usb"):
+        _usb_quota_settle(st, usb_reserved)
+    _bump_index_rev(st)                  # 编辑改变 size/mtime，需其他客户端重取
     return {"success": True, "s": len(data), "mt": os.path.getmtime(real), "_path": real}
 
 
@@ -12589,12 +13613,19 @@ def _fs_delete(st, files, dirs, data_dir=None):
         by_root.setdefault(root, []).append((src, is_dir))
     done, errors = 0, []
     for root, group in by_root.items():
-        trash = os.path.join(root, _TRASH_DIR)
         try:
+            # 先做写侧 `.trash` 守卫（软链/非目录 403），再建批次；跨设备
+            # rename 由 `_trash_move_into` 回退为复制+删源。
+            trash = _trash_dir_guard(root)
             os.makedirs(trash, mode=0o700, exist_ok=True)
             batch = os.path.join(trash, time.strftime("%Y%m%d-%H%M%S")
                                  + "-" + secrets.token_hex(3))
             os.mkdir(batch, 0o700)
+        except _FsError as exc:
+            for src, _is_dir in group:
+                errors.append({"name": os.path.basename(src), "status": exc.status,
+                               "error": exc.message})
+            continue
         except OSError as exc:
             for src, _is_dir in group:
                 errors.append({"name": os.path.basename(src), "status": 500,
@@ -12605,10 +13636,7 @@ def _fs_delete(st, files, dirs, data_dir=None):
             rel = os.path.relpath(src, root)
             dest = os.path.join(batch, rel)
             try:
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                if os.path.lexists(dest):
-                    raise _FsError(409, "回收站已有同名条目")
-                os.rename(src, dest)
+                _trash_move_into(src, dest, is_dir)
                 manifest.append({"rel": rel, "name": os.path.basename(rel),
                                  "dir": bool(is_dir)})
                 done += 1
@@ -12618,12 +13646,21 @@ def _fs_delete(st, files, dirs, data_dir=None):
             except OSError as exc:
                 errors.append({"name": rel, "status": 500, "error": str(exc)})
         if manifest:
-            _trash_manifest_write(batch, manifest)
+            if not _trash_manifest_write(batch, manifest):
+                # 文件已在批次里（可手工恢复），不能回滚删数据，但必须把
+                # 恢复性风险逐项透传给调用方，而不是“删除成功”静默收场。
+                for rec in manifest:
+                    errors.append({
+                        "name": rec["rel"], "status": 500,
+                        "error": "已移入回收站但清单写入失败，请用 trash list/手工恢复",
+                    })
         else:
             try:
                 os.rmdir(batch)
             except OSError:
                 pass
+    if done:
+        _bump_index_rev(st)          # 删除后索引/回收站计数变化
     return done, errors
 
 
@@ -12656,6 +13693,8 @@ def _fs_restore(st, ids, data_dir=None):
             errors.append({"name": rel, "status": exc.status, "error": exc.message})
         except OSError as exc:
             errors.append({"name": rel, "status": 500, "error": str(exc)})
+    if done:
+        _bump_index_rev(st)          # 恢复后文件重新进索引
     return done, errors
 
 
@@ -13389,11 +14428,13 @@ def _config_plugins_dir(cfg, data_dir, base_dir):
     path = os.path.expanduser(raw.strip())
     if not os.path.isabs(path):
         path = os.path.join(base_dir, path)
-    path = os.path.realpath(os.path.abspath(path))
+    path = os.path.abspath(path)
+    # 必须在 realpath 之前判断，否则 islink 永远为 False。
+    if os.path.islink(path):
+        raise ValueError("plugins.dir 不能是符号链接")
+    path = os.path.realpath(path)
     if path == os.path.sep:
         raise ValueError("plugins.dir 不能是 /")
-    if os.path.lexists(path) and os.path.islink(path):
-        raise ValueError("plugins.dir 不能是符号链接")
     if os.path.exists(path) and not os.path.isdir(path):
         raise ValueError("plugins.dir 必须是目录")
     return path, source
@@ -14524,7 +15565,12 @@ def _share_resolve(st, item):
         if os.path.islink(path):
             return None
         real = os.path.realpath(path)
+        # 祖先目录被换成软链时，真实路径会离开存储的 rel；拒绝。
+        if real != os.path.normpath(os.path.abspath(path)):
+            return None
         if not _within_roots(real, st.get("roots_real") or []):
+            return None
+        if _is_protected(st, real):
             return None
         if not os.path.isfile(real):
             return None
@@ -14570,6 +15616,8 @@ def _share_receive_target(st, share):
         if os.path.islink(path):
             return None
         real = os.path.realpath(path)
+        if real != os.path.normpath(os.path.abspath(path)):
+            return None
         if not _within_roots(real, roots) or not os.path.isdir(real):
             return None
     except OSError:
@@ -15000,6 +16048,7 @@ try:
         _VIDEO_EXTS,
         _display_path,
         _index_type,
+        _is_protected,
         _raw_parts,
         _within_roots,
     )
@@ -15110,15 +16159,38 @@ def _hosting_resolve(st, entry):
     path = os.path.join(root, rel) if rel else root
     try:
         real = os.path.realpath(path)
+        if real != os.path.normpath(os.path.abspath(path)):
+            return None
         if os.path.commonpath([root, real]) != root:
             return None
     except (OSError, ValueError):
         return None
     if os.path.islink(path):
         return None
+    # 配置变更后旧 file token 也不能读到后来成为保留目录的文件。
+    if _is_protected(st, real):
+        return None
     if entry.get("kind") == "dir":
         return real if os.path.isdir(real) else None
     return real if os.path.isfile(real) else None
+
+
+def _hosting_under_protected(path, protected_paths):
+    """realpath 后判断路径是否落在某个保留命名空间目录之下。
+
+    `protected_paths` 是 `_service_state` 产出的 realpath 列表；无法 realpath 的条目
+    保守视为受保护（跳过比泄露安全）。
+    """
+    if not protected_paths:
+        return False
+    try:
+        real = os.path.realpath(path)
+    except (OSError, ValueError):
+        return True
+    for protected in protected_paths:
+        if protected and (real == protected or real.startswith(protected + os.sep)):
+            return True
+    return False
 
 
 def _hosting_folder_file(st, entry, rel):
@@ -15136,13 +16208,25 @@ def _hosting_folder_file(st, entry, rel):
             return None
     except (OSError, ValueError):
         return None
+    # folder 已是 realpath、clean 不含 `.`/`..`，因此拼接路径已是规范形式；
+    # realpath 必须严格相等，否则说明中间某段是软链（会穿透到文件夹外的隐藏目录）。
+    if real != path:
+        return None
     if os.path.islink(path) or not os.path.isfile(real):
+        return None
+    # 保留命名空间（数据/配置/插件目录）即使发布祖先文件夹也不可读取。
+    if _is_protected(st, real):
         return None
     return real
 
 
-def _hosting_scan(dir_path):
-    """文件夹公开列表：递归平铺、跳过隐藏/软链/`.trash`/`.peek`；有上限。"""
+def _hosting_scan(dir_path, protected_paths=()):
+    """文件夹公开列表：递归平铺、跳过隐藏/软链/`.trash`/`.peek`；有上限。
+
+    `protected_paths`（realpath 列表）是服务自身数据/配置/插件目录；位于其下的
+    文件不进列表，命中的目录也直接从 `dirs[:]` 剔除、不再下降。
+    """
+    protected = [p for p in (protected_paths or ()) if p]
     items = []
     truncated = False
     for root, dirs, files in os.walk(dir_path, followlinks=False):
@@ -15151,13 +16235,16 @@ def _hosting_scan(dir_path):
         dirs[:] = sorted(
             d for d in dirs
             if not d.startswith(".") and d not in (".trash", ".peek")
-            and not os.path.islink(os.path.join(root, d)))
+            and not os.path.islink(os.path.join(root, d))
+            and not _hosting_under_protected(os.path.join(root, d), protected))
         if depth >= _HOSTING_MAX_DEPTH:
             dirs[:] = []
         for name in sorted(files):
             if name.startswith(".") or name in (".trash", ".peek"):
                 continue
             path = os.path.join(root, name)
+            if _hosting_under_protected(path, protected):
+                continue
             if os.path.islink(path) or not os.path.isfile(path):
                 continue
             try:
@@ -15248,6 +16335,10 @@ def _hosting_wanted(st, kind, path, cap_mode):
         real = os.path.realpath(path)
     except OSError:
         raise _HostingError(404, "文件或目录不存在")
+    # 服务自身数据/配置/插件目录是保留命名空间，不能发布；
+    # 祖先目录可以发布，但其下的受保护项会在列表/扫描时被过滤。
+    if _is_protected(st, real):
+        raise _HostingError(403, "服务自身目录不能发布")
     if kind == "file":
         if os.path.islink(path) or not os.path.isfile(real):
             raise _HostingError(404, "文件不存在或已移出允许根")
@@ -15271,7 +16362,9 @@ def _hosting_wanted(st, kind, path, cap_mode):
         if clean is None:
             raise _HostingError(403, "隐藏目录不能发布")
         name = _display_path(st, real) or os.path.basename(real) or "root"
-        items, _truncated = _hosting_scan(real)
+        # 目录大小扫描同样过滤保留命名空间（祖先目录发布时不能把它算进列表）。
+        items, _truncated = _hosting_scan(
+            real, protected_paths=st.get("protected_paths") or ())
         size = sum(int(it[2]) for it in items)
         return ("dir", _share_root_hash(root), clean, name, size,
                 _hosting_cap_for(size, cap_mode))
@@ -15523,7 +16616,7 @@ def _hosting_is_local(base):
 # （accent）与 core（目录/配额）。
 
 try:
-    from .auth import _csp_nonce
+    from .auth import _auth_const_eq, _csp_nonce
     from .config import (
         _PEEK_VERSION,
     )
@@ -15558,6 +16651,13 @@ _PLUGIN_KEY_MAX = 512
 _PLUGIN_BLOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _PLUGIN_BLOB_DIRNAME = "blobs"
 _PLUGIN_BLOB_GC_AGE = 600
+#  / GC 节流。0 blob / 全部仍在宽限期的快速路径每次都走（只读 COUNT/探针，
+# 不解析 kv）；只有"确实要全表扫引用"的昂贵路径才占 60s 窗口，且仅当库文件已大到
+# 解析代价显著时才生效——小库全表解析是亚毫秒级，节流只会无谓推迟回收时序。
+_PLUGIN_BLOB_GC_MIN_INTERVAL = 60.0
+_PLUGIN_BLOB_GC_THROTTLE_DB_BYTES = 2 * 1024 * 1024
+_PLUGIN_BLOB_GC_LAST = {}
+_PLUGIN_BLOB_GC_LOCK = threading.Lock()
 _PLUGIN_BLOB_TYPE_RE = re.compile(
     r"^[A-Za-z0-9!#$&^_.+-]{1,64}/[A-Za-z0-9!#$&^_.+-]{1,64}$")
 # A2.1b 分片/续传。会话元数据落 storage.sqlite3，块落 data/uploads/；未完成的
@@ -15683,11 +16783,13 @@ def _plugin_blob_type(raw):
 
 
 def _plugin_blob_refs(conn):
+    """当前 kv 里所有 blob 引用 id。
+
+    读失败时向上抛 `sqlite3.Error`，由 GC 回滚——绝不把"读不到"当成空引用集，
+    否则一次读错误会误删全部 blob。
+    """
     refs = set()
-    try:
-        rows = conn.execute("SELECT value FROM kv").fetchall()
-    except sqlite3.Error:
-        return refs
+    rows = conn.execute("SELECT value FROM kv").fetchall()
     for row in rows:
         try:
             value = json.loads(bytes(row["value"]).decode("utf-8"))
@@ -15708,32 +16810,92 @@ def _plugin_blob_refs(conn):
     return refs
 
 
+def _plugin_blob_gc_heavy(plugin):
+    """库文件是否已大到值得节流（解析代价与 kv 体积成正比）。"""
+    data_path = str(plugin.get("data_path") or "")
+    if not data_path:
+        return False
+    try:
+        return os.path.getsize(os.path.join(
+            data_path, "storage.sqlite3")) >= _PLUGIN_BLOB_GC_THROTTLE_DB_BYTES
+    except OSError:
+        return False
+
+
+def _plugin_blob_gc_due(plugin):
+    """为一次昂贵 GC 占节流窗口；返回 False 表示本次跳过。
+
+    key 用插件 `data_path`（跨请求稳定，`id` 兜底）；窗口按插件独立。
+    `_PLUGIN_BLOB_GC_MIN_INTERVAL <= 0` 关闭节流（排障/测试用）。
+    """
+    if _PLUGIN_BLOB_GC_MIN_INTERVAL <= 0:
+        return True
+    key = str(plugin.get("data_path") or plugin.get("id") or "")
+    if not key:
+        return True
+    heavy = _plugin_blob_gc_heavy(plugin)
+    now = time.monotonic()
+    with _PLUGIN_BLOB_GC_LOCK:
+        last = _PLUGIN_BLOB_GC_LAST.get(key)
+        if (heavy and last is not None
+                and now - last < _PLUGIN_BLOB_GC_MIN_INTERVAL):
+            return False
+        _PLUGIN_BLOB_GC_LAST[key] = now
+    return True
+
+
 def _plugin_blob_gc(conn, plugin):
-    """删掉不再被 kv 引用且超过宽限期的 blob；失败静默（下次再清）。"""
+    """删掉不再被 kv 引用且超过宽限期的 blob；失败静默（下次再清）。
+
+     /  的三层收口：
+    1. 0 blob 快路径：只读 `COUNT(*) FROM blobs` 就返回，不读 kv；再探一行"已过宽限期"
+       的 blob，没有就直接返回。避免每次 storage 写都全表 `SELECT value` + `json.loads`。
+    2. 昂贵路径按插件节流（60s，仅大库生效），最坏多留 60s 再回收，远小于宽限期。
+    3. 引用快照与删除同处 `BEGIN IMMEDIATE` 事务：`BEGIN` 先拿写锁，再读 refs——
+       任何先提交的 kv 写都会被看见，"快照之后、删除之前"不会删掉活引用。事务内先
+       unlink 再删行；unlink 失败（ENOENT 之外）保留该行下次再清，不留无行可追的孤儿文件。
+    """
     try:
         blob_dir = _plugin_blob_dir(plugin)
     except _PluginStorageError:
         return
     try:
-        refs = _plugin_blob_refs(conn)
-        now = time.time()
+        row = conn.execute("SELECT COUNT(*) AS n FROM blobs").fetchone()
+        if not row or int(row["n"]) <= 0:
+            return
+        row = conn.execute(
+            "SELECT 1 FROM blobs WHERE created_at < ? LIMIT 1",
+            (time.time() - _PLUGIN_BLOB_GC_AGE,)).fetchone()
+        if row is None:
+            return
+    except (sqlite3.Error, TypeError, ValueError):
+        return
+    if not _plugin_blob_gc_due(plugin):
+        return
+    try:
         conn.execute("BEGIN IMMEDIATE")
         try:
+            refs = _plugin_blob_refs(conn)
+            now = time.time()
             rows = conn.execute("SELECT id,created_at FROM blobs").fetchall()
             for row in rows:
                 bid = str(row["id"])
-                if bid in refs or now - float(row["created_at"]) < _PLUGIN_BLOB_GC_AGE:
+                if (bid in refs
+                        or now - float(row["created_at"]) < _PLUGIN_BLOB_GC_AGE):
                     continue
-                conn.execute("DELETE FROM blobs WHERE id=?", (bid,))
+                path = os.path.join(blob_dir, bid)
                 try:
-                    os.unlink(os.path.join(blob_dir, bid))
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass  # 文件已不在：直接删行（与旧行为一致，且不阻塞回收）
                 except OSError:
-                    pass
+                    continue  # 文件删不掉：保留行，下次 GC 再试（不产生孤儿文件）
+                conn.execute("DELETE FROM blobs WHERE id=?", (bid,))
             conn.commit()
         except BaseException:
             conn.rollback()
             raise
-    except (sqlite3.Error, OSError, ValueError):
+    except (sqlite3.Error, OSError, TypeError, ValueError):
         pass
 
 
@@ -16149,7 +17311,8 @@ def _plugin_path_verify(secret, plugin_id, token):
         return False
     msg = ("plugin-path\0%s\0%d" % (plugin_id, exp)).encode("utf-8")
     expected = hmac.new(secret, msg, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, sig_s)
+    # sig_s 来自 URL（可能非 ASCII），按字节比较，非 ASCII/非法输入只回 False。
+    return _auth_const_eq(expected, sig_s)
 
 
 def _plugin_401_page(accent=None):
@@ -16211,7 +17374,7 @@ def _plugin_path_csp(plugin, html=False, nonce=None):
 # HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
 
 try:
-    from .auth import _auth_connect, _csp_nonce, _page_csp
+    from .auth import _auth_connect, _auth_const_eq, _csp_nonce, _page_csp
     from .config import PEEK_HOST, PEEK_PORT, PEEK_TTL
     from .core import (
         _AUDIO_EXTS,
@@ -16221,8 +17384,11 @@ try:
         _PV_DATA_DIRNAME,
         _STATE_LOCK,
         _TRASH_DIR,
+        _USB_MARKER,
         _VIDEO_EXTS,
         _ZIP_TEXT_EXTS,
+        _BoundedThreadingHTTPServer,
+        _bump_index_rev,
         _cached_target_ok,
         _detect_lan_ip,
         _display_path,
@@ -16279,8 +17445,10 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import stat
+import sys
 import threading
 import time
 import zipfile
@@ -16309,6 +17477,26 @@ def _noscript_note(total):
 # 设 `httpd.timeout` 无效——`serve_forever` 明确忽略它（标准库文档）。只连不发的客户端
 # 最多占线程 60s；正常上传只要持续有数据就不受影响（`receive` 的 30s idle 另有覆盖）。
 _HTTP_TIMEOUT = 60
+
+# `handle_error` 的一行日志节流（同类异常 60s 内只打印一次）。刻意不复用
+# `auth._auth_stderr_allowed`：preview 不以 auth 为依赖方向（避免包模式新增环）。
+_PV_ERR_LAST = {}
+_PV_ERR_LOCK = threading.Lock()
+
+
+def _preview_stderr_allowed(key, window=60):
+    """同类异常在 window 秒内是否允许再打印一行（模块级 dict + 锁，参考 auth 同名助手）。"""
+    now = time.time()
+    with _PV_ERR_LOCK:
+        last = _PV_ERR_LAST.get(key)
+        if last is not None and now - last < window:
+            return False
+        _PV_ERR_LAST[key] = now
+        if len(_PV_ERR_LAST) > 256:
+            for old_key, ts in list(_PV_ERR_LAST.items()):
+                if now - ts > window * 4:
+                    _PV_ERR_LAST.pop(old_key, None)
+    return True
 
 
 # 版本号 `_PEEK_VERSION` 定义在 config.py（**单一来源**）：合并产物由先拼接的
@@ -16355,7 +17543,8 @@ def _raw_key(root_alias, relpath):
     - **多个服务根**下同 relpath 的文件各有一条互不遮蔽的键（初版用"取首个"会互相遮蔽）；
     - 单个根等价于现在的 `raw/<relpath>`，名字可读；
     - 别名带数字，不会与真实文件名（`a`/`b`）混淆。
-    无归属根（非目录入参的单文件）没有别名，直接退回裸 relpath（=basename）。
+    无归属根（非目录入参的单文件）没有别名，直接退回裸 relpath（=basename）；
+    多个这种文件同名时的键冲突由 `_raw_map_build` 按文件顺序唯一化。
     """
     if not root_alias:
         return relpath
@@ -16368,6 +17557,42 @@ def _raw_key_of(roots_real, abspath):
     return _raw_key(alias, rel)
 
 
+def _raw_map_build(roots_real, files, names):
+    """`serve` 的 `raw/` 查表：按文件顺序建 `raw_map`，键冲突时唯一化。
+
+    签名与返回：
+    - `roots_real`：服务根 realpath 列表（可空——显式文件参数不产生根）；
+    - `files`：最终文件集合（已去重/截断，顺序即取号顺序）；
+    - `names`：`realpath -> 展示名`；
+    - 返回 `(raw_map, file_raw_key)`：
+      `raw_map` 为 `raw/` 键 -> 文件键（`<序号>-<展示名>`），即父进程写进
+      `raw_map` / 状态文件的表；`file_raw_key` 为文件键 -> 唯一化后的 `raw/` 键，
+      供 `_file_entry` 生成 `u`/`k2`（保证同名文件两条 entry 的 URL 不同）。
+
+    **唯一化规则**：`_raw_key_of` 对"无根归属"（非目录入参的单文件）退回裸 basename，
+    不同目录的同名文件会得到同一键，旧实现里后者静默覆盖前者（点第一个预览/相对资源
+    打到第二个文件）。这里按文件顺序处理：首个保持原键，后续依次 `原键~2`、`原键~3`…
+    （循环到不与已占用键冲突为止，故也不会撞上真实名叫 `x.html~2` 的文件）。
+
+    `~` 在 URL 里无需转义（`_quote(..., safe="/-._~")` 保留）；这些键**只用于查表**
+    （`_raw_lookup` 精确命中 / `_serve_asset` 的精确 `.get`），绝不拼磁盘路径——
+    路径始终来自白名单 `files` 表。basename 兜底仍只认完整末段，唯一化键不会误命中。
+    """
+    raw_map = {}
+    file_raw_key = {}
+    for i, p in enumerate(files, start=1):
+        key = "%d-%s" % (i, names.get(p) or os.path.basename(p))
+        base = _raw_key_of(roots_real, p)
+        rk = base
+        n = 2
+        while rk in raw_map:
+            rk = "%s~%d" % (base, n)
+            n += 1
+        raw_map[rk] = key
+        file_raw_key[key] = rk
+    return raw_map, file_raw_key
+
+
 def _raw_lookup(raw_map, rel, aliases=()):
     """`GET /<token>/raw/<rel>` 的查表：精确路径 → 唯一 basename 兼容。
 
@@ -16378,6 +17603,9 @@ def _raw_lookup(raw_map, rel, aliases=()):
 
     兜底只对**裸文件名**生效、且会去掉开头的根别名段：带路径段的请求若没精确命中，
     按 basename 找毫无意义（会命中任意目录的同名文件，把层级这一步整个架空）。
+
+    无根归属的同名文件在表里是 `x.html` / `x.html~2` 这类唯一化键——精确请求
+    各取各的；`x.html~2` 的末段与 `x.html` 不同，basename 兜底不会误命中。
     """
     if not raw_map:
         return None
@@ -16581,6 +17809,11 @@ def _file_entry(key, abspath, base, name=None, roots_real=None, force_download_h
     else:
         raw_root, raw_rel, raw_alias = _raw_parts(roots_real, abspath)
     raw_url_rel = _raw_key(raw_alias, raw_rel)
+    # 无根归属的同名文件 raw 键被唯一化成 `x.html~2`（`_raw_map_build`），URL/`k2`
+    # 必须用唯一化后的键——否则两条 entry 的 `u` 相同，点第一个预览会打开第二个文件。
+    # 反查表只由 serve 状态提供（服务模式键天然唯一、不设此表），缺失时行为同旧版。
+    if st is not None:
+        raw_url_rel = (st.get("raw_by_key") or {}).get(key) or raw_url_rel
     if download_only:
         url = base + "dl/" + key
     else:
@@ -16670,6 +17903,8 @@ def _register_files(st, paths, no_symlink=False, trusted=False):
                 "mt_ns": int(stat_result.st_mtime_ns),
             }
             entries.append((key, full, entry))
+        if added:
+            _bump_index_rev(st)      # 新增文件即递增索引修订号
         return entries, added
 
 
@@ -16708,7 +17943,12 @@ def _client_files(st):
     roots_real = st.get("roots_real") or []
     meta = st.get("file_meta") or {}
     out = []
-    for key, path in st["files"].items():
+    # 读侧先快照——写侧持 _STATE_LOCK 时会增删 st["files"]，直接迭代视图可能
+    # 抛 RuntimeError: dictionary changed size during iteration。快照本身也必须在锁内，
+    # 否则 `list(dict.items())` 仍可能撞上写侧（RLock 可重入，嵌套调用安全）。
+    with _STATE_LOCK:
+        file_items = list(st["files"].items())
+    for key, path in file_items:
         # 每文件只 stat 一次（删除即时收敛）；root/rel/alias 用扫描缓存。
         try:
             stat_result = os.stat(path)
@@ -16738,6 +17978,25 @@ def _client_files(st):
             item["rn"] = 1                 # 预览头点击改名的入口
         out.append(item)
     return out
+
+
+def _client_files_snapshot(st):
+    """返回与 `index_rev` 一致的 files 快照（seqlock 重试）。
+
+    `_client_files` 逐文件 stat 时可能撞上并发写；先读 rev、构建快照、再读 rev，
+    两次相同才认为快照对应当前 rev。3 次仍不稳时在锁内构建一次（单用户场景极罕见）。
+    """
+    for _ in range(3):
+        with _STATE_LOCK:
+            before = int(st.get("index_rev") or 0)
+        files = _client_files(st)
+        with _STATE_LOCK:
+            after = int(st.get("index_rev") or 0)
+        if before == after:
+            return files, after
+    with _STATE_LOCK:
+        files = _client_files(st)
+        return files, int(st.get("index_rev") or 0)
 
 
 def _zip_compress_type(path):
@@ -16776,7 +18035,8 @@ _PV_CSP = (
     "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob:; font-src 'self' data:; "
     "media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; "
-    "object-src 'none'; base-uri 'none'; form-action 'none'"
+    "object-src 'none'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'self'"
 )
 # 按需联网版 CSP。sandbox / frame / object / base / form 一律不动，只放开子资源
 # 与 connect-src；脚本仍在 opaque origin，读不到父页/cookie。
@@ -16787,7 +18047,8 @@ _PV_CSP_ONLINE = (
     "img-src 'self' https: http: data: blob:; font-src 'self' https: http: data:; "
     "media-src 'self' https: http: data: blob:; "
     "connect-src 'self' https: http: ws: wss:; frame-src 'none'; "
-    "object-src 'none'; base-uri 'none'; form-action 'none'"
+    "object-src 'none'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'self'"
 )
 _PV_TTL = 3600                       # 预览 URL 的 capability 有效期；刷新页面换新 token
 # 0.41.1：/pv 的类型白名单。文档本身只放行 html/htm/svg；
@@ -16925,7 +18186,8 @@ def _zip_collect(st, keys, dir_ids):
     """把文件 key 与目录 id 展开成去重文件列表 + 空目录列表。
 
     返回 `files/count/bytes/empty_dirs/skipped/too_many/too_big`。递归只读、不跟随
-    软链、跳过隐藏项与 `.trash`；到硬上限立即停止，由调用方决定 413。
+    软链、跳过隐藏项、`.trash` 与  保留命名空间（服务数据/配置/插件目录）；到硬上限
+    立即停止，由调用方决定 413。
     """
     roots_real = st.get("roots_real") or []
     known = st.get("files") or {}
@@ -16945,6 +18207,9 @@ def _zip_collect(st, keys, dir_ids):
             return
         try:
             real = os.path.realpath(path)
+            #  保留命名空间即使位于允许根内也不得进入 zip（读取面收口）。
+            if _is_protected(st, real):
+                return
             if not os.path.isfile(real):
                 return
             size = os.path.getsize(real)
@@ -16970,7 +18235,8 @@ def _zip_collect(st, keys, dir_ids):
                 add_file(path)
     for dir_id in dir_ids:
         path = _zip_dir_path(st, dir_id)
-        if not path or path in seen_dirs:
+        # 选中的目录本身落在保留命名空间内时整棵跳过（不下降），也不登记为空目录。
+        if not path or path in seen_dirs or _is_protected(st, path):
             continue
         seen_dirs.add(path)
         before = len(files)
@@ -16998,6 +18264,8 @@ def _zip_collect(st, keys, dir_ids):
                     continue
                 try:
                     if entry.is_symlink():
+                        continue
+                    if _is_protected(st, entry.path):   # 保留命名空间不下降
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         stack.append((entry.path, depth + 1))
@@ -17057,8 +18325,12 @@ def _zip_open_checked(st, path):
         if roots:
             if not _within_roots(real, roots):
                 return None
-        elif path not in set((st.get("files") or {}).values()):
-            return None
+        else:
+            # 无服务根时回查白名单，快照在锁内取（与注册写侧互斥）。
+            with _STATE_LOCK:
+                known = set((st.get("files") or {}).values())
+            if path not in known:
+                return None
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                      | getattr(os, "O_NONBLOCK", 0))
         try:
@@ -17102,7 +18374,7 @@ def _zip_plan_take(st, pid):
         entry = _ZIP_PLANS.pop(pid, None)
     if not entry or entry["expires"] <= now:
         return None
-    if not hmac.compare_digest(entry["sid"], _zip_session_id(st)):
+    if not _auth_const_eq(entry["sid"], _zip_session_id(st)):
         return None
     return entry
 
@@ -17377,6 +18649,30 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             raise _BodyError(400, "请求读取失败")
 
+    def _drain_body(self, limit=1024 * 1024):
+        """有界读掉并丢弃请求体。
+
+        `POST /refresh` 等只读路由不消费请求体；HTTP/1.0 下连接关闭时若内核发送队列里
+        仍有未读数据，会回 TCP RST 丢掉已写好的响应（实测偶发 `ConnectionResetError`，
+        全量测试 flaky 根因）。在路由入口先读掉 body，让 close 走正常 FIN。
+        按 ≤64KiB 块读、总量封顶 `limit`；任何读失败/超限都静默返回（不影响响应）。
+        """
+        try:
+            length = int(self.headers.get("Content-Length", "") or 0)
+        except (TypeError, ValueError):
+            return
+        if length <= 0:
+            return
+        remaining = min(length, limit)
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            return
+
     def _state(self):
         """请求级状态优先（服务模式注入了 session/csrf），否则用进程级预览状态。"""
         return getattr(self, "_request_state", None) or type(self).state
@@ -17422,7 +18718,7 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 self._serve_single_page(st, st["single"])
                 return
             target = self._single_relative_file(st, rel)
-            if target is not None:
+            if target is not None and _cached_target_ok(st, target):
                 self._serve_file(target)
                 return
             self.send_error(404)
@@ -17596,6 +18892,9 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 max_bytes=length)
             if rel is None:
                 dest = _serve_upload_unique(tmp, target, original)
+                # 摘掉临时文件标记——serve 模式没有启动清理，残留
+                # `.peek-upload-*.owner` 会永远留在收发箱目录里。
+                _temp_unmark(tmp)
                 tmp = None
                 is_new = True
             else:
@@ -17681,25 +18980,45 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         只重扫**用户本来要求预览的范围**，不会因为一次刷新把懒展开出来的子目录文件挤掉，
         也不会去遍历用户没要求过的层级。非破坏性（只登记白名单，不动任何文件）。
         """
+        # 先读掉并丢弃请求体——service 与 preview 两个分支都在这里汇合；不读会在
+        # HTTP/1.0 关连接时触发 TCP RST，偶发把已写好的大响应丢掉（测试 flaky 根因）。
+        self._drain_body()
         exp = st.get("expand") or {}
         paths = exp.get("paths") or []
         if st.get("service"):
             # 5s 轮询走目录签名快路径；手动刷新/写后 rescan 带 ?full=1 强制重扫。
             query = _parse_qs(_urlsplit(self.path).query)
             force = (query.get("full") or [""])[0].lower() in ("1", "true", "yes")
-            added, changed = _service_refresh_files(st, force=force)
+            # 客户端带 since=上次 rev；rev 不同就必须回全量（USB 的 eager refresh
+            # 会提前更新 dir_sig，只靠签名快路径会让其他客户端永远看不到写）。
+            since = None
+            raw_since = (query.get("since") or [""])[0]
+            if raw_since:
+                try:
+                    since = int(raw_since)
+                except ValueError:
+                    since = None
+            added, scan_changed = _service_refresh_files(st, force=force)
+            with _STATE_LOCK:
+                rev = int(st.get("index_rev") or 0)
+            changed = bool(scan_changed)
+            if since is not None and since != rev:
+                changed = True
             if not changed:
                 self._send_bytes(json.dumps({
-                    "success": True, "changed": False, "added": 0,
+                    "success": True, "changed": False, "added": 0, "rev": rev,
                     "trash_count": _trash_count(st)}).encode("utf-8"),
                     "application/json")
                 return
-            dirs = []
-            for recs in (st.get("dirs") or {}).values():
-                dirs.extend(recs)
+            # 读侧在 _STATE_LOCK 内快照（写侧增删会触发
+            # RuntimeError: dictionary changed size during iteration）。
+            files, rev = _client_files_snapshot(st)
+            with _STATE_LOCK:
+                dirs = [rec for recs in list((st.get("dirs") or {}).values())
+                        for rec in list(recs)]
             self._send_bytes(json.dumps({"success": True, "changed": True,
-                                         "added": added,
-                                         "files": self._client_files(st),
+                                         "added": added, "rev": rev,
+                                         "files": files,
                                          "dirs": dirs,
                                          "trash_count": _trash_count(st)})
                              .encode("utf-8"), "application/json")
@@ -17717,9 +19036,9 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         _serve_publish_dirs(st)
         if added:
             self._persist_files(st)
-        dirs = []
-        for recs in (st.get("dirs") or {}).values():
-            dirs.extend(recs)
+        with _STATE_LOCK:                       # 锁内快照目录索引
+            dirs = [rec for recs in list((st.get("dirs") or {}).values())
+                    for rec in list(recs)]
         self._send_bytes(json.dumps({"success": True, "added": added,
                                      "files": self._client_files(st),
                                      "dirs": dirs}).encode("utf-8"),
@@ -17807,9 +19126,14 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             return
         try:
             cur = _read_state_at(path) or {}
-            cur["files"] = list(st["files"].values())
-            cur["raw_map"] = st.get("raw_map") or {}
-            cur["names"] = st.get("names") or {}
+            # 读侧在 _STATE_LOCK 内快照三张共享表，避免落盘时与注册写侧并发迭代。
+            with _STATE_LOCK:
+                files = list(st["files"].values())
+                raw_map = dict(st.get("raw_map") or {})
+                names = dict(st.get("names") or {})
+            cur["files"] = files
+            cur["raw_map"] = raw_map
+            cur["names"] = names
             _write_state_at(path, cur)
         except OSError:
             pass
@@ -17860,7 +19184,7 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                     dir_ids = []
                 pid = payload.get("pid") or ""
                 zip_epoch = payload.get("e") or ""
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             self.send_error(400)
             return
         if not isinstance(keys, list) or not isinstance(dir_ids, list):
@@ -17868,20 +19192,26 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             return
         pid = pid if isinstance(pid, str) else ""
         if st.get("service"):
-            csrf = self.headers.get("X-CSRF-Token", "")
-            if not csrf and form is not None:
-                csrf = (form.get("csrf") or [""])[0]
-            expected = st.get("csrf") or ""
-            if not csrf or not expected or not hmac.compare_digest(csrf, expected):
-                self.send_error(403)
-                return
-            # 0.41.1：批量下载同样吃索引代数（表单可带 `e`；旧脚本不带时保持兼容）。
-            if zip_epoch and not hmac.compare_digest(
-                    str(zip_epoch), str(st.get("epoch") or "")):
-                self._send_bytes(json.dumps(
-                    {"success": False, "error": "索引已过期，请刷新页面"}).encode("utf-8"),
-                    "application/json", status=409)
-                return
+            # USB 面在 `_UsbHandler.do_POST` 已做 Origin/Host 校验，且没有
+            # session/CSRF；CSRF/代数门控只约束已登录的 `run` 面（语义保持不变）。
+            # USB 仍走 service 分支（`dir_ids` 照常保留，目录 zip 不受影响）。
+            if not st.get("usb"):
+                csrf = self.headers.get("X-CSRF-Token", "")
+                if not csrf and form is not None:
+                    csrf = (form.get("csrf") or [""])[0]
+                expected = st.get("csrf") or ""
+                # 客户端字符串比较用常量时间且不挑字符集的助手（非 ASCII 不抛
+                # TypeError；纯 bytes 的 `_pv_verify` 签名比较仍用 hmac.compare_digest）。
+                if not csrf or not expected or not _auth_const_eq(csrf, expected):
+                    self.send_error(403)
+                    return
+                # 0.41.1：批量下载同样吃索引代数（表单可带 `e`；旧脚本不带时保持兼容）。
+                if zip_epoch and not _auth_const_eq(
+                        str(zip_epoch), str(st.get("epoch") or "")):
+                    self._send_bytes(json.dumps(
+                        {"success": False, "error": "索引已过期，请刷新页面"}).encode("utf-8"),
+                        "application/json", status=409)
+                    return
         else:
             dir_ids = []              # serve 预览保持只打包文件，不递归目录
         plan = _parse_qs(_urlsplit(self.path).query).get("plan") == ["1"]
@@ -18039,7 +19369,10 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         base = _state_base(st)
         #  文件管理器：全集合索引（跨页灯箱导航 + 列表视图 + 过滤用）。
         # ensure_ascii=True：脚本内注入 ASCII 安全（拒绝任何 </script> 注入面）。
-        for key, path in files_map.items():
+        # 快照在 _STATE_LOCK 内取（写侧注册新文件持同一把 RLock）。
+        with _STATE_LOCK:
+            file_items = list(files_map.items())
+        for key, path in file_items:
             try:
                 stat_result = os.stat(path)
             except OSError:
@@ -18066,9 +19399,10 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         index_json = _json_for_script(files_all)  # B46：防 </script> 闭合逃逸（XSS）
         #  目录条目：把已发布的目录（含 id 与直接子项数）一次性注入，客户端用它渲染
         # 文件夹行/卡片与左侧目录树；更深层由 `/<token>/ls/<id>` 按需拉取。
-        dirs_all = []
-        for parent, recs in (st.get("dirs") or {}).items():
-            dirs_all.extend(recs)
+        # 读侧快照（锁内取），避免并发写侧改 st["dirs"] 时迭代报错。
+        with _STATE_LOCK:
+            dirs_all = [rec for recs in list((st.get("dirs") or {}).values())
+                        for rec in list(recs)]
         dirs_json = _json_for_script(dirs_all)  # B46：同上
 
         #  无 JS 兜底：服务端渲染全部文件的预览/下载链接——灯箱/列表/网格都依赖
@@ -18141,6 +19475,8 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 .replace("__WATCH_SIG__", (_serve_watch_sig(st)
                           if (not st.get("service") and st.get("upload")) else ""))
                 .replace("__EPOCH__", str(st.get("epoch") or ""))
+                .replace("__REV__", (str(int(st.get("index_rev") or 0))
+                                     if st.get("service") else "null"))
                 .replace("__SHOW_HIDDEN__", "1" if st.get("show_hidden") else "0")
                 .replace("__ROOT_NAMES__", root_names_json)
                 .replace("__ROOT_IDS__", root_ids_json)
@@ -18372,7 +19708,11 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             f.close()
 
     def _parse_byte_range(self, spec, size):
-        """解析单段 `bytes=` Range，返回 (start, end)；不满足/非法返回 None。"""
+        """解析单段 `bytes=` Range，返回 (start, end)；不满足/非法返回 None。
+
+        `int()` 对超长数字串（Python 3.11+ 的 4300 位上限）会抛 ValueError，
+        必须收敛成 None 让调用方回 416，而不是让异常把连接打断。
+        """
         if size <= 0:
             return None
         if "-" not in spec:
@@ -18382,17 +19722,26 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
             # 后缀形式：bytes=-N 表示最后 N 字节
             if end_s == "" or not end_s.isdigit():
                 return None
-            length = int(end_s)
+            try:
+                length = int(end_s)
+            except ValueError:
+                return None
             if length <= 0:
                 return None
             return (max(0, size - length), size - 1)
         if not start_s.isdigit():
             return None
-        start = int(start_s)
+        try:
+            start = int(start_s)
+        except ValueError:
+            return None
         if end_s == "":
             end = size - 1
         elif end_s.isdigit():
-            end = int(end_s)
+            try:
+                end = int(end_s)
+            except ValueError:
+                return None
         else:
             return None
         if start >= size or start > end:
@@ -18481,6 +19830,23 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):  # 静默：终端不刷访问日志（低配 tty 全 ASCII 约定）
         pass
 
+    def handle_error(self, request, client_address):
+        """吞断连类异常；其余异常按 (类型名) 60s 节流打印一行（不刷完整 traceback）。
+
+        客户端提前关闭/超时是常态（浏览器取消、Range 探测、测试清理），默认
+        `BaseHTTPRequestHandler.handle_error` 会打印整段 traceback，既湮没真问题，
+        也会让测试输出被噪声淹没。
+        """
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, TimeoutError,
+                            socket.timeout)):
+            return
+        name = type(exc).__name__
+        if _preview_stderr_allowed(name):
+            detail = str(exc).replace("\r", " ").replace("\n", " ")
+            print("[preview-http] 未处理异常 (%s): %s" % (name, detail),
+                  file=sys.stderr, flush=True)
+
 
 def _serve_upload_rel(query):
     """从 ?path= 取目录上传的相对路径；非法/隐藏直接 400。"""
@@ -18539,8 +19905,10 @@ def _serve_publish_dirs(st):
 
 def _serve_watch_sig(st):
     """serve 箱的轻量变更签名（根 + 已发布目录的逐项 stat）。"""
-    parents = sorted(set(list((st.get("dirs") or {}).keys()) +
-                         list(st.get("roots_real") or [])))
+    # 读侧快照在 _STATE_LOCK 内取，避免与注册/发布目录的写侧并发迭代。
+    with _STATE_LOCK:
+        parents = sorted(set(list((st.get("dirs") or {}).keys()) +
+                             list(st.get("roots_real") or [])))
     rows = []
     for parent in parents:
         try:
@@ -18600,7 +19968,8 @@ class _PreviewServer:
         `preview_run_daemon` 传回）——缺省回退 realpath 的 basename。
         `raw_map`：`raw/` 路由的查表（键 = root 前缀 + 根内相对路径）。父进程已按
         "截断后的 files"建好（含单文件模式自动补登记的兄弟资产），故**传进来即权威**；
-        缺省（如直接调用/测试）才按本进程的 `files` 现建一份。
+        缺省（如直接调用/测试）才按本进程的 `files` 现建一份。两边都经
+        `_raw_map_build` 唯一化无根归属的同名文件键，故 URL 不会互相覆盖。
         host：监听地址（默认跟随 PEEK_HOST，默认 127.0.0.1；
         绑 0.0.0.0/:: 时 URL 显示层由 _display_host 展示局域网 IP）。
         upload：临时收发箱；upload_dir 必须是一个服务根目录（或其后代），
@@ -18679,22 +20048,25 @@ class _PreviewServer:
 
         token = token or secrets.token_hex(8)
         names = names or {}
-        # 服务根与"最终集合"都已知，故 raw/ 的层级命名空间在这里一次建好；
-        # 键带 root 前缀（`_raw_key`），不同目录的同名文件不再互相遮蔽。
-        files = {}
-        raw_built = {}
         ordered = list(abs_files) + [p for p in siblings if p not in set(abs_files)]
-        for i, ap in enumerate(ordered, start=1):
-            # 键/URL/展示名用**首见的原始 basename**（软链别名不被 realpath 改掉），
-            # ap 才是真实路径（IO/身份/详情面板）；兄弟资产顺延取号
-            bn = names.get(ap) or os.path.basename(ap)
-            # 编号前缀防重名/防斜杠注入；name 在模板端已转义
-            key = "%d-%s" % (i, bn)
-            files[key] = ap
-            raw_built[_raw_key_of(roots_real, ap)] = key
-            names.setdefault(ap, bn)
-        # 父进程传表即权威（键编号与它一致）；否则用本进程现建的
-        raw_map = raw_map or raw_built
+        # 键/URL/展示名用**首见的原始 basename**（软链别名不被 realpath 改掉），
+        # ap 才是真实路径（IO/身份/详情面板）；兄弟资产顺延取号。
+        for ap in ordered:
+            names.setdefault(ap, os.path.basename(ap))
+        # raw/ 层级命名空间按服务根建表；无根归属（显式文件参数）的同名文件
+        # 会撞键，故交给单一 helper 按文件顺序唯一化（`x.html`、`x.html~2`…）——
+        # 父进程写进 cfg 的表与这里现建的回退表同一规则，两端 raw/ URL 不会漂移。
+        raw_built, file_raw_built = _raw_map_build(roots_real, ordered, names)
+        if raw_map and len(raw_map) == len(ordered):
+            # 父进程传表即权威（文件键编号与它一致；值按 ordered 顺序一一对应）。
+            files = dict(zip(raw_map.values(), ordered))
+            raw_by_key = {fk: rk for rk, fk in raw_map.items()}
+        else:
+            # 缺省（直接调用/测试），或 daemon 起服前目录又变了导致表与集合数量不符：
+            # 退回本进程现建的表（与父进程同一 helper，已存在文件的键完全一致）。
+            raw_map = raw_built
+            files = dict(zip(file_raw_built, ordered))
+            raw_by_key = file_raw_built
 
         ttl = ttl_minutes if ttl_minutes is not None else PEEK_TTL
         ttl_note = "不自动关闭" if not ttl or ttl <= 0 else "%s 分钟后自动关闭" % ttl
@@ -18712,6 +20084,9 @@ class _PreviewServer:
         self.token = token
         self.state = {"token": token, "single": single, "files": files,
                       "raw_map": raw_map,
+                      # 文件键 -> 唯一化后的 raw 键（`_file_entry` 生成 url/k2 用；
+                      # 服务模式键天然唯一，不依赖此表）。
+                      "raw_by_key": raw_by_key,
                       "raw_aliases": [_root_alias(roots_real, r) for r in roots_real],
                       "roots_real": roots_real, "dir_ids": dir_ids, "dir_paths": dir_paths,
                       "dirs": dirs, "next_dir": next_dir, "next_key": len(ordered) + 1,
@@ -18728,7 +20103,7 @@ class _PreviewServer:
             #：port=0 由内核在系统临时端口范围内分配（缺省，行为同旧版）；
             # 固定端口供云安全组/防火墙按端口放行。显式固定口被占时这里直接失败，
             # 文案由 `_bind_error_detail` 给出可操作指引（不让用户猜裸 errno）。
-            httpd = http.server.ThreadingHTTPServer(
+            httpd = _BoundedThreadingHTTPServer(
                 (host or PEEK_HOST, port), _PreviewHandler)
         except OSError as e:
             _PreviewHandler.state = None
@@ -18806,7 +20181,10 @@ def _service_publish_dirs(st, root):
 
 
 def _service_scan_dir(st, path):
-    """扫描一个目录的直属普通文件（跳过隐藏项与软链），登记进状态；返回新增数。
+    """扫描一个目录的直属普通文件（跳过隐藏项与软链），登记进状态。
+
+    返回 `(entries, 新增数)`；失败分支也返回 `([], 0)`（调用方 `_handle_ls` 会直接
+    解包，旧版 `return 0` 在目录消失时抛 TypeError 断连）。
 
     `os.scandir` 的 DirEntry 缓存 `is_file/stat`，并把 stat 直接交给
     `_register_files`，避免 listdir + 逐项 islink/isfile/stat 的重复系统调用。
@@ -18816,15 +20194,18 @@ def _service_scan_dir(st, path):
     try:
         real = os.path.realpath(path)
     except OSError:
-        return 0
+        return [], 0
     if (os.path.islink(path) or real != path or not _within_roots(real, roots)
             or _is_protected(st, real)):
-        return 0
+        return [], 0
     paths = []
     try:
         with os.scandir(path) as it:
             for entry in sorted(it, key=lambda e: e.name):
                 if entry.name == _PV_DATA_DIRNAME or _is_protected(st, entry.path):
+                    continue
+                # USB 寻盘标记是保留名，不进 files/raw_map（隐藏开关也不发布）。
+                if st.get("usb") and entry.name == _USB_MARKER:
                     continue
                 if entry.name.startswith(".") and not st.get("show_hidden"):
                     continue
@@ -18836,7 +20217,7 @@ def _service_scan_dir(st, path):
                     continue
                 paths.append((entry.path, stat_result))
     except OSError:
-        return 0
+        return [], 0
     entries, count = _register_files(st, paths, no_symlink=True, trusted=True)
     return entries, count
 
@@ -18851,8 +20232,12 @@ def _service_scan_top_files(st):
     return total
 
 
-def _service_state(roots, show_hidden=False, protected_paths=()):
-    """构建常驻服务的可浏览状态：每个允许根的直属文件/目录，按需再展开。"""
+def _service_state(roots, show_hidden=False, protected_paths=(), usb=False):
+    """构建常驻服务的可浏览状态：每个允许根的直属文件/目录，按需再展开。
+
+    `usb=True` 让扫描在首轮就把 `_USB_MARKER` 当保留名跳过（隐藏开关重建索引时
+    USB 标志还没机会后置，必须在构建期带上）。
+    """
     roots_real = [root["path"] for root in roots]
     protected = []
     for raw in protected_paths or ():
@@ -18868,12 +20253,16 @@ def _service_state(roots, show_hidden=False, protected_paths=()):
             protected.append(path)
     st = {
         "service": True,
+        # USB 面标记，构建期就要参与扫描过滤（见 docstring）。
+        "usb": bool(usb),
         "show_hidden": bool(show_hidden),
         # 服务自身数据/配置/插件目录；即使 show_hidden 也不发布/不写。
         "protected_paths": protected,
         # 0.41.1：索引代数。每次重建（隐藏开关）或重启都换新值；页面随写请求回传，
         # 不匹配即 409「索引已过期」——防止旧标签页的 key/dir_id 落到重建后的另一份索引。
         "epoch": secrets.token_hex(8),
+        # 索引修订号；写路径单调递增，`/refresh?since=` 用它判变更。
+        "index_rev": 0,
         "prefix": "/",
         "token": "",
         "single": None,
@@ -18939,13 +20328,18 @@ def _index_sig(st):
     h = hashlib.sha256()
     h.update(b"1" if st.get("show_hidden") else b"0")
     meta = st.get("file_meta") or {}
-    for path in sorted(st.get("files", {}).values()):
+    # 读侧在 _STATE_LOCK 内快照，避免迭代 dict 视图时被写侧改大小（RLock 可重入）。
+    with _STATE_LOCK:
+        file_paths = list((st.get("files") or {}).values())
+        dir_items = [(parent, list(recs)) for parent, recs in
+                     list((st.get("dirs") or {}).items())]
+    for path in sorted(file_paths):
         m = meta.get(path) or {}
         h.update(("%s\0%d\0%d\n" % (
             path, int(m.get("size") or 0), int(m.get("mt_ns") or 0))
         ).encode("utf-8", "replace"))
-    for parent in sorted(st.get("dirs") or {}):
-        for rec in st["dirs"][parent]:
+    for parent, recs in dir_items:
+        for rec in recs:
             h.update(("%s\0%s\n" % (rec.get("id", ""), rec.get("path", ""))
                       ).encode("utf-8", "replace"))
     return h.hexdigest()
@@ -18999,6 +20393,7 @@ def _service_refresh_files(st, force=False):
                 changed = True
             st["last_full_refresh"] = now
         if changed:
+            _bump_index_rev(st)      # 外部改动也要让其他客户端看到
             return added, changed
         return added, changed
 
@@ -19015,7 +20410,8 @@ def _service_rebuild_index(st, show_hidden):
                   "read_only": bool((st.get("root_read_only") or {}).get(p))}
                  for p in (st.get("roots_real") or [])]
         fresh = _service_state(roots, show_hidden=bool(show_hidden),
-                               protected_paths=st.get("protected_paths") or [])
+                               protected_paths=st.get("protected_paths") or [],
+                               usb=bool(st.get("usb")))
         for key in ("files", "names", "raw_map", "raw_aliases", "roots_real", "roots",
                     "root_names", "root_read_only", "root_ids", "dir_ids", "dir_paths",
                     "dirs", "next_dir", "next_key", "by_abspath", "loaded_dirs",
@@ -19023,6 +20419,7 @@ def _service_rebuild_index(st, show_hidden):
                     "trash_count_cache", "trash_items_cache", "dir_sig",
                     "last_full_refresh", "file_meta"):
             st[key] = fresh[key]
+        _bump_index_rev(st)          # 重建索引（隐藏开关）也必须让旧 rev 失效
         return st
 
 
@@ -19078,7 +20475,7 @@ try:
         _dedup_files,
         _navigable_subdirs,
         _PreviewServer,
-        _raw_key_of,
+        _raw_map_build,
         _real_roots,
         _resolve_preview_host,
         _resolve_serve_port,
@@ -19089,6 +20486,8 @@ try:
 except ImportError:
     pass  # 合并模式：config/core/preview 先拼接，名字已在全局空间
 
+import contextlib
+import functools
 import json
 import os
 import secrets
@@ -19104,6 +20503,62 @@ import time
 # 脚本执行会因相对导入 `from .cli import main` 直接 ImportError——那种情形应返回 None，
 # 由调用方改用 `[python, -m, peekserver]`。
 _PEEK_ENTRY_NAMES = {"peekserver.py", "peekserver", "ds.py", "ds"}
+
+
+# serve/close/sweep 会同时读改写同一状态文件；同进程用 RLock 重入，
+# 跨进程用状态文件旁的 flock 串行化（daemon 自己的 ready 写入仍是原子 replace）。
+_PREVIEW_STATE_RLOCK = threading.RLock()
+_PREVIEW_STATE_LOCAL = threading.local()
+
+
+@contextlib.contextmanager
+def _preview_state_lock():
+    with _PREVIEW_STATE_RLOCK:
+        depth = getattr(_PREVIEW_STATE_LOCAL, "depth", 0)
+        if depth:
+            _PREVIEW_STATE_LOCAL.depth = depth + 1
+            try:
+                yield
+            finally:
+                _PREVIEW_STATE_LOCAL.depth = depth
+            return
+        lock_path = _state_path() + ".lock"
+        fd = None
+        fcntl = None
+        try:
+            os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+        except OSError:
+            pass
+        try:
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                import fcntl as _fcntl
+                fcntl = _fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except ImportError:
+                pass
+            _PREVIEW_STATE_LOCAL.depth = 1
+            yield
+        finally:
+            _PREVIEW_STATE_LOCAL.depth = 0
+            if fd is not None:
+                if fcntl is not None:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+
+def _locked_preview_state(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _preview_state_lock():
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _script_path():
@@ -19147,6 +20602,7 @@ def _start_daemon_reaper(proc):
     t.start()
 
 
+@_locked_preview_state
 def serve_preview_files(paths, ttl_minutes=None, recursive=False, host=None, port=None,
                         upload=False, overwrite=False):
     """启动（或替换）临时预览服务（分离 daemon 承载， 第二轮； 加 host）。
@@ -19240,9 +20696,10 @@ def serve_preview_files(paths, ttl_minutes=None, recursive=False, host=None, por
         # raw/ 层级命名空间按**服务根**建表（键带 root 前缀，同名不遮蔽）——键的
         # 编号必须与 daemon 端 `_PreviewServer.start` 的取号规则一致（`files` 顺序 + 1），
         # 故**截断之后**才建表；daemon 经 cfg 拿到同一张表，两端的 `raw/` URL 不会漂移。
-        raw_map = {_raw_key_of(_roots_real, p):
-                   "%d-%s" % (i, names.get(p) or os.path.basename(p))
-                   for i, p in enumerate(files, start=1)}
+        # 显式文件参数没有归属根，多个目录的同名文件都会退回裸 basename 撞键
+        # （旧实现后者静默覆盖前者 → 两条 entry 的 raw URL 相同、点第一个打开第二个）。
+        # 故与 daemon 共用 `_raw_map_build`，按文件顺序唯一化（`x.html`、`x.html~2`…）。
+        raw_map, _file_raw_key = _raw_map_build(_roots_real, files, names)
         # 替换语义：先关旧预览并等它退净（旧 daemon 的清理会操作共享状态文件，
         # 不等会让旧进程的清状态动作清掉新服务的 ready——真机竞态）
         old = _read_state()
@@ -19549,6 +21006,7 @@ def _kill_daemons(pids):
     return [pid for pid in pids if _pid_alive(pid) and not _pid_is_zombie(pid)]
 
 
+@_locked_preview_state
 def shutdown_preview(all_sessions=False):
     """关闭当前预览服务（幂等、无服务时 no-op、绝不抛异常）：
     kill daemon（SIGTERM，子进程自行清理）+ 等其退净 + 清状态文件。
@@ -19585,6 +21043,7 @@ def shutdown_preview(all_sessions=False):
     return {"success": True, "killed": killed, "remaining": remaining}
 
 
+@_locked_preview_state
 def preview_sweep():
     """启动清扫：清死进程/过期/未完成 spawn 的
     状态残留（用户重启后残留的孤儿服务由 TTL 自关，此处只做状态文件卫生——活跃服务不动）。
@@ -19593,7 +21052,6 @@ def preview_sweep():
     ——状态文件丢失后，这是唯一能收掉那些 daemon 的路径。
     """
     st = _read_state()
-    orphans = _find_preview_daemons(exclude=[(st or {}).get("pid")])
     if st:
         if st.get("stage") != "ready":
             # B65（评审）：starting/error 可能是**并发 serve 刚写入**的状态——
@@ -19605,6 +21063,11 @@ def preview_sweep():
                 age = None
             if age is None or age > max(5.0, float(PEEK_HANDSHAKE)):
                 _clear_state()
+            else:
+                # 新鲜 starting/error 说明某个 serve 正在启动/收尾；此时
+                # 状态里还没有 pid，按进程表算孤儿会误杀刚 spawn 的 daemon。
+                return {"success": True, "orphans": 0, "killed": [],
+                        "remaining": []}
         else:
             pid = st.get("pid")
             expired = bool(st.get("expires")) and time.time() > float(st["expires"])
@@ -19623,6 +21086,7 @@ def preview_sweep():
                 _clear_state()
             elif not _pid_alive(pid):
                 _clear_state()
+    orphans = _find_preview_daemons(exclude=[(st or {}).get("pid")])
     remaining = _kill_daemons(orphans)
     return {"success": True, "orphans": len(orphans), "killed": orphans,
             "remaining": remaining}
@@ -19782,9 +21246,33 @@ try:
         _upload_rel_parts,
         _upload_target_dir,
         _UploadError,
+        _usb_quota_release,
+        _usb_quota_reserve,
+        _usb_quota_settle,
     )
 except ImportError:
     pass  # 合并模式：先拼接的模块已在全局空间
+
+
+def _fs_oserror_status(exc):
+    """把文件系统 errno 映射成 HTTP 状态；非法/过长文件名按 400，不落 500。"""
+    if exc.errno == errno.ENOSPC:
+        return 507
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        return 403
+    if exc.errno in (errno.EINVAL, errno.ENAMETOOLONG, errno.EILSEQ):
+        return 400
+    return 500
+
+
+def _fs_oserror_message(status):
+    if status == 507:
+        return "磁盘剩余空间不足"
+    if status == 403:
+        return "没有写入权限"
+    if status == 400:
+        return "文件名或文件系统不支持该操作"
+    return "操作失败"
 
 
 class _FileRoutes:
@@ -19804,9 +21292,11 @@ class _FileRoutes:
             self._send_json({"success": False, "error": exc.message}, status=exc.status)
             return
         except OSError as exc:
+            status = _fs_oserror_status(exc)
             _auth_audit(st.get("data_dir"), "fs_failed", username=st.get("username"),
-                        status=500, error=str(exc))
-            self._send_json({"success": False, "error": "操作失败：%s" % exc}, status=500)
+                        status=status, error=str(exc))
+            self._send_json({"success": False, "error": _fs_oserror_message(status)},
+                            status=status)
             return
         payload = dict(payload or {})
         payload["success"] = True
@@ -19849,12 +21339,10 @@ class _FileRoutes:
             self._send_json({"success": False, "error": exc.message}, status=exc.status)
             return
         except OSError as exc:
-            status = 507 if exc.errno == errno.ENOSPC else (
-                403 if exc.errno in (errno.EACCES, errno.EPERM) else 500)
-            message = ("磁盘剩余空间不足" if status == 507 else
-                       ("没有写入权限" if status == 403 else "写入失败：%s" % exc))
+            status = _fs_oserror_status(exc)
+            message = _fs_oserror_message(status)
             _auth_audit(st.get("data_dir"), "write_failed", username=st.get("username"),
-                        status=status, error=message,
+                        status=status, error=str(exc),
                         ip=self._ip(st))
             self._send_json({"success": False, "error": message}, status=status)
             return
@@ -19889,14 +21377,25 @@ class _FileRoutes:
             return
         files, dirs = data.get("files"), data.get("dirs")
         to_id = data.get("to")
+        # USB 复制先原子预留总额；同步/异步都在终态释放。
+        usb_reserved = 0
+        if kind == "copy" and st.get("usb"):
+            if not _usb_quota_reserve(st, plan["total"]):
+                self._send_json({"success": False, "error": "U 盘容量不足"},
+                                status=413)
+                return
+            usb_reserved = int(plan["total"] or 0)
         if plan["slow"]:
             try:
                 job = _fs_job_start(st, kind, files, dirs, to_id, plan,
-                                    st.get("data_dir"))
+                                    st.get("data_dir"), usb_reserved=usb_reserved)
             except _FsError as exc:
+                if usb_reserved:
+                    _usb_quota_release(st, usb_reserved)
                 self._send_json({"success": False, "error": exc.message},
                                 status=exc.status)
                 return
+            usb_reserved = 0                    # job 接管预留
             _auth_audit(st.get("data_dir"), "fs_%s_async" % kind,
                         username=st.get("username"), job=job["id"],
                         n=plan["n"], total=plan["total"])
@@ -19916,7 +21415,11 @@ class _FileRoutes:
                         username=st.get("username"), done=done,
                         failed=len(errors))
             return {"done": done, "errors": errors}
-        self._fs_run(st, run)
+        try:
+            self._fs_run(st, run)
+        finally:
+            if usb_reserved:
+                _usb_quota_settle(st, usb_reserved)
 
     def _handle_copy(self, st):
         self._fs_transfer(st, "copy")
@@ -20052,10 +21555,12 @@ class _FileRoutes:
             self._send_json(payload, status=exc.status)
             return
         except OSError as exc:
+            status = _fs_oserror_status(exc)
             _auth_audit(st.get("data_dir"), "upload_failed", username=st.get("username"),
-                        status=500, error=str(exc),
+                        status=status, error=str(exc),
                         ip=self._ip(st))
-            self._send_json({"success": False, "error": "写入失败：%s" % exc}, status=500)
+            self._send_json({"success": False, "error": _fs_oserror_message(status)},
+                            status=status)
             return
         self._send_json(payload)
 
@@ -20070,8 +21575,6 @@ class _FileRoutes:
         if length <= 0:
             raise _UploadError(400, "上传内容为空")
         max_bytes = int((st.get("upload") or {}).get("max_bytes") or _UPLOAD_DEFAULT_MAX)
-        if length > max_bytes + _UPLOAD_HEADER_MAX:
-            raise _UploadError(413, "文件超过上传上限（%d 字节）" % max_bytes)
         query = _parse_qs(_urlsplit(self.path).query)
         dir_id = (query.get("dir") or [""])[0]
         strategy = (query.get("on_conflict") or ["reject"])[0] or "reject"
@@ -20084,73 +21587,96 @@ class _FileRoutes:
         rel = "/".join(parts) if parts else ""
         parent = _upload_parent(st, dirpath, parts[:-1], create=True) if parts else dirpath
         free = _upload_free_bytes(parent)
-        budget = max_bytes
-        if free is not None:
-            if free < length + _UPLOAD_FREE_MARGIN:
-                raise _UploadError(507, "磁盘剩余空间不足")
-            # 硬上限按实际余量收紧；声明长度再小，也只能写到这里。
-            budget = min(max_bytes, max(0, free - _UPLOAD_FREE_MARGIN))
-        tmp, filename, size = _upload_receive(
-            _ContentLengthReader(self.rfile, length), boundary, parent, budget)
-        original_name = filename
-        if parts:
-            filename = parts[-1]
-        final = os.path.join(parent, filename)
-        skipped = False
+        if free is not None and free < length + _UPLOAD_FREE_MARGIN:
+            raise _UploadError(507, "磁盘剩余空间不足")
+        usb_reserved = 0
+        if st.get("usb"):
+            # 先原子预留声明长度；并发请求不会都拿旧的剩余容量。
+            if not _usb_quota_reserve(st, length):
+                raise _UploadError(413, "U 盘容量不足")
+            usb_reserved = length
+            max_bytes = int((st.get("upload") or {}).get("max_bytes") or max_bytes)
+        elif length > max_bytes + _UPLOAD_HEADER_MAX:
+            raise _UploadError(413, "文件超过上传上限（%d 字节）" % max_bytes)
         try:
-            if strategy == "skip":
-                if os.path.lexists(final):
-                    skipped = True
-                else:
-                    _upload_publish(tmp, final)
-            elif strategy == "rename":
-                try:
-                    _upload_publish(tmp, final)
-                except _UploadError as exc:
-                    if exc.status != 409:
-                        raise
-                    final = _upload_publish_rename(tmp, final)
-                filename = os.path.basename(final)
-            elif strategy == "overwrite":
-                if os.path.isdir(final) and not os.path.islink(final):
-                    raise _UploadError(409, "同名目录已存在，不能覆盖", code="not_file")
-                if os.path.islink(final) or (os.path.lexists(final)
-                                             and not os.path.isfile(final)):
-                    raise _UploadError(409, "同名链接或特殊文件已存在，不能覆盖",
-                                       code="not_file")
-                if os.path.lexists(final):
-                    _trash_existing_for_upload(st, final, st.get("data_dir"))
-                _upload_publish(tmp, final)
-            else:                       # reject：保持“同名不覆盖”的安全默认
-                _upload_publish(tmp, final)
-        finally:
+            if free is not None:
+                # 硬上限按实际余量收紧；USB 的声明长度已预留，预算不再占用
+                # 其他请求的余量。
+                budget = max(0, free - _UPLOAD_FREE_MARGIN)
+                budget = min(budget, length if st.get("usb") else max_bytes)
+            else:
+                budget = length if st.get("usb") else max_bytes
+            tmp, filename, size = _upload_receive(
+                _ContentLengthReader(self.rfile, length), boundary, parent, budget)
+            original_name = filename
+            if parts:
+                filename = parts[-1]
+            final = os.path.join(parent, filename)
+            skipped = False
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            _temp_unmark(tmp)
-        if skipped:
-            _auth_audit(st.get("data_dir"), "upload_skip", username=st.get("username"),
-                        name=original_name, size=size,
+                if strategy == "skip":
+                    if os.path.lexists(final):
+                        skipped = True
+                    else:
+                        _upload_publish(tmp, final)
+                elif strategy == "rename":
+                    try:
+                        _upload_publish(tmp, final)
+                    except _UploadError as exc:
+                        if exc.status != 409:
+                            raise
+                        final = _upload_publish_rename(tmp, final)
+                    filename = os.path.basename(final)
+                elif strategy == "overwrite":
+                    if os.path.isdir(final) and not os.path.islink(final):
+                        raise _UploadError(409, "同名目录已存在，不能覆盖", code="not_file")
+                    if os.path.islink(final) or (os.path.lexists(final)
+                                                 and not os.path.isfile(final)):
+                        raise _UploadError(409, "同名链接或特殊文件已存在，不能覆盖",
+                                           code="not_file")
+                    if st.get("usb"):
+                        # USB 面是硬删语义、不建 `.trash`；tmp 与 final 同目录同盘，
+                        # `os.replace` 原子覆盖（旧文件直接消失），登记/审计流程保持不变。
+                        _temp_unmark(tmp)
+                        os.replace(tmp, final)
+                    else:
+                        if os.path.lexists(final):
+                            _trash_existing_for_upload(st, final, st.get("data_dir"))
+                        _upload_publish(tmp, final)
+                else:                       # reject：保持“同名不覆盖”的安全默认
+                    _upload_publish(tmp, final)
+            finally:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                _temp_unmark(tmp)
+            if skipped:
+                _auth_audit(st.get("data_dir"), "upload_skip", username=st.get("username"),
+                            name=original_name, size=size,
+                            ip=self._ip(st))
+                return {"success": True, "skipped": True, "name": original_name,
+                        "rel": rel, "dir": dirpath, "size": 0, "max_bytes": max_bytes,
+                        "strategy": strategy, "rev": int(st.get("index_rev") or 0)}
+            with _UPLOAD_LOCK:
+                entries, _added = _register_files(st, [final], no_symlink=True)
+            if not entries:
+                raise _UploadError(500, "上传成功但登记索引失败")
+            _key, _path, entry = entries[0]
+            if _editable_file(st, final):
+                entry["w"] = 1              # 上传响应即带可编辑标记（否则要整页刷新）
+            if _renamable_file(st, final):
+                entry["rn"] = 1             # 上传响应即带可改名标记
+            _auth_audit(st.get("data_dir"), "upload_ok", username=st.get("username"),
+                        name=filename, size=size, strategy=strategy,
                         ip=self._ip(st))
-            return {"success": True, "skipped": True, "name": original_name,
-                    "rel": rel, "dir": dirpath, "size": 0, "max_bytes": max_bytes,
-                    "strategy": strategy}
-        with _UPLOAD_LOCK:
-            entries, _added = _register_files(st, [final], no_symlink=True)
-        if not entries:
-            raise _UploadError(500, "上传成功但登记索引失败")
-        _key, _path, entry = entries[0]
-        if _editable_file(st, final):
-            entry["w"] = 1              # 上传响应即带可编辑标记（否则要整页刷新）
-        if _renamable_file(st, final):
-            entry["rn"] = 1             # 上传响应即带可改名标记
-        _auth_audit(st.get("data_dir"), "upload_ok", username=st.get("username"),
-                    name=filename, size=size, strategy=strategy,
-                    ip=self._ip(st))
-        return {"success": True, "entry": entry, "name": filename, "rel": rel,
-                "renamed": filename != original_name, "strategy": strategy,
-                "dir": dirpath, "size": size, "max_bytes": max_bytes}
+            return {"success": True, "entry": entry, "name": filename, "rel": rel,
+                    "renamed": filename != original_name, "strategy": strategy,
+                    "dir": dirpath, "size": size, "max_bytes": max_bytes,
+                    "rev": int(st.get("index_rev") or 0)}
+        finally:
+            if usb_reserved:
+                _usb_quota_settle(st, usb_reserved)
 
 # === peekserver module: routes_shares.py ===
 # routes_shares.py — 链接 send/receive 路由 mixin
@@ -20380,6 +21906,7 @@ class _ShareRoutes:
                 .replace("__UPLOAD__", "0")
                 .replace("__WATCH_SIG__", "")
                 .replace("__EPOCH__", "")
+                .replace("__REV__", "null")
                 .replace("__SHOW_HIDDEN__", "0")
                 .replace("__ROOT_NAMES__", "{}")
                 .replace("__ROOT_IDS__", "{}")
@@ -20440,6 +21967,7 @@ class _ShareRoutes:
                 .replace("__UPLOAD__", "0")
                 .replace("__WATCH_SIG__", "")
                 .replace("__EPOCH__", "")
+                .replace("__REV__", "null")
                 .replace("__SHOW_HIDDEN__", "0")
                 .replace("__ROOT_NAMES__", "{}")
                 .replace("__ROOT_IDS__", "{}")
@@ -20786,12 +22314,13 @@ class _ShareRoutes:
             self._send_json({"success": False, "error": exc.message}, status=exc.status)
             return
         data_dir = base.get("data_dir") or ""
-        fresh = _share_lookup(data_dir, share["token"])
-        if not _share_active(fresh):
-            self._send_json({"success": False, "error": "链接已过期或已撤销"},
-                            status=410)
-            return
         with _SHARE_EDIT_LOCK:
+            # 可能已在锁上排队；进入锁后重新读取并复查 active。
+            fresh = _share_lookup(data_dir, share["token"])
+            if not _share_active(fresh):
+                self._send_json({"success": False, "error": "链接已过期或已撤销"},
+                                status=410)
+                return
             return self._share_edit_locked(base, fresh, ordv, data)
 
     def _share_edit_locked(self, base, share, ordv, data):
@@ -20939,7 +22468,12 @@ class _ShareRoutes:
             finally:
                 conn.close()
         except sqlite3.Error:
-            pass
+            _auth_audit(data_dir, "share_edit_ledger_failed",
+                        share_id=int(share["id"]), ord=ordv,
+                        ip=_client_ip(self, base.get("auth") or {}))
+            self._send_json({"success": False, "error": "分享账本更新失败，请稍后重试"},
+                            status=500)
+            return
         _auth_audit(data_dir, "share_edit", share_id=int(share["id"]), ord=ordv,
                     editor=editor, bytes=int(res["s"]), round=edit_round,
                     ip=_client_ip(self, base.get("auth") or {}))
@@ -20957,12 +22491,13 @@ class _ShareRoutes:
             self._send_json({"success": False, "error": exc.message}, status=exc.status)
             return
         data_dir = base.get("data_dir") or ""
-        fresh = _share_lookup(data_dir, share["token"])
-        if not _share_active(fresh):
-            self._send_json({"success": False, "error": "链接已过期或已撤销"},
-                            status=410)
-            return
         with _SHARE_EDIT_LOCK:
+            # 排队期间撤销/关闭也必须在锁内复查。
+            fresh = _share_lookup(data_dir, share["token"])
+            if not _share_active(fresh):
+                self._send_json({"success": False, "error": "链接已过期或已撤销"},
+                                status=410)
+                return
             return self._share_task_locked(base, fresh, ordv, data)
 
     def _share_task_locked(self, base, share, ordv, data):
@@ -21050,7 +22585,12 @@ class _ShareRoutes:
             finally:
                 conn.close()
         except sqlite3.Error:
-            pass
+            _auth_audit(data_dir, "share_task_ledger_failed",
+                        share_id=int(share["id"]), ord=ordv,
+                        ip=_client_ip(self, base.get("auth") or {}))
+            self._send_json({"success": False, "error": "分享账本更新失败，请稍后重试"},
+                            status=500)
+            return
         _auth_audit(data_dir, "share_task", share_id=int(share["id"]), ord=ordv,
                     bytes=int(res["s"]),
                     ip=_client_ip(self, base.get("auth") or {}))
@@ -21522,7 +23062,12 @@ class _ShareRoutes:
             finally:
                 conn.close()
         except sqlite3.Error:
-            pass
+            _auth_audit(data_dir, "share_restore_ledger_failed",
+                        share_id=row["share_id"], ord=row["ord"],
+                        ip=self._ip(st))
+            self._send_json({"success": False, "error": "分享账本更新失败，请稍后重试"},
+                            status=500)
+            return
         _auth_audit(data_dir, "share_restore", username=st.get("username"),
                     revision_id=revision_id, share_id=row["share_id"],
                     ord=row["ord"], bytes=int(res["s"]), ip=self._ip(st))
@@ -22462,10 +24007,8 @@ class _PluginRoutes:
 # routes_base.py — 服务路由基类 + 组装
 # 方法体原样搬移，self 语义不变；组合见 routes_base._ServiceHandler。
 
-import hmac
 import json
 import os
-import re
 import secrets
 import select
 import socket
@@ -22480,10 +24023,12 @@ from urllib.parse import urlsplit as _urlsplit
 try:
     from .auth import (
         _LOGIN_FLASH_MAX_AGE,
+        _auth_attempt_lock,
         _auth_audit,
         _auth_audit_throttled,
         _auth_clear_failures,
         _auth_clear_ip_failures,
+        _auth_const_eq,
         _auth_cookie_header,
         _auth_cookie_secure,
         _auth_cookie_value,
@@ -22516,6 +24061,7 @@ try:
         _STATE_LOCK,
         _FsError,
         _index_type,
+        _redact_access_log,
     )
     from .fs import (
         _FS_JSON_MAX,
@@ -22581,6 +24127,59 @@ except ImportError:
     pass  # 合并模式：先拼接的模块已在全局空间
 
 
+class _RequestState(dict):
+    """请求级 overlay——session 字段留在本请求，共享索引字段委托 base。
+
+    不能浅拷贝 base：`next_key`/`next_dir` 等整数一旦复制，递增只写副本。
+    不能直接 `base.update(session)`：多个管理员会话并发会互相覆盖 `csrf`。
+    这里只把 session 字段留在请求自己的 dict，其余读写全部落到共享 base。
+    """
+
+    _LOCAL_KEYS = frozenset(("csrf", "username", "user_id", "expires_at"))
+
+    def __init__(self, base):
+        dict.__init__(self)
+        self._base = base
+
+    def __bool__(self):
+        # 内部控制字段都在共享 base；空 dict 默认是假，会导致 `_state()` 落回 base。
+        return True
+
+    def __getitem__(self, key):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        return self._base[key]
+
+    def __setitem__(self, key, value):
+        if key in self._LOCAL_KEYS:
+            dict.__setitem__(self, key, value)
+        else:
+            self._base[key] = value
+
+    def __delitem__(self, key):
+        if dict.__contains__(self, key):
+            dict.__delitem__(self, key)
+        else:
+            del self._base[key]
+
+    def __contains__(self, key):
+        return dict.__contains__(self, key) or key in self._base
+
+    def get(self, key, default=None):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        return self._base.get(key, default)
+
+    def setdefault(self, key, default=None):
+        if key in self._LOCAL_KEYS:
+            return dict.setdefault(self, key, default)
+        return self._base.setdefault(key, default)
+
+    def update(self, *args, **kwargs):
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+
 class _ServiceBase(_PreviewHandler):
     """常驻服务路由基类：认证门禁 + /healthz + /login + 公共助手。"""
 
@@ -22623,7 +24222,7 @@ class _ServiceBase(_PreviewHandler):
             if not folder:
                 self.send_error(404)
                 return
-            self._render_hosting_folder(entry, folder, token,
+            self._render_hosting_folder(base, entry, folder, token,
                                         _accent_current(base.get("data_dir") or ""))
             return
         if not sub.startswith("f/"):
@@ -22639,9 +24238,13 @@ class _ServiceBase(_PreviewHandler):
             hosted_token=entry["token"],
             hosted_data_dir=base.get("data_dir") or "")
 
-    def _render_hosting_folder(self, entry, folder, token, accent=None):
-        """文件夹公开列表：递归平铺相对路径；全部只下载，不做同源预览。"""
-        items, _truncated = _hosting_scan(folder)
+    def _render_hosting_folder(self, base, entry, folder, token, accent=None):
+        """文件夹公开列表：递归平铺相对路径；全部只下载，不做同源预览。
+
+        把共享 state 里的保留命名空间实路径传给 `_hosting_scan`，与 读取侧保护口径一致（发布祖先目录后 data/plugins 等不进入公开列表）。
+        """
+        items, _truncated = _hosting_scan(
+            folder, protected_paths=(base or {}).get("protected_paths") or ())
         files = []
         for rel, path, size, mtime in items:
             ext = os.path.splitext(path)[1].lower()
@@ -22677,6 +24280,7 @@ class _ServiceBase(_PreviewHandler):
                 .replace("__UPLOAD__", "0")
                 .replace("__WATCH_SIG__", "")
                 .replace("__EPOCH__", "")
+                .replace("__REV__", "null")
                 .replace("__SHOW_HIDDEN__", "0")
                 .replace("__ROOT_NAMES__", "{}")
                 .replace("__ROOT_IDS__", "{}")
@@ -22908,7 +24512,7 @@ class _ServiceBase(_PreviewHandler):
         next_path = _auth_safe_next((form.get("next") or ["/"])[0])
         csrf_form = (form.get("csrf") or [""])[0]
         csrf_cookie = _auth_cookie_value(self, _SERVICE_LOGIN_CSRF_COOKIE)
-        if not csrf_form or not csrf_cookie or not hmac.compare_digest(csrf_form, csrf_cookie):
+        if not csrf_form or not csrf_cookie or not _auth_const_eq(csrf_form, csrf_cookie):
             # 登录页/CSRF cookie 过期或浏览器未保存 cookie：换新 token 并把
             # 「页面已过期」提示带到 GET，而不是给一个没有上下文的裸 403 页面。
             if _auth_stderr_allowed(("login_csrf", ip)):
@@ -22930,41 +24534,57 @@ class _ServiceBase(_PreviewHandler):
         max_failures = int(auth.get("max_failures", 5))
         steps = list(auth.get("lockout_steps") or [900, 3600, 86400])
         ip_key = _auth_ip_key(ip)
-        ip_wait = _auth_ip_lock_left(base["data_dir"], username, ip_key)
-        if ip_wait > 0:
-            # 同一来源 IP 的锁定优先，且不再推进全局计数。
+        # 把“判锁 → 验密 → 记账”按来源 ip_key 串行。并发请求若都在
+        # 首个失败落库前通过判锁，就会各自 scrypt 验密并记账，把 auth_ip_state.failures
+        # 放大到并发数（旧行为 12 并发 → 12 次计数），削弱 的 5 次/15 分钟
+        # 限制。锁内只做状态判断与计数（验密 ~50ms 是有意的串行代价），审计/sleep/
+        # 重定向/session 创建都移到锁外，避免持锁做网络或磁盘 IO；锁内不重复验密。
+        pre_lock = 0.0      # 进入时已锁定：剩余秒数（0=未锁）
+        pre_scope = ""      # "ip" / "global"
+        fail_wait = 0       # 本次失败新触发的锁定秒数（0=只返回 bad）
+        fail_scope = ""     # "ip" / "global"
+        first_for_ip = False
+        user = None
+        with _auth_attempt_lock(ip_key):
+            ip_wait = _auth_ip_lock_left(base["data_dir"], username, ip_key)
+            if ip_wait > 0:
+                # 同一来源 IP 的锁定优先，且不再推进全局计数。
+                pre_lock, pre_scope = ip_wait, "ip"
+            else:
+                wait = _auth_lock_status(base["data_dir"], username)
+                if wait > 0:
+                    pre_lock, pre_scope = wait, "global"
+                else:
+                    user = _auth_verify_user(base["data_dir"], username, password)
+                    if user is None:
+                        # 只有该来源首次失败才推进全局计数；其余只累加来源自己的
+                        # 计数，因此单 IP（IPv6 按 /64 归并）无法把管理员锁到 1h/24h 档。
+                        ip_lock, first_for_ip = _auth_record_ip_failure(
+                            base["data_dir"], username, ip_key, max_failures, steps[0])
+                        lock = (_auth_record_failure(base["data_dir"], username,
+                                                     max_failures, steps)
+                                if first_for_ip else 0)
+                        fail_wait = max(int(ip_lock), int(lock))
+                        fail_scope = "ip" if ip_lock else "global"
+                    else:
+                        _auth_clear_failures(base["data_dir"], username)
+                        _auth_clear_ip_failures(base["data_dir"], username)
+        if pre_lock > 0:
             _auth_audit_throttled(base["data_dir"], "login_locked", username=username,
-                                  ip=ip, scope="ip", wait=int(ip_wait))
-            self._login_redirect(base, "locked", next_path, wait=max(1, int(ip_wait)))
+                                  ip=ip, scope=pre_scope, wait=int(pre_lock))
+            self._login_redirect(base, "locked", next_path, wait=max(1, int(pre_lock)))
             return
-        wait = _auth_lock_status(base["data_dir"], username)
-        if wait > 0:
-            _auth_audit_throttled(base["data_dir"], "login_locked", username=username,
-                                  ip=ip, scope="global", wait=int(wait))
-            self._login_redirect(base, "locked", next_path, wait=max(1, int(wait)))
-            return
-        user = _auth_verify_user(base["data_dir"], username, password)
         if user is None:
-            # 只有该来源首次失败才推进全局计数；其余只累加来源自己的计数，
-            # 因此单 IP（IPv6 按 /64 归并）无法把管理员锁到 1h/24h 档。
-            ip_lock, first_for_ip = _auth_record_ip_failure(
-                base["data_dir"], username, ip_key, max_failures, steps[0])
-            lock = (_auth_record_failure(base["data_dir"], username, max_failures, steps)
-                    if first_for_ip else 0)
             _auth_audit(base["data_dir"], "login_failed", username=username, ip=ip,
                         global_counted=bool(first_for_ip))
             time.sleep(0.08)
-            wait = max(int(ip_lock), int(lock))
-            if wait > 0:
+            if fail_wait > 0:
                 _auth_audit_throttled(base["data_dir"], "login_locked", username=username,
-                                      ip=ip, scope="ip" if ip_lock else "global",
-                                      seconds=wait)
-                self._login_redirect(base, "locked", next_path, wait=wait)
+                                      ip=ip, scope=fail_scope, seconds=fail_wait)
+                self._login_redirect(base, "locked", next_path, wait=fail_wait)
             else:
                 self._login_redirect(base, "bad", next_path)
             return
-        _auth_clear_failures(base["data_dir"], username)
-        _auth_clear_ip_failures(base["data_dir"], username)
         token, _csrf, expires = _auth_create_session(
             base["data_dir"], user["id"], auth.get("session_hours", 12))
         secure = _auth_cookie_secure(self, auth)
@@ -22982,7 +24602,7 @@ class _ServiceBase(_PreviewHandler):
     def _csrf_ok(self, st):
         token = self.headers.get("X-CSRF-Token", "")
         expected = st.get("csrf") or ""
-        return bool(token and expected and hmac.compare_digest(token, expected))
+        return bool(token and expected and _auth_const_eq(token, expected))
 
     def _client_gone(self):
         """大复制期间探测客户端是否已断开（select + MSG_PEEK，不消费请求数据）。"""
@@ -23010,9 +24630,15 @@ class _ServiceBase(_PreviewHandler):
             raise _FsError(400, "请求为空")
         if length > limit:
             raise _FsError(413, "请求过大")
+        # 客户端只发 Content-Length 不发送/慢发 body 时，`read` 会等到读超时。
+        # socket.timeout 是 OSError 子类；转 408 而不是冒泡断连。长度/JSON 错误保持原样。
         try:
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+            raw = self.rfile.read(length)
+        except OSError:
+            raise _FsError(408, "请求读取超时")
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, RecursionError):
             raise _FsError(400, "JSON 无效")
         if not isinstance(data, dict):
             raise _FsError(400, "JSON 必须是对象")
@@ -23171,7 +24797,7 @@ class _ServiceBase(_PreviewHandler):
                 self.send_error(exc.status)
                 return
         expected = st.get("csrf") or ""
-        if not csrf or not expected or not hmac.compare_digest(csrf, expected):
+        if not csrf or not expected or not _auth_const_eq(csrf, expected):
             self.send_error(403)
             return
         token = _auth_cookie_value(self, _SERVICE_SESSION_COOKIE)
@@ -23217,13 +24843,9 @@ class _ServiceBase(_PreviewHandler):
         if not session:
             self._redirect("/login?next=" + _quote(self.path, safe="/-._~"))
             return
-        # **不复制** base。`next_key`/`next_dir` 是整数，浅拷贝后递增只写副本，
-        # 下一请求又从旧值取号，导致不同目录的同名文件拿到同一个 key。session 字段直接
-        # 挂在共享 state 上（单管理员；并发请求同属一个会话）。
-        st = base
+        # 共享索引字段仍写 base（保证取号连续），session 字段留在请求 overlay。
+        st = _RequestState(base)
         st.update(session)
-        st["csrf"] = session["csrf"]
-        st["username"] = session["username"]
         self._request_state = st
         # 插件 launch URL 短 TTL；长开标签页/重开插件前取新鲜 token。
         if path.startswith("/api/plugins/") and path.endswith("/launch"):
@@ -23292,11 +24914,9 @@ class _ServiceBase(_PreviewHandler):
             self._send_bytes(json.dumps({"success": False, "error": "未登录"}).encode("utf-8"),
                              "application/json", status=401)
             return
-        # 同 GET，共享 state，保证 /ls、上传、刷新取号连续。
-        st = base
+        # 同 GET，共享 state；session 字段不写共享 dict。
+        st = _RequestState(base)
         st.update(session)
-        st["csrf"] = session["csrf"]
-        st["username"] = session["username"]
         self._request_state = st
         if not _auth_origin_ok(self):
             self.send_error(403)
@@ -23306,8 +24926,7 @@ class _ServiceBase(_PreviewHandler):
         # 不带该头的脚本调用保持兼容（/logout、只读 /zip 除外）。
         if path not in ("/logout", "/zip"):
             sent_epoch = self.headers.get("X-State-Epoch", "")
-            if sent_epoch and not hmac.compare_digest(
-                    sent_epoch, str(st.get("epoch") or "")):
+            if sent_epoch and not _auth_const_eq(sent_epoch, str(st.get("epoch") or "")):
                 self._send_json({"success": False, "error": "索引已过期，请刷新页面"},
                                 status=409)
                 return
@@ -23413,20 +25032,9 @@ class _ServiceBase(_PreviewHandler):
         super().do_POST()
 
     def log_message(self, fmt, *args):
-        # 分享/托管 token 是 bearer 凭据，访问日志里必须脱敏。
+        # bearer token 与私有 id 不能明文落日志。
         line = fmt % args
-        line = re.sub(r"/s/[A-Za-z0-9_-]{12,}", "/s/<redacted>", line)
-        line = re.sub(r"/h/[A-Za-z0-9_-]{12,}", "/h/<redacted>", line)
-        # /pv 与 /apps 的 launch token 也是 bearer capability，不能明文落日志。
-        line = re.sub(r"/pv/\d+\.[^/\s\"']+", "/pv/<redacted>", line)
-        line = re.sub(r"/apps/([^/\s\"']+)/\d+\.[A-Za-z0-9_-]+",
-                      r"/apps/\1/<redacted>", line)
-        # blob id 也是插件私有数据的地址，日志里不落明文。
-        # 分片会话 id 同样脱敏（complete/cancel 后缀保留）。
-        line = re.sub(r"/api/plugins/([^/\s\"']+)/blob/session/[A-Za-z0-9_-]+",
-                      r"/api/plugins/\1/blob/session/<redacted>", line)
-        line = re.sub(r"/api/plugins/([^/\s\"']+)/blob/[A-Za-z0-9_-]+",
-                      r"/api/plugins/\1/blob/<redacted>", line)
+        line = _redact_access_log(line)
         print("[http] %s" % line, file=sys.stderr, flush=True)
 
 
@@ -23440,7 +25048,6 @@ class _ServiceHandler(_ShareRoutes, _PluginRoutes, _FileRoutes, _ServiceBase):
 # 只做绑定、线程、关闭与启动编排；HTTP 路由在 routes_base.py 与 routes_*.py，
 # 索引状态在 preview.py。
 
-import http.server
 import os
 import secrets
 import signal
@@ -23460,6 +25067,8 @@ try:
         _validate_allow_roots,
     )
     from .core import (
+        _SERVICE_MAX_CONNECTIONS,
+        _BoundedThreadingHTTPServer,
         _cleanup_stale_temps,
         _cleanup_stale_temps_bg,
         _display_host,
@@ -23514,11 +25123,6 @@ except ImportError:
     pass  # 合并模式：先拼接的模块已在全局空间
 
 
-# 每连接一线程，必须给并发连接设上限；满时直接 503，避免匿名慢连接
-# 把线程/fd 打满（`timeout` 只限制单连接空闲时长，不限制连接条数）。
-_SERVICE_MAX_CONNECTIONS = 128
-
-
 _SERVICE_LOCK_NAME = "service.lock"
 
 
@@ -23553,41 +25157,6 @@ def _release_service_lock(fd):
         os.close(fd)
     except OSError:
         pass
-
-
-class _BoundedThreadingHTTPServer(http.server.ThreadingHTTPServer):
-    """有界连接槽的 ThreadingHTTPServer。
-
-    `ThreadingMixIn` 每 accept 一个连接就起一个线程；`timeout` 只能让单连接在
-    60s 空闲后断开，挡不住“同时开 N 条连接保持慢发”的匿名耗尽。这里用
-    `BoundedSemaphore` 限制同时处理的连接数，满时直接 503 + close，不进入排队。
-    """
-
-    def __init__(self, addr, handler, max_connections=_SERVICE_MAX_CONNECTIONS):
-        self.max_connections = max(1, int(max_connections))
-        self._slots = threading.BoundedSemaphore(self.max_connections)
-        super().__init__(addr, handler)
-
-    def process_request(self, request, client_address):
-        if not self._slots.acquire(blocking=False):
-            try:
-                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\n"
-                                b"Connection: close\r\nContent-Length: 0\r\n\r\n")
-            except OSError:
-                pass
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except BaseException:
-            self._slots.release()
-            raise
-
-    def process_request_thread(self, request, client_address):
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self._slots.release()
 
 
 class _ServiceServer:
@@ -23871,25 +25440,33 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import stat
 import sys
 import threading
+from urllib.parse import parse_qs as _parse_qs
 from urllib.parse import urlsplit
 
 try:
     from .auth import _auth_audit, _csp_nonce, _login_csp
     from .config import _PEEK_VERSION, _peekserver_data_dir
-    from .core import _detect_lan_ip
+    from .core import (
+        _STATE_LOCK,
+        _USB_MARKER,
+        _BoundedThreadingHTTPServer,
+        _detect_lan_ip,
+        _redact_access_log,
+    )
     from .fs import _fs_sources, _fs_write_guard, _FsError
     from .preview import (
         _bind_error_detail,
+        _client_files_snapshot,
         _PreviewHandler,
         _service_refresh_files,
         _service_state,
     )
     from .routes_base import _ServiceBase
     from .routes_files import _FileRoutes
-    from .service_core import _BoundedThreadingHTTPServer
     from .settings import _ACCENT_DEFAULT, _accent_current
     from .template import _SHARE_UNLOCK_TEMPLATE
 except ImportError:
@@ -23897,7 +25474,6 @@ except ImportError:
 
 
 _USB_DEFAULT_PORT = 8090
-_USB_MARKER = ".peekserver-usb"
 _USB_POLL_DEFAULT = 1.0
 _USB_RESERVE_MIN = 512 * 1024 * 1024
 _USB_PSEUDO_FS = frozenset((
@@ -23908,7 +25484,7 @@ _USB_PSEUDO_FS = frozenset((
 ))
 _USB_WRITE_POST = frozenset((
     "/fs/mkdir", "/fs/newfile", "/fs/rename", "/fs/write", "/fs/copy",
-    "/fs/move", "/fs/delete", "/upload", "/upload/dirs",
+    "/fs/move", "/fs/delete", "/upload", "/upload/dirs", "/hidden",
 ))
 
 
@@ -23957,14 +25533,26 @@ def _usb_mounts():
 
 
 def _usb_mount_point(path):
-    """返回该路径的挂载信息；不是挂载点返回 None。"""
+    """返回该路径的挂载信息；不是挂载点返回 None。
+
+    systemd/udisks 的 automount（如 `/run/media/<卷标>`）会先在挂载点挂一个
+    autofs 占位、再把真文件系统**叠在上面**，于是 mountinfo 里同一路径有两条
+    （autofs 在前、真 FS 在后，后者 parent 是前者）。旧实现返回**第一条**匹配，
+    拿到 autofs → 被 `_usb_present()` 判成“缺席”，真机上自动寻盘 / `--label` /
+    显式路径三条路会一起失效（loop 测试盘没有 automount，故  真机验收未暴露）。
+    现在优先返回**最上层（最后出现）的非伪文件系统**；只有伪条目时原样返回，
+    让“automount 占位视为缺席”的门控语义保持不变。
+    """
     try:
         real = os.path.realpath(path)
     except OSError:
         return None
-    for entry in _usb_mounts():
-        if entry["path"] == real:
+    matches = [entry for entry in _usb_mounts() if entry["path"] == real]
+    for entry in reversed(matches):
+        if not _usb_is_pseudo(entry):
             return entry
+    if matches:
+        return matches[-1]
     if os.path.ismount(real):
         return {"path": real, "fstype": "", "source": "", "opts": ""}
     return None
@@ -24178,7 +25766,7 @@ def _usb_build_state(root, cfg):
                  or os.path.basename(root.rstrip("/\\")) or root)
     roots = [{"path": root, "name": root_name, "read_only": read_only}]
     st = _service_state(roots, show_hidden=False,
-                        protected_paths=[cfg.get("data_dir") or ""])
+                        protected_paths=[cfg.get("data_dir") or ""], usb=True)
     total, free = _usb_space(root)
     used = _usb_usage(root)
     cap = _usb_capacity(cfg.get("size"), total, free, bool(cfg.get("require_mount")))
@@ -24198,7 +25786,12 @@ def _usb_build_state(root, cfg):
         "upload": {"max_bytes": max(0, cap - used)},
         "trash": {"retention_days": 0},
         "plugins": [],
+        # 配额预留与 job 完成后的用量回调（异步复制用）。
+        "usb_reserved": 0,
+        "usb_quota_lock": threading.Lock(),
     })
+    st["usb_usage"] = lambda: _usb_usage(st.get("usb_root") or "")
+    st["usb_after_write"] = lambda: _usb_after_write(st)
     st["pv_secret"] = secrets.token_bytes(32)
     if read_only:
         print("[usb] %s 只读（手动 --read-only 或文件系统 ro）" % root,
@@ -24213,7 +25806,9 @@ def _usb_update_usage(st):
         used = _usb_usage(st.get("usb_root") or "")
         st["usb_free"] = free
         st["usb_used"] = used
-        st["upload"]["max_bytes"] = max(0, int(st.get("usb_capacity") or 0) - used)
+        st["upload"]["max_bytes"] = max(
+            0, int(st.get("usb_capacity") or 0) - used
+            - int(st.get("usb_reserved") or 0))
     except OSError:
         pass
 
@@ -24228,22 +25823,47 @@ def _usb_after_write(st):
 
 
 def _usb_host_name(host_header):
-    """从 Host 头取主机名（支持 [IPv6]:port）。"""
+    """从 Host 头取主机名（支持 [IPv6]:port），严格拒绝多余冒号/非法端口。
+
+    旧实现只取首冒号前段，`<ip>:<port>:evil` 会被当成合法 IP；无/空 Host
+    也直接放行。浏览器正常请求构造不出这些形态，但匿名面不应把校验建立在
+    “客户端会按规范发送”的假设上。
+    """
     value = str(host_header or "").strip()
     if not value:
         return ""
     if value.startswith("["):
         end = value.find("]")
-        return value[1:end] if end > 0 else ""
-    return value.split(":", 1)[0]
+        if end <= 0:
+            return ""
+        name = value[1:end]
+        rest = value[end + 1:]
+        if rest:
+            if not rest.startswith(":"):
+                return ""
+            port = rest[1:]
+            if not port.isdigit() or not 1 <= int(port) <= 65535:
+                return ""
+        return name
+    if value.count(":") > 1:
+        return ""
+    name, sep, port = value.partition(":")
+    if not name:
+        return ""
+    if sep and (not port.isdigit() or not 1 <= int(port) <= 65535):
+        return ""
+    return name
 
 
 def _usb_host_ok(handler, st):
     """Host 校验：允许 IP 字面量/localhost；域名需显式配置，挡 DNS rebinding。"""
-    host = handler.headers.get("Host", "")
-    if not host:
-        return True
+    values = handler.headers.get_all("Host") or []
+    if len(values) != 1:
+        return False
+    host = values[0]
     name = _usb_host_name(host)
+    if not name:
+        return False
     if name in ("localhost", "127.0.0.1", "::1"):
         return True
     try:
@@ -24255,19 +25875,32 @@ def _usb_host_ok(handler, st):
 
 
 def _usb_origin_ok(handler, st):
-    """无鉴权写请求的 Origin 校验；缺 Origin（curl/CLI）允许，null 拒绝。"""
+    """无鉴权写请求的 Origin 校验；缺 Origin（curl/CLI）允许，null 拒绝。
+
+    额外要求 http/https 绝对 Origin，拒绝 `//host` 这种无 scheme 形式与
+    userinfo；仍比较完整 netloc（含端口）与 Host。
+    """
     origin = handler.headers.get("Origin") or handler.headers.get("Referer")
     if not origin:
         return True
-    if str(origin).strip().lower() == "null":
+    raw = str(origin).strip()
+    if raw.lower() == "null":
         return False
     try:
-        parsed = urlsplit(str(origin))
+        parsed = urlsplit(raw)
     except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    if parsed.username is not None or parsed.password is not None:
         return False
     if not parsed.hostname:
         return False
-    return parsed.netloc == handler.headers.get("Host", "")
+    try:
+        parsed.port  # 非法端口在 urlsplit 访问时抛 ValueError
+    except ValueError:
+        return False
+    return parsed.netloc.lower() == str(handler.headers.get("Host", "")).lower()
 
 
 def _usb_absent_page(st):
@@ -24295,6 +25928,63 @@ def _usb_absent_page(st):
             .replace("__HINT_CLASS__", " error")
             .replace("__CSP_NONCE__", nonce))
     return page.encode("utf-8"), nonce
+
+
+def _usb_drop_index_subtree(st, path):
+    """删除目录后从内存索引移除整棵子树（含已加载的子孙）。
+
+    `_service_refresh_files(force=True)` 只重扫根 + loaded_dirs，不会清理已删除
+    父目录下残留的 dir_paths/dirs/file_meta；只重建 epoch 又会让旧页面 key 失效。
+    这里只做定向清理，随后 `_usb_after_write` 再刷新根与用量。
+    """
+    try:
+        target = os.path.realpath(path)
+    except OSError:
+        return
+
+    def under(value):
+        try:
+            return os.path.commonpath([target, os.path.realpath(value)]) == target
+        except (OSError, ValueError):
+            return False
+
+    with _STATE_LOCK:
+        files_map = st.get("files") or {}
+        gone = set()
+        for key, value in list(files_map.items()):
+            if under(value):
+                gone.add(key)
+                files_map.pop(key, None)
+                for name in ("names", "file_meta", "by_abspath"):
+                    (st.get(name) or {}).pop(value, None)
+        if gone:
+            raw = st.get("raw_map") or {}
+            for raw_key, file_key in list(raw.items()):
+                if file_key in gone:
+                    raw.pop(raw_key, None)
+        dir_paths = st.get("dir_paths") or {}
+        dir_ids = st.get("dir_ids") or {}
+        for did, value in list(dir_paths.items()):
+            if under(value):
+                dir_paths.pop(did, None)
+                dir_ids.pop(value, None)
+        for value in list(dir_ids.keys()):
+            if under(value):
+                dir_ids.pop(value, None)
+        dirs = st.get("dirs") or {}
+        for parent in list(dirs.keys()):
+            if under(parent):
+                dirs.pop(parent, None)
+                continue
+            recs = [rec for rec in dirs[parent]
+                    if not under(rec.get("path") or "")]
+            if len(recs) != len(dirs[parent]):
+                dirs[parent] = recs
+        for name in ("loaded_dirs", "dir_sig"):
+            mapping = st.get(name) or {}
+            for value in list(mapping.keys()):
+                if under(value):
+                    mapping.pop(value, None)
 
 
 class _UsbHandler(_FileRoutes, _ServiceBase):
@@ -24368,6 +26058,7 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
             return
         root = os.path.realpath(st.get("usb_root") or "")
         done, errors = 0, []
+        removed_dirs = []
         for src, is_dir in sources:
             name = os.path.basename(src)
             try:
@@ -24376,6 +26067,7 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
                 _fs_write_guard(st, src)
                 if is_dir:
                     shutil.rmtree(src)
+                    removed_dirs.append(src)
                 else:
                     os.unlink(src)
                 done += 1
@@ -24385,8 +26077,53 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
                 errors.append({"name": name, "status": exc.status, "error": exc.message})
             except OSError as exc:
                 errors.append({"name": name, "status": 500, "error": str(exc)})
+        for path in removed_dirs:
+            _usb_drop_index_subtree(st, path)
         _usb_after_write(st)
         self._send_json({"success": not errors, "done": done, "errors": errors,
+                         "trash_count": 0})
+
+    def _handle_usb_refresh(self, st):
+        """USB 的 `/refresh`：手动刷新（`?full=1`，客户端写后 rescan 也带）直接回全量索引。
+
+        写处理器在回响应前已经 `_usb_after_write()` eager 刷过索引（`GET /`、
+        `/ls`、`/zip` 依赖它最新），因此客户端随后的 `/refresh?full=1` 若沿用
+        `_service_refresh_files()` 的前后签名比较，`_index_sig()` 恒等 → `changed:false`
+        → 前端按  快路径忽略，删除/新建/上传后列表要整页刷新才更新（真机反馈
+        「删除不会自动更新」）。这里把手动刷新的语义定为「给我当前索引」；5s 轮询
+        （无 `full`）仍走签名快路径，未变化不传全量。
+        """
+        self._drain_body()  # service/preview 两个分支都在这里汇合，不读会 RST
+        query = _parse_qs(urlsplit(self.path).query)
+        full = (query.get("full") or [""])[0].lower() in ("1", "true", "yes")
+        since = None
+        raw_since = (query.get("since") or [""])[0]
+        if raw_since:
+            try:
+                since = int(raw_since)
+            except ValueError:
+                since = None
+        if full:
+            _service_refresh_files(st, force=True)
+            changed = True
+        else:
+            _added, scan_changed = _service_refresh_files(st, force=False)
+            changed = bool(scan_changed)
+        with _STATE_LOCK:
+            rev = int(st.get("index_rev") or 0)
+        if since is not None and since != rev:
+            changed = True
+        if not changed:
+            self._send_json({"success": True, "changed": False,
+                             "trash_count": 0, "rev": rev})
+            return
+        _usb_update_usage(st)
+        files, rev = _client_files_snapshot(st)
+        with _STATE_LOCK:
+            dirs = [rec for recs in list((st.get("dirs") or {}).values())
+                    for rec in list(recs)]
+        self._send_json({"success": True, "changed": True, "rev": rev,
+                         "files": files, "dirs": dirs,
                          "trash_count": 0})
 
     def do_POST(self):
@@ -24435,17 +26172,20 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
         if path.startswith("/fs/job/") and path.endswith("/cancel"):
             self._handle_job_cancel(st, path[len("/fs/job/"):-len("/cancel")])
             return
-        if path in ("/refresh", "/zip"):
-            # 复用 preview 的 refresh/zip；USB 无 session/CSRF，由上面的 Origin 校验兜底。
+        if path == "/refresh":
+            # 手动刷新必须回全量（写处理器 eager refresh 会让签名比较恒等）。
+            self._handle_usb_refresh(st)
+            return
+        if path == "/zip":
+            # 复用 preview 的 zip；USB 无 session/CSRF，由上面的 Origin 校验兜底。
             _PreviewHandler.do_POST(self)
-            if path == "/refresh":
-                _usb_update_usage(st)
             return
         self.send_error(404)
 
     def log_message(self, fmt, *args):
         line = fmt % args
         line = line.replace("\n", " ").replace("\r", " ")
+        line = _redact_access_log(line)
         print("[usb-http] %s" % line, file=sys.stderr, flush=True)
 
     def handle_error(self, request, client_address):
@@ -24460,12 +26200,42 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
         super().handle_error(request, client_address)
 
 
-def _usb_is_public_bind(host):
+def _usb_is_wildcard_bind(host):
+    """0.0.0.0 / ::（含 [::]）等未指定地址=监听所有接口。"""
     try:
-        addr = ipaddress.ip_address(str(host).strip("[]"))
+        addr = ipaddress.ip_address(str(host).strip().strip("[]"))
     except ValueError:
         return False
-    return bool(addr.is_global)
+    return bool(addr.is_unspecified)
+
+
+def _usb_is_public_bind(host):
+    """公网单播地址或通配地址都按潜在公网暴露处理。
+
+    旧实现只看 ``is_global``，``0.0.0.0``/``::`` 会被当成安全绑定，从而绕过
+    ``--allow-public`` 拒绝——这是无鉴权面，通配=监听所有接口（含公网）。
+    主机名按解析结果判断，避免 ``--host 解析到公网的域名`` 绕过守卫。
+    """
+    raw = str(host).strip().strip("[]")
+    if not raw:
+        return False
+    try:
+        addr = ipaddress.ip_address(raw)
+        return bool(addr.is_global or addr.is_unspecified)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(raw, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    for info in infos:
+        try:
+            addr = ipaddress.ip_address(info[4][0])
+        except (IndexError, ValueError):
+            continue
+        if addr.is_global or addr.is_unspecified:
+            return True
+    return False
 
 
 def _usb_resolve(path, label, allow_plain):
@@ -24496,10 +26266,18 @@ def run_usb(path=None, label=None, host=None, port=None, size=None,
     data_dir = _peekserver_data_dir(data_dir)
     size_bytes = _usb_parse_size(size)
     bind_host = str(host or "").strip() or (_detect_lan_ip() or "127.0.0.1")
+    # [::] 是 IPv6 通配的常见写法；判断用 helper 去括号，绑定需裸 ::。
+    if bind_host.startswith("[") and bind_host.endswith("]"):
+        bind_host = bind_host[1:-1]
     if _usb_is_public_bind(bind_host) and not allow_public:
-        raise ValueError("拒绝把无鉴权的 U 盘服务绑到公网地址 %s；确需如此加 --allow-public"
-                         % bind_host)
-    if bind_host in ("0.0.0.0", "::"):
+        if _usb_is_wildcard_bind(bind_host):
+            raise ValueError(
+                "拒绝把无鉴权的网络 USB 绑到通配地址 %s（会监听所有接口，含公网）；"
+                "确需如此加 --allow-public" % bind_host)
+        raise ValueError(
+            "拒绝把无鉴权的网络 USB 绑到公网地址 %s；确需如此加 --allow-public"
+            % bind_host)
+    if _usb_is_wildcard_bind(bind_host):
         print("[usb] [WARN] 绑定所有接口：同网段任何人可读写，请用防火墙限制在 LAN",
               file=sys.stderr, flush=True)
     port = _USB_DEFAULT_PORT if port is None else int(port)
@@ -24660,6 +26438,7 @@ try:
     )
     from .service_config import (  # noqa: E402, F401
         _config_hosting,
+        _config_plugins_dir,
         _config_roots,
         _load_service_config,
         service_auth_username,
@@ -25423,6 +27202,17 @@ def _link_cli_state(args):
         "files": {},
         "dir_paths": {},
     }
+    # 保留命名空间（数据/配置/插件目录）与 Web 面同一份过滤；缺保护列表时
+    # `peekserver link hosting <受保护路径>` 仍能发布 data/config/plugins。
+    plugins_dir = _config_plugins_dir(cfg, data_dir, os.path.dirname(cfg_file))[0]
+    protected = []
+    for raw in (data_dir, cfg_file, plugins_dir):
+        if raw:
+            try:
+                protected.append(os.path.realpath(raw))
+            except OSError:
+                pass
+    st["protected_paths"] = protected
     return cfg, st
 
 
@@ -25685,7 +27475,7 @@ def build_parser():
     p.add_argument("--version", action="version", version="peekserver %s" % _PEEK_VERSION)
     # metavar 固定展示=只列公开子命令（daemon 是内部入口，不宣传）
     sub = p.add_subparsers(dest="command",
-                           metavar="{serve,run,user,config,close,status,sweep,set,unset,sets,trash,link}")
+                           metavar="{serve,run,usb,user,config,close,status,sweep,set,unset,sets,accent,trash,link}")
 
     sp = sub.add_parser("serve", help="启动（或替换）预览服务，打印链接")
     sp.add_argument("paths", nargs="*", help="文件或目录（缺省=当前目录）")

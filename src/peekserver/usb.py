@@ -12,25 +12,33 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import stat
 import sys
 import threading
+from urllib.parse import parse_qs as _parse_qs
 from urllib.parse import urlsplit
 
 try:
     from .auth import _auth_audit, _csp_nonce, _login_csp
     from .config import _PEEK_VERSION, _peekserver_data_dir
-    from .core import _detect_lan_ip
+    from .core import (
+        _STATE_LOCK,
+        _USB_MARKER,
+        _BoundedThreadingHTTPServer,
+        _detect_lan_ip,
+        _redact_access_log,
+    )
     from .fs import _fs_sources, _fs_write_guard, _FsError
     from .preview import (
         _bind_error_detail,
+        _client_files_snapshot,
         _PreviewHandler,
         _service_refresh_files,
         _service_state,
     )
     from .routes_base import _ServiceBase
     from .routes_files import _FileRoutes
-    from .service_core import _BoundedThreadingHTTPServer
     from .settings import _ACCENT_DEFAULT, _accent_current
     from .template import _SHARE_UNLOCK_TEMPLATE
 except ImportError:
@@ -38,7 +46,6 @@ except ImportError:
 
 
 _USB_DEFAULT_PORT = 8090
-_USB_MARKER = ".peekserver-usb"
 _USB_POLL_DEFAULT = 1.0
 _USB_RESERVE_MIN = 512 * 1024 * 1024
 _USB_PSEUDO_FS = frozenset((
@@ -49,7 +56,7 @@ _USB_PSEUDO_FS = frozenset((
 ))
 _USB_WRITE_POST = frozenset((
     "/fs/mkdir", "/fs/newfile", "/fs/rename", "/fs/write", "/fs/copy",
-    "/fs/move", "/fs/delete", "/upload", "/upload/dirs",
+    "/fs/move", "/fs/delete", "/upload", "/upload/dirs", "/hidden",
 ))
 
 
@@ -98,14 +105,26 @@ def _usb_mounts():
 
 
 def _usb_mount_point(path):
-    """返回该路径的挂载信息；不是挂载点返回 None。"""
+    """返回该路径的挂载信息；不是挂载点返回 None。
+
+    systemd/udisks 的 automount（如 `/run/media/<卷标>`）会先在挂载点挂一个
+    autofs 占位、再把真文件系统**叠在上面**，于是 mountinfo 里同一路径有两条
+    （autofs 在前、真 FS 在后，后者 parent 是前者）。旧实现返回**第一条**匹配，
+    拿到 autofs → 被 `_usb_present()` 判成“缺席”，真机上自动寻盘 / `--label` /
+    显式路径三条路会一起失效（loop 测试盘没有 automount，故  真机验收未暴露）。
+    现在优先返回**最上层（最后出现）的非伪文件系统**；只有伪条目时原样返回，
+    让“automount 占位视为缺席”的门控语义保持不变。
+    """
     try:
         real = os.path.realpath(path)
     except OSError:
         return None
-    for entry in _usb_mounts():
-        if entry["path"] == real:
+    matches = [entry for entry in _usb_mounts() if entry["path"] == real]
+    for entry in reversed(matches):
+        if not _usb_is_pseudo(entry):
             return entry
+    if matches:
+        return matches[-1]
     if os.path.ismount(real):
         return {"path": real, "fstype": "", "source": "", "opts": ""}
     return None
@@ -319,7 +338,7 @@ def _usb_build_state(root, cfg):
                  or os.path.basename(root.rstrip("/\\")) or root)
     roots = [{"path": root, "name": root_name, "read_only": read_only}]
     st = _service_state(roots, show_hidden=False,
-                        protected_paths=[cfg.get("data_dir") or ""])
+                        protected_paths=[cfg.get("data_dir") or ""], usb=True)
     total, free = _usb_space(root)
     used = _usb_usage(root)
     cap = _usb_capacity(cfg.get("size"), total, free, bool(cfg.get("require_mount")))
@@ -339,7 +358,12 @@ def _usb_build_state(root, cfg):
         "upload": {"max_bytes": max(0, cap - used)},
         "trash": {"retention_days": 0},
         "plugins": [],
+        # 配额预留与 job 完成后的用量回调（异步复制用）。
+        "usb_reserved": 0,
+        "usb_quota_lock": threading.Lock(),
     })
+    st["usb_usage"] = lambda: _usb_usage(st.get("usb_root") or "")
+    st["usb_after_write"] = lambda: _usb_after_write(st)
     st["pv_secret"] = secrets.token_bytes(32)
     if read_only:
         print("[usb] %s 只读（手动 --read-only 或文件系统 ro）" % root,
@@ -354,7 +378,9 @@ def _usb_update_usage(st):
         used = _usb_usage(st.get("usb_root") or "")
         st["usb_free"] = free
         st["usb_used"] = used
-        st["upload"]["max_bytes"] = max(0, int(st.get("usb_capacity") or 0) - used)
+        st["upload"]["max_bytes"] = max(
+            0, int(st.get("usb_capacity") or 0) - used
+            - int(st.get("usb_reserved") or 0))
     except OSError:
         pass
 
@@ -369,22 +395,47 @@ def _usb_after_write(st):
 
 
 def _usb_host_name(host_header):
-    """从 Host 头取主机名（支持 [IPv6]:port）。"""
+    """从 Host 头取主机名（支持 [IPv6]:port），严格拒绝多余冒号/非法端口。
+
+    旧实现只取首冒号前段，`<ip>:<port>:evil` 会被当成合法 IP；无/空 Host
+    也直接放行。浏览器正常请求构造不出这些形态，但匿名面不应把校验建立在
+    “客户端会按规范发送”的假设上。
+    """
     value = str(host_header or "").strip()
     if not value:
         return ""
     if value.startswith("["):
         end = value.find("]")
-        return value[1:end] if end > 0 else ""
-    return value.split(":", 1)[0]
+        if end <= 0:
+            return ""
+        name = value[1:end]
+        rest = value[end + 1:]
+        if rest:
+            if not rest.startswith(":"):
+                return ""
+            port = rest[1:]
+            if not port.isdigit() or not 1 <= int(port) <= 65535:
+                return ""
+        return name
+    if value.count(":") > 1:
+        return ""
+    name, sep, port = value.partition(":")
+    if not name:
+        return ""
+    if sep and (not port.isdigit() or not 1 <= int(port) <= 65535):
+        return ""
+    return name
 
 
 def _usb_host_ok(handler, st):
     """Host 校验：允许 IP 字面量/localhost；域名需显式配置，挡 DNS rebinding。"""
-    host = handler.headers.get("Host", "")
-    if not host:
-        return True
+    values = handler.headers.get_all("Host") or []
+    if len(values) != 1:
+        return False
+    host = values[0]
     name = _usb_host_name(host)
+    if not name:
+        return False
     if name in ("localhost", "127.0.0.1", "::1"):
         return True
     try:
@@ -396,19 +447,32 @@ def _usb_host_ok(handler, st):
 
 
 def _usb_origin_ok(handler, st):
-    """无鉴权写请求的 Origin 校验；缺 Origin（curl/CLI）允许，null 拒绝。"""
+    """无鉴权写请求的 Origin 校验；缺 Origin（curl/CLI）允许，null 拒绝。
+
+    额外要求 http/https 绝对 Origin，拒绝 `//host` 这种无 scheme 形式与
+    userinfo；仍比较完整 netloc（含端口）与 Host。
+    """
     origin = handler.headers.get("Origin") or handler.headers.get("Referer")
     if not origin:
         return True
-    if str(origin).strip().lower() == "null":
+    raw = str(origin).strip()
+    if raw.lower() == "null":
         return False
     try:
-        parsed = urlsplit(str(origin))
+        parsed = urlsplit(raw)
     except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    if parsed.username is not None or parsed.password is not None:
         return False
     if not parsed.hostname:
         return False
-    return parsed.netloc == handler.headers.get("Host", "")
+    try:
+        parsed.port  # 非法端口在 urlsplit 访问时抛 ValueError
+    except ValueError:
+        return False
+    return parsed.netloc.lower() == str(handler.headers.get("Host", "")).lower()
 
 
 def _usb_absent_page(st):
@@ -436,6 +500,63 @@ def _usb_absent_page(st):
             .replace("__HINT_CLASS__", " error")
             .replace("__CSP_NONCE__", nonce))
     return page.encode("utf-8"), nonce
+
+
+def _usb_drop_index_subtree(st, path):
+    """删除目录后从内存索引移除整棵子树（含已加载的子孙）。
+
+    `_service_refresh_files(force=True)` 只重扫根 + loaded_dirs，不会清理已删除
+    父目录下残留的 dir_paths/dirs/file_meta；只重建 epoch 又会让旧页面 key 失效。
+    这里只做定向清理，随后 `_usb_after_write` 再刷新根与用量。
+    """
+    try:
+        target = os.path.realpath(path)
+    except OSError:
+        return
+
+    def under(value):
+        try:
+            return os.path.commonpath([target, os.path.realpath(value)]) == target
+        except (OSError, ValueError):
+            return False
+
+    with _STATE_LOCK:
+        files_map = st.get("files") or {}
+        gone = set()
+        for key, value in list(files_map.items()):
+            if under(value):
+                gone.add(key)
+                files_map.pop(key, None)
+                for name in ("names", "file_meta", "by_abspath"):
+                    (st.get(name) or {}).pop(value, None)
+        if gone:
+            raw = st.get("raw_map") or {}
+            for raw_key, file_key in list(raw.items()):
+                if file_key in gone:
+                    raw.pop(raw_key, None)
+        dir_paths = st.get("dir_paths") or {}
+        dir_ids = st.get("dir_ids") or {}
+        for did, value in list(dir_paths.items()):
+            if under(value):
+                dir_paths.pop(did, None)
+                dir_ids.pop(value, None)
+        for value in list(dir_ids.keys()):
+            if under(value):
+                dir_ids.pop(value, None)
+        dirs = st.get("dirs") or {}
+        for parent in list(dirs.keys()):
+            if under(parent):
+                dirs.pop(parent, None)
+                continue
+            recs = [rec for rec in dirs[parent]
+                    if not under(rec.get("path") or "")]
+            if len(recs) != len(dirs[parent]):
+                dirs[parent] = recs
+        for name in ("loaded_dirs", "dir_sig"):
+            mapping = st.get(name) or {}
+            for value in list(mapping.keys()):
+                if under(value):
+                    mapping.pop(value, None)
 
 
 class _UsbHandler(_FileRoutes, _ServiceBase):
@@ -509,6 +630,7 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
             return
         root = os.path.realpath(st.get("usb_root") or "")
         done, errors = 0, []
+        removed_dirs = []
         for src, is_dir in sources:
             name = os.path.basename(src)
             try:
@@ -517,6 +639,7 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
                 _fs_write_guard(st, src)
                 if is_dir:
                     shutil.rmtree(src)
+                    removed_dirs.append(src)
                 else:
                     os.unlink(src)
                 done += 1
@@ -526,8 +649,53 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
                 errors.append({"name": name, "status": exc.status, "error": exc.message})
             except OSError as exc:
                 errors.append({"name": name, "status": 500, "error": str(exc)})
+        for path in removed_dirs:
+            _usb_drop_index_subtree(st, path)
         _usb_after_write(st)
         self._send_json({"success": not errors, "done": done, "errors": errors,
+                         "trash_count": 0})
+
+    def _handle_usb_refresh(self, st):
+        """USB 的 `/refresh`：手动刷新（`?full=1`，客户端写后 rescan 也带）直接回全量索引。
+
+        写处理器在回响应前已经 `_usb_after_write()` eager 刷过索引（`GET /`、
+        `/ls`、`/zip` 依赖它最新），因此客户端随后的 `/refresh?full=1` 若沿用
+        `_service_refresh_files()` 的前后签名比较，`_index_sig()` 恒等 → `changed:false`
+        → 前端按  快路径忽略，删除/新建/上传后列表要整页刷新才更新（真机反馈
+        「删除不会自动更新」）。这里把手动刷新的语义定为「给我当前索引」；5s 轮询
+        （无 `full`）仍走签名快路径，未变化不传全量。
+        """
+        self._drain_body()  # service/preview 两个分支都在这里汇合，不读会 RST
+        query = _parse_qs(urlsplit(self.path).query)
+        full = (query.get("full") or [""])[0].lower() in ("1", "true", "yes")
+        since = None
+        raw_since = (query.get("since") or [""])[0]
+        if raw_since:
+            try:
+                since = int(raw_since)
+            except ValueError:
+                since = None
+        if full:
+            _service_refresh_files(st, force=True)
+            changed = True
+        else:
+            _added, scan_changed = _service_refresh_files(st, force=False)
+            changed = bool(scan_changed)
+        with _STATE_LOCK:
+            rev = int(st.get("index_rev") or 0)
+        if since is not None and since != rev:
+            changed = True
+        if not changed:
+            self._send_json({"success": True, "changed": False,
+                             "trash_count": 0, "rev": rev})
+            return
+        _usb_update_usage(st)
+        files, rev = _client_files_snapshot(st)
+        with _STATE_LOCK:
+            dirs = [rec for recs in list((st.get("dirs") or {}).values())
+                    for rec in list(recs)]
+        self._send_json({"success": True, "changed": True, "rev": rev,
+                         "files": files, "dirs": dirs,
                          "trash_count": 0})
 
     def do_POST(self):
@@ -576,17 +744,20 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
         if path.startswith("/fs/job/") and path.endswith("/cancel"):
             self._handle_job_cancel(st, path[len("/fs/job/"):-len("/cancel")])
             return
-        if path in ("/refresh", "/zip"):
-            # 复用 preview 的 refresh/zip；USB 无 session/CSRF，由上面的 Origin 校验兜底。
+        if path == "/refresh":
+            # 手动刷新必须回全量（写处理器 eager refresh 会让签名比较恒等）。
+            self._handle_usb_refresh(st)
+            return
+        if path == "/zip":
+            # 复用 preview 的 zip；USB 无 session/CSRF，由上面的 Origin 校验兜底。
             _PreviewHandler.do_POST(self)
-            if path == "/refresh":
-                _usb_update_usage(st)
             return
         self.send_error(404)
 
     def log_message(self, fmt, *args):
         line = fmt % args
         line = line.replace("\n", " ").replace("\r", " ")
+        line = _redact_access_log(line)
         print("[usb-http] %s" % line, file=sys.stderr, flush=True)
 
     def handle_error(self, request, client_address):
@@ -601,12 +772,42 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
         super().handle_error(request, client_address)
 
 
-def _usb_is_public_bind(host):
+def _usb_is_wildcard_bind(host):
+    """0.0.0.0 / ::（含 [::]）等未指定地址=监听所有接口。"""
     try:
-        addr = ipaddress.ip_address(str(host).strip("[]"))
+        addr = ipaddress.ip_address(str(host).strip().strip("[]"))
     except ValueError:
         return False
-    return bool(addr.is_global)
+    return bool(addr.is_unspecified)
+
+
+def _usb_is_public_bind(host):
+    """公网单播地址或通配地址都按潜在公网暴露处理。
+
+    旧实现只看 ``is_global``，``0.0.0.0``/``::`` 会被当成安全绑定，从而绕过
+    ``--allow-public`` 拒绝——这是无鉴权面，通配=监听所有接口（含公网）。
+    主机名按解析结果判断，避免 ``--host 解析到公网的域名`` 绕过守卫。
+    """
+    raw = str(host).strip().strip("[]")
+    if not raw:
+        return False
+    try:
+        addr = ipaddress.ip_address(raw)
+        return bool(addr.is_global or addr.is_unspecified)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(raw, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    for info in infos:
+        try:
+            addr = ipaddress.ip_address(info[4][0])
+        except (IndexError, ValueError):
+            continue
+        if addr.is_global or addr.is_unspecified:
+            return True
+    return False
 
 
 def _usb_resolve(path, label, allow_plain):
@@ -637,10 +838,18 @@ def run_usb(path=None, label=None, host=None, port=None, size=None,
     data_dir = _peekserver_data_dir(data_dir)
     size_bytes = _usb_parse_size(size)
     bind_host = str(host or "").strip() or (_detect_lan_ip() or "127.0.0.1")
+    # [::] 是 IPv6 通配的常见写法；判断用 helper 去括号，绑定需裸 ::。
+    if bind_host.startswith("[") and bind_host.endswith("]"):
+        bind_host = bind_host[1:-1]
     if _usb_is_public_bind(bind_host) and not allow_public:
-        raise ValueError("拒绝把无鉴权的 U 盘服务绑到公网地址 %s；确需如此加 --allow-public"
-                         % bind_host)
-    if bind_host in ("0.0.0.0", "::"):
+        if _usb_is_wildcard_bind(bind_host):
+            raise ValueError(
+                "拒绝把无鉴权的网络 USB 绑到通配地址 %s（会监听所有接口，含公网）；"
+                "确需如此加 --allow-public" % bind_host)
+        raise ValueError(
+            "拒绝把无鉴权的网络 USB 绑到公网地址 %s；确需如此加 --allow-public"
+            % bind_host)
+    if _usb_is_wildcard_bind(bind_host):
         print("[usb] [WARN] 绑定所有接口：同网段任何人可读写，请用防火墙限制在 LAN",
               file=sys.stderr, flush=True)
     port = _USB_DEFAULT_PORT if port is None else int(port)

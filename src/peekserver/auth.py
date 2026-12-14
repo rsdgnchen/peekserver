@@ -311,26 +311,30 @@ def _auth_record_failure(data_dir, username, max_failures, steps):
     """记一次失败；到阈值返回本次锁定秒数，否则 0。
 
     阶段按 `failures // max_failures` 取 `steps`，越界用最后一档；成功后清零。
+    读改写并入 `_AUTH_FAIL_LOCK`——并发登录否则会读到同一个旧
+    failures 再各自 +1，互相覆盖导致少计/多计。本函数只取这一把锁，不反向嵌套
+    per-ip 尝试锁（调用方持 per-ip 锁再取本锁，顺序固定）。
     """
     now = time.time()
-    conn = _auth_connect(data_dir)
-    try:
-        row = conn.execute("SELECT failures, locked_until FROM auth_state WHERE username=?",
-                           (username,)).fetchone()
-        failures = int(row["failures"]) if row else 0
-        until = float(row["locked_until"]) if row else 0.0
-        failures += 1
-        lock = 0
-        if max_failures > 0 and failures % max_failures == 0:
-            stage = min(failures // max_failures - 1, len(steps) - 1)
-            lock = int(steps[stage])
-            until = now + lock
-        conn.execute(
-            "INSERT OR REPLACE INTO auth_state(username, failures, locked_until, updated_at)"
-            " VALUES(?,?,?,?)", (username, failures, until, now))
-        conn.commit()
-    finally:
-        conn.close()
+    lock = 0
+    with _AUTH_FAIL_LOCK:
+        conn = _auth_connect(data_dir)
+        try:
+            row = conn.execute("SELECT failures, locked_until FROM auth_state WHERE username=?",
+                               (username,)).fetchone()
+            failures = int(row["failures"]) if row else 0
+            until = float(row["locked_until"]) if row else 0.0
+            failures += 1
+            if max_failures > 0 and failures % max_failures == 0:
+                stage = min(failures // max_failures - 1, len(steps) - 1)
+                lock = int(steps[stage])
+                until = now + lock
+            conn.execute(
+                "INSERT OR REPLACE INTO auth_state(username, failures, locked_until, updated_at)"
+                " VALUES(?,?,?,?)", (username, failures, until, now))
+            conn.commit()
+        finally:
+            conn.close()
     return lock
 
 
@@ -348,6 +352,36 @@ def _auth_clear_failures(data_dir, username):
 
 # 同一来源 IP 的读改写要串行，避免并发登录双双判成“首次失败”而多推全局计数。
 _AUTH_FAIL_LOCK = threading.Lock()
+
+# 登录的“判锁 → 验密 → 记账”按来源 ip_key 串行。同 IP 并发请求若都
+# 先通过判锁再各自 scrypt 验密，会同时记账，把 auth_ip_state.failures 放大到并发数
+# （旧行为 12 并发 → 12 次计数，设计是 5 次/15 分钟）。锁表按键懒建、容量有界；
+# `_auth_record_failure` 内部只取 `_AUTH_FAIL_LOCK`，与这里的顺序固定为
+# per-ip 锁 → _AUTH_FAIL_LOCK，不反向嵌套，避免死锁。
+_AUTH_ATTEMPT_LOCKS = {}
+_AUTH_ATTEMPT_LOCKS_LOCK = threading.Lock()
+_AUTH_ATTEMPT_LOCKS_MAX = 4096
+
+
+def _auth_attempt_lock(ip_key):
+    """取该来源 ip_key 的登录尝试锁（同 key 复用同一把，无则新建）。"""
+    key = str(ip_key or "")
+    with _AUTH_ATTEMPT_LOCKS_LOCK:
+        lock = _AUTH_ATTEMPT_LOCKS.get(key)
+        if lock is not None:
+            return lock
+        if len(_AUTH_ATTEMPT_LOCKS) >= _AUTH_ATTEMPT_LOCKS_MAX:
+            # 容量上限：先清当前未被持有的旧项，避免换 IP 轮换把内存撑大；极端情况
+            # （4096 个来源同时在尝试登录）整表重建——已发出的锁对象仍被原调用方
+            # 引用，最坏只是该键新旧两把锁短暂并存，内存有界优先。
+            for old_key, old_lock in list(_AUTH_ATTEMPT_LOCKS.items()):
+                if not old_lock.locked():
+                    _AUTH_ATTEMPT_LOCKS.pop(old_key, None)
+            if len(_AUTH_ATTEMPT_LOCKS) >= _AUTH_ATTEMPT_LOCKS_MAX:
+                _AUTH_ATTEMPT_LOCKS.clear()
+        lock = threading.Lock()
+        _AUTH_ATTEMPT_LOCKS[key] = lock
+        return lock
 
 
 def _auth_ip_key(ip):
@@ -712,10 +746,42 @@ def _auth_origin_ok(handler):
 
 
 def _auth_safe_next(value):
+    """登录 next 只允许站内单斜杠路径；拒绝 C0/DEL 控制符与编码绕过。
+
+    旧实现只挡 `\\n`，但 `/\\t/evil.example`、`/\\r/evil.example` 在浏览器/代理
+    剥离控制符后可能变成 `//evil.example`（跨站开放重定向）。控制符一律拒绝，
+    再用 `urlsplit` 复核 scheme/netloc 为空，异常回 "/"。
+    """
+    if not isinstance(value, str):
+        return "/"
     value = value or "/"
-    if not value.startswith("/") or value.startswith("//") or "\\" in value or "\n" in value:
+    if not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return "/"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return "/"
+    try:
+        parsed = _urlsplit(value)
+    except ValueError:
+        return "/"
+    if parsed.scheme or parsed.netloc:
         return "/"
     return value
+
+
+def _auth_const_eq(a, b):
+    """客户端凭据串的常数时间比较；非 str/编码失败一律不等。
+
+    `hmac.compare_digest(str, str)` 只接受 ASCII：客户端把非 ASCII 的 CSRF token /
+    launch token 送进来会抛 TypeError（表现为连接重置/500）。统一按 UTF-8 字节比较，
+    代理字符用 surrogateescape 还原字节，任何输入错误都只返回 False。
+    """
+    if not isinstance(a, str) or not isinstance(b, str):
+        return False
+    try:
+        return hmac.compare_digest(a.encode("utf-8", "surrogateescape"),
+                                   b.encode("utf-8", "surrogateescape"))
+    except (UnicodeEncodeError, TypeError):
+        return False
 
 
 def _login_flash_value(kind, wait=0):
