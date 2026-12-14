@@ -20531,13 +20531,17 @@ def _preview_state_lock():
             pass
         try:
             fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError:
+            fd = None
+        if fd is not None:
             try:
                 import fcntl as _fcntl
                 fcntl = _fcntl
                 fcntl.flock(fd, fcntl.LOCK_EX)
-            except ImportError:
+            except (ImportError, OSError):
                 pass
-            _PREVIEW_STATE_LOCAL.depth = 1
+        _PREVIEW_STATE_LOCAL.depth = 1
+        try:
             yield
         finally:
             _PREVIEW_STATE_LOCAL.depth = 0
