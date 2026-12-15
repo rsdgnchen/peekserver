@@ -314,18 +314,13 @@ class TestMarkdownWorkBudgetNode(unittest.TestCase):
     """Markdown 解析工作量预算/索引——用真 node 执行模板里的新代码。
 
     真浏览器用例（`TestMarkdownRenderBrowser`）依赖 `/tmp` 的 puppeteer，本机常缺失；
-    这里从 `shell.html` 抽出 Markdown 区块，在 node + 最小 DOM shim 里**真实执行**
+    这里从构建后的 `_INDEX_TEMPLATE` 抽出 Markdown 区块，在 node + 最小 DOM shim 里**真实执行**
     `mdRender`：既验病态输入不再 O(n²)（缺陷态 2 万个未闭合 `[`/反引号实测 4.3s/4.5s，
     新实现 16ms/19ms），也验正常输出与 安全/结构语义不变。
     """
 
     @staticmethod
     def _template_source():
-        root = os.path.dirname(os.path.abspath(ds.__file__))
-        path = os.path.join(root, "src", "peekserver", "templates", "shell.html")
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as fh:
-                return fh.read()
         return getattr(ds, "_INDEX_TEMPLATE", "")
 
     def _markdown_block(self):
