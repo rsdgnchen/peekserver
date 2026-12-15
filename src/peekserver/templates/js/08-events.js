@@ -68,7 +68,7 @@ function xsheetOpen(tr){
   var c=$("xclose");if(c&&c.focus)c.focus();
 }
 
-/* ---------- 搜索下拉（文件/目录 + peekserver Web 命令前缀建议） ----------*/
+/* ---------- 搜索下拉（文件/目录 + `/` Web 命令前缀建议） ----------*/
 var SDROP={open:false,rows:[],nodes:[],idx:-1,total:0,blurT:null},SDROP_MAX=50;
 var SDROP_CMDS=[
   {code:"peekserver accent",act:"run",label:"显示当前强调色与可选值",cat:"accent"},
@@ -114,24 +114,34 @@ function sdropMove(d){
   if(!SDROP.nodes.length)return;
   sdropSelect((SDROP.idx<0?0:SDROP.idx)+d);
 }
-function sdropCmdRow(cmd,box){
+function sdropCmdSlash(raw){return String(raw||"").charAt(0)==="/";}
+function sdropCmdDisplay(code,slash){
+  var s=String(code||"");
+  return slash?"/"+s.replace(/^peekserver\s+/,""):s;
+}
+function sdropCmdRow(cmd,box,slash){
   var i=SDROP.rows.length,row=el("div","srow scmdrow");
+  var code=sdropCmdDisplay(cmd.code,slash);
   row.id="sdrop-r"+i;
   row.setAttribute("role","option");
   row.setAttribute("aria-selected","false");
   row.setAttribute("data-sdrop",String(i));
   row.setAttribute("data-sdrop-kind","cmd");
-  row.setAttribute("data-sdrop-value",cmd.code);
+  row.setAttribute("data-sdrop-value",code);
   row.setAttribute("data-sdrop-act",cmd.act);
   row.appendChild(el("span","scmd","$"));
-  row.appendChild(el("span","sname",cmd.code));
+  row.appendChild(el("span","sname",code));
   row.appendChild(el("span","ssub",cmd.label));
   row.appendChild(el("span","smeta",cmd.cat));
   box.appendChild(row);
-  SDROP.rows.push({kind:"cmd",cmd:cmd});
+  SDROP.rows.push({kind:"cmd",cmd:cmd,slash:!!slash});
   SDROP.nodes.push(row);
 }
-function sdropCmdQuery(raw){return String(raw||"").replace(/[ \t]+/g," ").toLowerCase();}
+function sdropCmdQuery(raw){
+  var s=String(raw||"").replace(/[ \t]+/g," ").toLowerCase();
+  if(s.charAt(0)==="/")s="peekserver "+s.slice(1).replace(/^\s+/,"");
+  return s;
+}
 function sdropCmdMatches(raw){
   var qn=sdropCmdQuery(raw),out=[];
   if(!qn)return out;
@@ -147,27 +157,29 @@ function sdropCollectForQuery(q){
   try{dirs=visibleDirs();files=sorted();}finally{f.q=old;}
   return {dirs:dirs,files:files};
 }
-function sdropCmdFill(cmd){
+function sdropCmdFill(cmd,slash){
   if(!cmd)return;
   var q=$("q");
+  if(typeof slash!=="boolean")slash=q?sdropCmdSlash(q.value):false;
   sdropClose();
   if(!q)return;
-  q.value=cmd.fill||cmd.code;
+  q.value=sdropCmdDisplay(cmd.fill||cmd.code,slash);
   try{q.setSelectionRange(q.value.length,q.value.length);}catch(e){}
   q.focus();
 }
-function sdropCmdRun(cmd){
+function sdropCmdRun(cmd,slash){
   if(!cmd)return;
   var q=$("q");
+  if(typeof slash!=="boolean")slash=q?sdropCmdSlash(q.value):false;
   sdropClose();
   if(!WCMD||WCMD.busy)return;
-  if(q)q.value=cmd.code;
+  if(q)q.value=sdropCmdDisplay(cmd.code,slash);
   submitWebCmd();
 }
-function sdropCmdActivate(cmd){
+function sdropCmdActivate(cmd,slash){
   if(!cmd)return;
-  if(cmd.act==="fill")sdropCmdFill(cmd);
-  else sdropCmdRun(cmd);
+  if(cmd.act==="fill")sdropCmdFill(cmd,slash);
+  else sdropCmdRun(cmd,slash);
 }
 function sdropRow(kind,obj,box){
   var i=SDROP.rows.length,row=el("div","srow");
@@ -221,6 +233,7 @@ function sdropCommandBuild(raw){
   var box=$("sdrop");if(!box)return;
   var cmds=sdropCmdMatches(raw);
   if(!cmds.length){sdropClose();return;}
+  var slash=sdropCmdSlash(raw);
   var qn=sdropCmdQuery(raw);
   var rest=qn.replace(/^peekserver(?:\s+|$)/,"").trim();
   var dirs=[],files=[];
@@ -234,7 +247,7 @@ function sdropCommandBuild(raw){
   var fshow=Math.min(files.length,remaining);
   if(cshow){
     var ch=el("div","ssec","commands");ch.setAttribute("role","presentation");box.appendChild(ch);
-    for(var ci=0;ci<cshow;ci++)sdropCmdRow(cmds[ci],box);
+    for(var ci=0;ci<cshow;ci++)sdropCmdRow(cmds[ci],box,slash);
   }
   if(dshow){
     var dh=el("div","ssec","dirs");dh.setAttribute("role","presentation");box.appendChild(dh);
@@ -269,7 +282,7 @@ function sdropActivate(i){
   var row=SDROP.rows[i];
   if(!row)return;
   var q=$("q");
-  if(row.kind==="cmd"){sdropCmdActivate(row.cmd);return;}
+  if(row.kind==="cmd"){sdropCmdActivate(row.cmd,row.slash);return;}
   if(WCMD)endWebCmd(true);
   if(row.kind==="dir"){var d=row.dir;sdropClose();enterDir(d.id);}
   else{var x=row.file;sdropClose();openLb(x.k,q);}
@@ -966,7 +979,7 @@ document.addEventListener("keydown",function(e){
       if(e.key==="ArrowUp"){e.preventDefault();sdropMove(-1);return;}
       if(e.key==="Tab"){
         var srowT=SDROP.rows[SDROP.idx];
-        if(srowT&&srowT.kind==="cmd"){e.preventDefault();sdropCmdFill(srowT.cmd);}
+        if(srowT&&srowT.kind==="cmd"){e.preventDefault();sdropCmdFill(srowT.cmd,srowT.slash);}
         else sdropClose();
         return;
       }

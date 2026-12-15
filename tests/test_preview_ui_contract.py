@@ -159,7 +159,7 @@ class TestPreviewPageContract(PreviewServerTestCase):
         self.assertLessEqual(tpl.count("addEventListener"), 68)
 
     def test_command_dropdown_contract(self):
-        """peekserver 前缀下命令下拉；前缀匹配、命令优先、fill/run、Tab、blur 延后。"""
+        """命令下拉；前缀匹配、命令优先、fill/run、Tab、blur 延后（peekserver 兼容）。"""
         tpl = ds._INDEX_TEMPLATE
         cmds = tpl[tpl.index('var SDROP_CMDS=['):tpl.index('function sdropAllowed(')]
         self.assertEqual(re.findall(r'code:"(peekserver [^"]+)"', cmds), [
@@ -184,8 +184,10 @@ class TestPreviewPageContract(PreviewServerTestCase):
         self.assertIn('replace(/[ \\t]+/g," ").toLowerCase()', tpl)
         rowfn = tpl[tpl.index('function sdropCmdRow('):tpl.index('function sdropCmdQuery(')]
         for marker in ('el("div","srow scmdrow")', 'setAttribute("data-sdrop-kind","cmd")',
+                       'var code=sdropCmdDisplay(cmd.code,slash);',
+                       'setAttribute("data-sdrop-value",code)',
                        'setAttribute("data-sdrop-act",cmd.act)',
-                       'el("span","scmd","$")', 'el("span","sname",cmd.code)',
+                       'el("span","scmd","$")', 'el("span","sname",code)',
                        'el("span","ssub",cmd.label)'):
             self.assertIn(marker, rowfn)
         self.assertNotIn('innerHTML=', rowfn)
@@ -207,19 +209,21 @@ class TestPreviewPageContract(PreviewServerTestCase):
         self.assertIn('f.q=String(q||"").toLowerCase();', collect)
         self.assertIn('finally{f.q=old;}', collect)
         fillfn = tpl[tpl.index('function sdropCmdFill('):tpl.index('function sdropCmdRun(')]
-        self.assertIn('q.value=cmd.fill||cmd.code;', fillfn)
+        self.assertIn('if(typeof slash!=="boolean")slash=q?sdropCmdSlash(q.value):false;', fillfn)
+        self.assertIn('q.value=sdropCmdDisplay(cmd.fill||cmd.code,slash);', fillfn)
         self.assertIn('q.setSelectionRange(q.value.length,q.value.length)', fillfn)
         self.assertIn('q.focus();', fillfn)
         runfn = tpl[tpl.index('function sdropCmdRun('):tpl.index('function sdropCmdActivate(')]
         self.assertIn('if(!WCMD||WCMD.busy)return;', runfn)
-        self.assertIn('q.value=cmd.code;', runfn)
+        self.assertIn('if(typeof slash!=="boolean")slash=q?sdropCmdSlash(q.value):false;', runfn)
+        self.assertIn('if(q)q.value=sdropCmdDisplay(cmd.code,slash);', runfn)
         self.assertIn('submitWebCmd();', runfn)
-        self.assertIn('if(row.kind==="cmd"){sdropCmdActivate(row.cmd);return;}', tpl)
+        self.assertIn('if(row.kind==="cmd"){sdropCmdActivate(row.cmd,row.slash);return;}', tpl)
         self.assertIn('if(WCMD)endWebCmd(true);', tpl)
         # 键盘/点击/失焦：WCMD 可展开；Tab 只补全命令行；点击行取消延后的命令态结束
         self.assertIn('if(SDROP.open&&!CMD){', tpl)
         self.assertNotIn('if(SDROP.open&&!CMD&&!WCMD){', tpl)
-        self.assertIn('if(srowT&&srowT.kind==="cmd"){e.preventDefault();sdropCmdFill(srowT.cmd);}', tpl)
+        self.assertIn('if(srowT&&srowT.kind==="cmd"){e.preventDefault();sdropCmdFill(srowT.cmd,srowT.slash);}', tpl)
         self.assertIn('if(SDROP.blurT){clearTimeout(SDROP.blurT);SDROP.blurT=null;}', tpl)
         self.assertIn('SDROP.blurT=setTimeout(function(){', tpl)
         wcmd_branch = tpl[tpl.index(
@@ -231,6 +235,43 @@ class TestPreviewPageContract(PreviewServerTestCase):
         self.assertIn('sdropClose();', endfn)
         for marker in ('.sdrop .srow .scmd{', '.sdrop .srow.scmdrow .sname{'):
             self.assertIn(marker, tpl, "命令下拉样式缺少 %r" % marker)
+        self.assertEqual(tpl.count("addEventListener"), 68,
+                         "不新增事件绑定（保持 68）")
+
+    def test_slash_command_dropdown_contract(self):
+        """`/` 为命令主触发；斜杠展示/补全、提交归一化为 peekserver 规范命令。"""
+        tpl = ds._INDEX_TEMPLATE
+        self.assertIn(
+            'function webCmdEligible(v){var s=String(v||"");'
+            'return s.charAt(0)==="/"||/^peekserver(?:\\s|$)/.test(s);}',
+            tpl)
+        self.assertIn('function sdropCmdSlash(raw){return String(raw||"").charAt(0)==="/";}', tpl)
+        displayfn = tpl[tpl.index('function sdropCmdDisplay('):tpl.index('function sdropCmdRow(')]
+        self.assertIn('return slash?"/"+s.replace(/^peekserver\\s+/,""):s;', displayfn)
+        qfn = tpl[tpl.index('function sdropCmdQuery('):tpl.index('function sdropCmdMatches(')]
+        self.assertIn('if(s.charAt(0)==="/")s="peekserver "+s.slice(1).replace(/^\\s+/,"");', qfn)
+        buildfn = tpl[tpl.index('function sdropCommandBuild('):tpl.index('function sdropSync(')]
+        for marker in (
+                'var slash=sdropCmdSlash(raw);',
+                'var qn=sdropCmdQuery(raw);',
+                'var rest=qn.replace(/^peekserver(?:\\s+|$)/,"").trim();',
+                'sdropCmdRow(cmds[ci],box,slash);'):
+            self.assertIn(marker, buildfn, "斜杠命令构建缺少 %r" % marker)
+        submitfn = tpl[tpl.index('function submitWebCmd('):tpl.index('function cmdSubmit(')]
+        for marker in (
+                'var raw=String($("q").value||"").trim();',
+                'var cmd=raw.charAt(0)==="/" ? ("peekserver "+raw.slice(1).replace(/^\\s+/,"")).trim() : raw;',
+                'post("/api/command",{cmd:cmd})',
+                '/set <name> [=] <ext>...、/unset <name> 或 /accent <name>'):
+            self.assertIn(marker, submitfn, "斜杠命令提交缺少 %r" % marker)
+        # `/` 仅前端别名：服务端仍只解析 peekserver 规范命令，不扩白名单/不改 CLI。
+        settings_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "src", "peekserver", "settings.py")
+        with open(settings_path, encoding="utf-8") as fh:
+            settings_src = fh.read()
+        self.assertIn('usage: peekserver set <name> [=] <ext>...', settings_src)
+        self.assertIn('用法：peekserver accent [green|blue|violet|teal|rose]', settings_src)
         self.assertEqual(tpl.count("addEventListener"), 68,
                          " 不新增事件绑定（保持 68）")
 

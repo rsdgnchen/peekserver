@@ -385,8 +385,9 @@ function endCmd(){
   CMD=null;
 }
 /* Web 命令态——完整 `peekserver set/unset` 由服务端 /api/command 执行。
-   输入以 peekserver 开头时不再当搜索词；Esc 恢复原搜索；提交失败保留文本。*/
-function webCmdEligible(v){return /^peekserver(?:\s|$)/.test(String(v||""));}
+   输入以 `/`（主触发）或 peekserver 开头时不再当搜索词；`/` 提交前归一化为
+   peekserver ...；Esc 恢复原搜索；提交失败保留文本。*/
+function webCmdEligible(v){var s=String(v||"");return s.charAt(0)==="/"||/^peekserver(?:\s|$)/.test(s);}
 function webCmdAllowed(){
   return !!(SERVICE&&!USB_VIEW&&!SHARE_VIEW&&!TRASH_VIEW&&!SHARES_VIEW&&!EDITED_VIEW&&!HOSTING_VIEW&&!RECV_VIEW);
 }
@@ -408,9 +409,10 @@ function endWebCmd(restore){
 function submitWebCmd(){
   if(!WCMD||WCMD.busy)return;
   if(!webCmdAllowed()){endWebCmd(true);render();return;}
-  var cmd=String($("q").value||"").trim();
+  var raw=String($("q").value||"").trim();
+  var cmd=raw.charAt(0)==="/" ? ("peekserver "+raw.slice(1).replace(/^\s+/,"")).trim() : raw;
   if(!/^peekserver\s+/.test(cmd)){
-    toast("用法：peekserver set <name> [=] <ext>...、unset <name> 或 accent <name>");
+    toast("用法：/set <name> [=] <ext>...、/unset <name> 或 /accent <name>");
     return;
   }
   WCMD.busy=true;_webCmdHint("…");

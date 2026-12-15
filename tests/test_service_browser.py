@@ -871,6 +871,112 @@ const puppeteer = require(CORE);
 })();
 """
 
+_JS_CMD_SLASH_PROBE = r"""
+const puppeteer = require(CORE);
+(async () => {
+  const b = await puppeteer.launch({ executablePath: EXE,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const p = await b.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push(String(e).slice(0, 200)));
+  await p.setViewport({ width: 1280, height: 900 });
+  await p.goto(URLV + '/login', { waitUntil: 'networkidle0' });
+  await p.type('input[name=password]', PASSV);
+  await Promise.all([p.waitForNavigation({ waitUntil: 'networkidle0' }),
+                     p.keyboard.press('Enter')]);
+  await p.waitForSelector('#content tbody tr');
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const S = () => p.evaluate(() => {
+    const el = document.getElementById('sdrop'), q = document.getElementById('q');
+    return {
+      hidden: el.hidden, expanded: q.getAttribute('aria-expanded'),
+      active: q.getAttribute('aria-activedescendant'), q: q.value,
+      hint: (document.getElementById('cmdHint') || {}).textContent.trim(),
+      rows: [...el.querySelectorAll('.srow')].map(x => ({
+        kind: x.getAttribute('data-sdrop-kind'),
+        value: x.getAttribute('data-sdrop-value'),
+        act: x.getAttribute('data-sdrop-act'),
+        name: (x.querySelector('.sname') || {}).textContent || '',
+        on: x.classList.contains('on')
+      })),
+      secs: [...el.querySelectorAll('.ssec')].map(x => x.textContent),
+      foot: (el.querySelector('.sfoot') || {}).textContent || ''
+    };
+  });
+  const toast = () => p.evaluate(
+    () => (document.getElementById('toast') || {}).textContent || '');
+  const setQ = (v) => p.evaluate((v) => {
+    const q = document.getElementById('q');
+    q.focus(); q.value = v;
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+  }, v);
+  const out = {};
+  // 1) /ac：斜杠命令短形式在前、匹配文件在后
+  await setQ('/ac'); await wait(250);
+  out.ac = await S();
+  // 2) /s → set 模板；Tab 补全 /set；补参数 Enter 提交
+  await setQ('/s'); await wait(200);
+  out.s = await S();
+  await p.keyboard.press('Tab'); await wait(200);
+  out.tabSet = await p.evaluate(() => ({
+    q: document.getElementById('q').value,
+    hidden: document.getElementById('sdrop').hidden,
+    focus: document.activeElement && document.activeElement.id
+  }));
+  await p.type('#q', 'gba2 = .gba'); await wait(150);
+  await p.keyboard.press('Enter'); await wait(450);
+  out.afterSet = await S(); out.afterSet.toast = await toast();
+  // 3) /u → unset 模板；Tab 补全、补参数、Enter 删除
+  await setQ('/u'); await wait(200);
+  out.u = await S();
+  await p.keyboard.press('Tab'); await wait(200);
+  out.tabUnset = await p.evaluate(() => ({
+    q: document.getElementById('q').value,
+    hidden: document.getElementById('sdrop').hidden
+  }));
+  await p.type('#q', 'gba2'); await wait(150);
+  await p.keyboard.press('Enter'); await wait(450);
+  out.afterUnset = await S(); out.afterUnset.toast = await toast();
+  // 4) /accent Enter 执行默认 run 行（显示当前强调色）
+  await setQ('/accent'); await wait(250);
+  await p.keyboard.press('Enter'); await wait(450);
+  out.afterShow = await S(); out.afterShow.toast = await toast();
+  // 5) 真实鼠标点击 /accent blue 行
+  await setQ('/ac'); await wait(250);
+  await p.click('#sdrop .scmdrow[data-sdrop-value="/accent blue"]');
+  await wait(500);
+  out.afterClickBlue = await S();
+  out.afterClickBlue.toast = await toast();
+  out.afterClickBlue.accent = await p.evaluate(
+    () => document.documentElement.dataset.accent);
+  // 6) /th 无命令：关闭下拉；Enter 仍走原提交/报错；Esc 恢复
+  await setQ('/th'); await wait(200);
+  out.th = await S();
+  await p.keyboard.press('Enter'); await wait(350);
+  out.thSubmit = await S(); out.thSubmit.toast = await toast();
+  await p.keyboard.press('Escape'); await wait(250);
+  out.afterEsc = await S();
+  // 7) /ac：Esc 先关下拉、再按一次退出 WCMD
+  await setQ('/ac'); await wait(250);
+  await p.keyboard.press('Escape'); await wait(150);
+  out.esc1 = await S();
+  await p.keyboard.press('Escape'); await wait(200);
+  out.esc2 = await S();
+  // 8) 普通 ac 查询：不出命令，只出文件下拉
+  await setQ('ac'); await wait(300);
+  out.plain = await S();
+  // 9) peekserver 兼容：仍展开规范形式命令
+  await setQ('peekserver ac'); await wait(250);
+  out.compat = await S();
+  // 10) 单独 /：展开全部 8 条命令
+  await setQ('/'); await wait(200);
+  out.slashOnly = await S();
+  out.errors = errs;
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
 _JS_TASK_PROBE = r"""
 const puppeteer = require(CORE);
 (async () => {
@@ -3227,6 +3333,117 @@ const puppeteer = require(CORE);
         self.assertEqual([x["kind"] for x in plain["rows"]], ["file"])
         self.assertEqual(plain["rows"][0]["name"], "accent-notes.txt")
         self.assertTrue(plain["rows"][0]["on"])
+
+    def test_browser_command_dropdown_slash(self):
+        """`/` 主触发命令下拉——/ac 短形式/文件后置、/s `/u` 模板补全提交、
+        /accent Enter/点击、/th 无匹配报错、Esc 两层、普通 ac 与 peekserver 兼容。"""
+        for name in ("accent-notes.txt", "alpha.txt"):
+            with open(os.path.join(self.root1, name), "w", encoding="utf-8") as fh:
+                fh.write(name)
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        js = (_JS_CMD_SLASH_PROBE.replace("URLV", json.dumps(base))
+              .replace("PASSV", json.dumps("test-password")))
+        r = _run_probe_js(self, js)
+        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
+        # 1) /ac：6 条 accent 命令短形式在前，accent-notes.txt 在后、命令默认选中
+        ac = r["ac"]
+        self.assertFalse(ac["hidden"])
+        self.assertEqual(ac["expanded"], "true")
+        self.assertEqual(ac["q"], "/ac")
+        self.assertIn("run", ac["hint"])
+        self.assertEqual(ac["secs"], ["commands", "files"])
+        self.assertEqual([x["kind"] for x in ac["rows"]],
+                         ["cmd"] * 6 + ["file"])
+        self.assertEqual([x["name"] for x in ac["rows"][:6]], [
+            "/accent", "/accent green", "/accent blue", "/accent violet",
+            "/accent teal", "/accent rose"])
+        self.assertEqual([x["value"] for x in ac["rows"][:6]], [
+            "/accent", "/accent green", "/accent blue", "/accent violet",
+            "/accent teal", "/accent rose"])
+        self.assertEqual([x["act"] for x in ac["rows"][:6]], ["run"] * 6)
+        self.assertEqual(ac["rows"][-1]["name"], "accent-notes.txt")
+        self.assertTrue(ac["rows"][0]["on"])
+        self.assertEqual(ac["active"], "sdrop-r0")
+        self.assertIn("7 results", ac["foot"])
+        # 2) /s → /set 模板；Tab 补全到 "/set "；补参数 Enter 提交
+        s = r["s"]
+        self.assertEqual([x["name"] for x in s["rows"] if x["kind"] == "cmd"],
+                         ["/set"])
+        self.assertEqual(s["rows"][0]["act"], "fill")
+        self.assertTrue(s["rows"][0]["on"])
+        self.assertEqual(r["tabSet"]["q"], "/set ")
+        self.assertTrue(r["tabSet"]["hidden"])
+        self.assertEqual(r["tabSet"]["focus"], "q")
+        self.assertIn("saved", r["afterSet"]["toast"])
+        self.assertEqual(r["afterSet"]["q"], "")
+        self.assertIn("filter", r["afterSet"]["hint"])
+        self.assertTrue(r["afterSet"]["hidden"])
+        # 3) /u → /unset 模板；Tab 补全、参数、Enter 删除
+        u = r["u"]
+        self.assertEqual([x["name"] for x in u["rows"]], ["/unset"])
+        self.assertEqual(u["rows"][0]["act"], "fill")
+        self.assertTrue(u["rows"][0]["on"])
+        self.assertEqual(r["tabUnset"]["q"], "/unset ")
+        self.assertTrue(r["tabUnset"]["hidden"])
+        self.assertIn("removed", r["afterUnset"]["toast"])
+        self.assertEqual(r["afterUnset"]["q"], "")
+        self.assertIn("filter", r["afterUnset"]["hint"])
+        # 4) Enter 激活 /accent 默认行
+        self.assertIn("accent:", r["afterShow"]["toast"])
+        self.assertEqual(r["afterShow"]["q"], "")
+        self.assertIn("filter", r["afterShow"]["hint"])
+        self.assertTrue(r["afterShow"]["hidden"])
+        # 5) 真实鼠标点击 /accent blue：blur 不提前结束，命令执行成功
+        self.assertEqual(r["afterClickBlue"]["accent"], "blue")
+        self.assertIn("accent: blue", r["afterClickBlue"]["toast"])
+        self.assertEqual(r["afterClickBlue"]["q"], "")
+        self.assertIn("filter", r["afterClickBlue"]["hint"])
+        self.assertTrue(r["afterClickBlue"]["hidden"])
+        # 6) /th：无匹配关闭下拉；Enter 仍走原提交并报 usage；Esc 恢复
+        th = r["th"]
+        self.assertTrue(th["hidden"])
+        self.assertEqual(th["expanded"], "false")
+        self.assertEqual(th["rows"], [])
+        self.assertEqual(th["q"], "/th")
+        self.assertIn("run", th["hint"])
+        self.assertIn("usage", r["thSubmit"]["toast"])
+        self.assertEqual(r["thSubmit"]["q"], "/th")
+        self.assertIn("run", r["thSubmit"]["hint"])
+        self.assertEqual(r["afterEsc"]["q"], "")
+        self.assertIn("filter", r["afterEsc"]["hint"])
+        # 7) Esc 先关下拉、再退出 WCMD
+        self.assertTrue(r["esc1"]["hidden"])
+        self.assertEqual(r["esc1"]["q"], "/ac")
+        self.assertIn("run", r["esc1"]["hint"])
+        self.assertEqual(r["esc1"]["expanded"], "false")
+        self.assertEqual(r["esc2"]["q"], "")
+        self.assertIn("filter", r["esc2"]["hint"])
+        self.assertTrue(r["esc2"]["hidden"])
+        # 8) 普通 ac 不出命令，只出文件
+        plain = r["plain"]
+        self.assertFalse(plain["hidden"])
+        self.assertEqual(plain["secs"], ["files"])
+        self.assertEqual([x["kind"] for x in plain["rows"]], ["file"])
+        self.assertEqual(plain["rows"][0]["name"], "accent-notes.txt")
+        self.assertTrue(plain["rows"][0]["on"])
+        # 9) peekserver ac 兼容：仍展开规范形式
+        compat = r["compat"]
+        self.assertFalse(compat["hidden"])
+        self.assertEqual([x["name"] for x in compat["rows"][:6]], [
+            "peekserver accent", "peekserver accent green",
+            "peekserver accent blue", "peekserver accent violet",
+            "peekserver accent teal", "peekserver accent rose"])
+        self.assertEqual(compat["rows"][-1]["name"], "accent-notes.txt")
+        # 10) 单独 / 展开全部 8 条斜杠命令
+        so = r["slashOnly"]
+        self.assertFalse(so["hidden"])
+        self.assertEqual(so["secs"], ["commands"])
+        self.assertEqual([x["name"] for x in so["rows"]], [
+            "/accent", "/accent green", "/accent blue", "/accent violet",
+            "/accent teal", "/accent rose", "/set", "/unset"])
+        self.assertTrue(so["rows"][0]["on"])
+        self.assertIn("8 results", so["foot"])
 
 
     def test_browser_trash_pagination_search(self):
