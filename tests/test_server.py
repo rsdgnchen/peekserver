@@ -5,7 +5,6 @@
 `import peekserver as ds` 是为降低迁移风险——测试体里 100+ 处 `ds.` 原样可用。
 """
 
-import base64
 import contextlib
 import errno
 import glob
@@ -35,2408 +34,15 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import peekserver as ds
-
-
-def _wav_bytes(seconds=0.3, rate=8000):
-    """最小合法 PCM WAV（8kHz 单声道 8bit）——用于**真解码**验证，不依赖任何外部素材。"""
-    import struct
-    n = int(rate * seconds)
-    data = bytes(128 + int(60 * ((i // 40) % 2)) for i in range(n))
-    return (b"RIFF" + struct.pack("<I", 36 + n) + b"WAVEfmt "
-            + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate, 1, 8)
-            + b"data" + struct.pack("<I", n) + data)
-
-
-def _png_bytes():
-    """最小 PNG 头（magic + 填充，仅用于内容类型/路由断言，非真实图片）。"""
-    return b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
-
-
-def _real_png_bytes():
-    """真实可解码的 1×1 PNG（真机判 `naturalWidth` 用）。
-
-    `_png_bytes()` 只有 magic 头 + 填充，浏览器解不出来、`naturalWidth` 恒为 0——
-    契约用例拿它比对字节没问题，但"图有没有真的渲染出来"必须用真图。
-    """
-    return base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
-
-
-class PreviewTestBase(unittest.TestCase):
-    """隔离状态文件到临时目录；每个测试结束关闭 daemon（不残留进程）。
-
-    addCleanup 是 LIFO（实机修复：全量测试积压 875 个 preview-daemon 吃满内存）——正确顺序见下：**shutdown_preview 最先执行**（此时 _state_path
-    patch 仍生效，能读到 tmp state 杀 daemon；若先停 patch，shutdown 读生产
-    state=None 不杀 → daemon 残留）；然后停 patch；最后删 tmp 目录。
-    """
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self._state = os.path.join(self._tmp.name, "preview.json")
-        self._state_patcher = mock.patch.object(ds, "_state_path",
-                                                return_value=self._state)
-        self._state_patcher.start()
-        # 状态文件隔离：mock 供进程内直调用，环境变量供**子进程**（daemon 继承本进程
-        # 环境——若开发机 shell 导出过 PEEK_CONFIG_DIR，子进程会读真实状态文件；实测踩过）。
-        # PEEK_HOST 同理（本机会话/SSH 会让 host 解析成全 0.0.0.0，测试固定回环）。
-        self._env = mock.patch.dict(os.environ, {
-            "PEEK_CONFIG_DIR": self._tmp.name,
-            "PEEK_HOST": "127.0.0.1",
-        })
-        self._env.start()
-        self.addCleanup(self._env.stop)
-        self.addCleanup(self._tmp.cleanup)           # 最后执行
-        self.addCleanup(self._state_patcher.stop)    # 第二执行：停 patch
-        self.addCleanup(ds.shutdown_preview)         # 最先执行：patch 仍生效时杀 daemon
-
-    def _write(self, name, data=b"content"):
-        p = os.path.join(self._tmp.name, name)
-        with open(p, "wb") as f:
-            f.write(data)
-        return p
-
-    def _assert_reaped(self, pid, timeout=5.0):
-        """：断言 pid 已被**完全回收**（非僵尸）——`os.kill(pid, 0)` 抛
-        ProcessLookupError(ESRCH)。僵尸进程 kill(0) 会成功返回： 修复前 TTL
-        后 daemon 变僵尸、父进程存活期间一直挂在进程表（用户可见"进程不退出"）。"""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return
-            time.sleep(0.05)
-        self.fail("daemon 进程未被回收（%ss 后仍存活/僵尸）" % timeout)
-
-    def _urlopen(self, url):
-        return urllib.request.urlopen(url, timeout=5)
-
-    def _port(self, url):
-        return url.split("/")[2].split(":")[1]
-
-    def _url(self, res, path=""):
-        """真实 daemon 的服务 URL（含 token 前缀）；`path` 为 token 之后的相对路径。"""
-        base = "http://127.0.0.1:%s/%s/" % (self._port(res["url"]), res["token"])
-        return base + path
-
-    def _wait_state(self, path, stage, timeout=20.0):
-        """等某个状态文件到达 `stage`。
-
-        `stage=="error"` 立即返回并带出原因——否则真要等满 20s 超时，诊断信息也丢了。
-        """
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            st = ds._read_state_at(path)
-            if st and st.get("stage") == stage:
-                return True
-            if st and st.get("stage") == "error":
-                return False
-            time.sleep(0.05)
-        return False
-
-    def _run_cli_json(self, *argv):
-        """进程内跑 CLI（`ds.main`），返回 (退出码, stdout, stderr)。
-
-        覆盖"CLI 层契约"：`_emit` 缺省把**没有 `success` 字段**的返回当失败——
-        真机踩过 `peek close --all` 收干净了却打印 `[ERROR] 关闭失败`，
-        而只测 `shutdown_preview()` 的用例看不见这个。
-        """
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = ds.main(list(argv))
-        return code, out.getvalue(), err.getvalue()
-
-
-class TestPreviewServer(PreviewTestBase):
-    """真实 daemon 子进程：serve → 链接可访问 → 分页/目录/契约 → 关闭回收。"""
-
-    def test_serve_gallery_and_close(self):
-        p1 = self._write("a.png", _png_bytes())
-        p2 = self._write("b.png", _png_bytes())
-        res = ds.serve_preview_files([p1, p2], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        self.assertEqual(res["served"], 2)
-        self.assertEqual(res["pages"], 1)
-        self.assertTrue(ds.preview_active())
-        index = self._urlopen(res["url"]).read().decode("utf-8")
-        self.assertIn("a.png", index)
-        self.assertIn("b.png", index)
-        # 文件可访问（token 路径下）
-        port = self._port(res["url"])
-        file_url = "http://127.0.0.1:%s/%s/f/1-a.png" % (port, res["token"])
-        self.assertEqual(self._urlopen(file_url).read(), _png_bytes())
-        # 错误 token → 404（不泄露存在性）
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self._urlopen("http://127.0.0.1:%s/badtoken/" % port)
-        self.assertEqual(cm.exception.code, 404)
-        # 关闭
-        closed = ds.close_preview_tool()
-        self.assertTrue(closed["closed"])
-        self.assertFalse(ds.preview_active())
-
-
-
-    def _serve_upload(self, res, filename, data, rel=None):
-        boundary = "----peek-test-boundary"
-        body = (("--%s\r\nContent-Disposition: form-data; name=\"file\"; "
-                 "filename=\"%s\"\r\nContent-Type: application/octet-stream\r\n\r\n"
-                 % (boundary, filename)).encode("utf-8") + data +
-                ("\r\n--%s--\r\n" % boundary).encode("ascii"))
-        url = self._url(res, "upload")
-        if rel is not None:
-            url += "?path=" + urllib.parse.quote(rel)
-        req = urllib.request.Request(
-            url, data=body, method="POST",
-            headers={"Content-Type": "multipart/form-data; boundary=" + boundary})
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
-
-    def test_serve_upload_flat_and_directory(self):
-        """serve --upload 平铺唯一命名 + ?path= 目录上传；页面上传入口。"""
-        box = os.path.join(self._tmp.name, "box")
-        os.makedirs(os.path.join(box, "sub"))
-        res = ds.serve_preview_files([box], ttl_minutes=0, upload=True)
-        self.assertTrue(res["success"], res)
-        self.assertTrue(res["upload"])
-        try:
-            page = self._urlopen(self._url(res)).read().decode("utf-8")
-            self.assertIn("DS_UPLOAD=1", page)
-            self.assertIn('id="serveUpBtn"', page)
-            self.assertIn('id="serveUpFiles"', page)
-            self.assertNotIn('id="serveUpDirBtn"', page)
-            status, payload = self._serve_upload(res, "a.txt", b"alpha")
-            self.assertEqual(status, 200, payload)
-            self.assertTrue(payload["name"].startswith("a-"))
-            self.assertTrue(os.path.isfile(os.path.join(box, payload["name"])))
-            status, payload = self._serve_upload(res, "b.txt", b"beta", "sub/b.txt")
-            self.assertEqual(status, 200, payload)
-            self.assertEqual(payload["path"], "sub/b.txt")
-            with open(os.path.join(box, "sub", "b.txt"), "rb") as fh:
-                self.assertEqual(fh.read(), b"beta")
-            status, payload = self._serve_upload(res, "b.txt", b"beta2", "sub/b.txt")
-            self.assertEqual(status, 409, payload)
-            status, payload = self._serve_upload(res, ".env", b"x", ".env")
-            self.assertEqual(status, 400, payload)
-            page = self._urlopen(self._url(res)).read().decode("utf-8")
-            self.assertIn("sub/b.txt", page)
-            m = re.search(r"window\.DS_DIRS=(\[.*?\]);", page, re.S)
-            self.assertIsNotNone(m)
-            dirs = json.loads(m.group(1))
-            self.assertTrue(any(str(d.get("path", "")).endswith("/sub") for d in dirs),
-                            dirs)
-        finally:
-            ds.close_preview_tool()
-
-    def test_serve_upload_flat_leaves_no_owner_marker(self):
-        """serve 平铺上传成功后不得残留 `.peek-upload-*.owner` 旁车标记。
-
-        缺陷态（旧代码）：`_upload_receive` 先写 `.owner` 标记，平铺改名后只把临时
-        体 link 成最终名，标记没摘；serve 模式没有启动清理，标记会永远留在收发箱目录。
-        """
-        box = os.path.join(self._tmp.name, "box-owner")
-        os.makedirs(box)
-        res = ds.serve_preview_files([box], ttl_minutes=0, upload=True)
-        self.assertTrue(res["success"], res)
-        try:
-            status, payload = self._serve_upload(res, "a.txt", b"alpha")
-            self.assertEqual(status, 200, payload)
-            self.assertTrue(os.path.isfile(os.path.join(box, payload["name"])))
-            leftovers = [name for name in os.listdir(box)
-                         if name.endswith(".owner") or name.startswith(".peek-")]
-            self.assertEqual(leftovers, [], "残留内部临时文件/标记：%r" % leftovers)
-        finally:
-            ds.close_preview_tool()
-
-    def test_serve_upload_query_is_decoded_once(self):
-        """?path= 只解码一次；`+`/`&`/字面 %XX 不改写落点。"""
-        box = os.path.join(self._tmp.name, "box-query")
-        os.makedirs(box)
-        res = ds.serve_preview_files([box], ttl_minutes=0, upload=True)
-        self.assertTrue(res["success"], res)
-        try:
-            for rel in ("a+b.txt", "R&D/x.txt", "x%2Fy.txt"):
-                status, payload = self._serve_upload(res, "f.txt", b"v", rel)
-                self.assertEqual(status, 200, (rel, payload))
-                self.assertEqual(payload.get("path"), rel, (rel, payload))
-                self.assertTrue(os.path.isfile(os.path.join(box, *rel.split("/"))), rel)
-        finally:
-            ds.close_preview_tool()
-
-    def test_serve_watch_sig_changes(self):
-        """serve 箱 /watch 签名随增删目录变化。"""
-        box = os.path.join(self._tmp.name, "box4")
-        gone = os.path.join(box, "gone")
-        os.makedirs(gone)
-        res = ds.serve_preview_files([box], ttl_minutes=0, upload=True)
-        self.assertTrue(res["success"], res)
-        try:
-            def sig():
-                with self._urlopen(self._url(res, "watch")) as resp:
-                    return json.loads(resp.read().decode("utf-8"))["sig"]
-            s1 = sig()
-            os.rmdir(gone)
-            s2 = sig()
-            self.assertNotEqual(s1, s2)
-            os.makedirs(os.path.join(box, "fresh"))
-            s3 = sig()
-            self.assertNotEqual(s2, s3)
-        finally:
-            ds.close_preview_tool()
-
-    def test_serve_refresh_removes_deleted_dirs(self):
-        """终端删目录后 F5 与 /refresh 都不再显示幽灵目录。"""
-        box = os.path.join(self._tmp.name, "box3")
-        gone = os.path.join(box, "gone")
-        os.makedirs(gone)
-        res = ds.serve_preview_files([box], ttl_minutes=0, upload=True)
-        self.assertTrue(res["success"], res)
-        try:
-            page = self._urlopen(self._url(res)).read().decode("utf-8")
-            self.assertIn("gone", page)
-            os.rmdir(gone)
-            page = self._urlopen(self._url(res)).read().decode("utf-8")
-            m = re.search(r"window\.DS_DIRS=(\[.*?\]);", page, re.S)
-            self.assertIsNotNone(m)
-            names = [d.get("name") for d in json.loads(m.group(1))]
-            self.assertNotIn("gone", names)
-            req = urllib.request.Request(self._url(res, "refresh"), data=b"{}",
-                                         method="POST")
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            self.assertTrue(data["success"], data)
-            self.assertNotIn("gone", [d.get("name") for d in data.get("dirs", [])])
-        finally:
-            ds.close_preview_tool()
-
-    def test_serve_upload_overwrite_and_validation(self):
-        """--overwrite 覆盖；--upload 仅单目录；file/多路径拒绝。"""
-        box = os.path.join(self._tmp.name, "box2")
-        os.makedirs(box)
-        one = os.path.join(box, "a.txt")
-        with open(one, "wb") as fh:
-            fh.write(b"v1")
-        for args, kw in (([one], {"upload": True}),
-                         ([box, self._tmp.name], {"upload": True}),
-                         ([box], {"upload": False, "overwrite": True})):
-            bad = ds.serve_preview_files(args, **kw)
-            self.assertFalse(bad["success"], bad)
-            self.assertIn("upload", bad.get("error", "").lower())
-        res = ds.serve_preview_files([box], ttl_minutes=0, upload=True,
-                                     overwrite=True)
-        self.assertTrue(res["success"], res)
-        try:
-            status, payload = self._serve_upload(res, "a.txt", b"v2", "a.txt")
-            self.assertEqual(status, 200, payload)
-            with open(one, "rb") as fh:
-                self.assertEqual(fh.read(), b"v2")
-            status, payload = self._serve_upload(res, "a.txt", b"v3", "a.txt")
-            self.assertEqual(status, 200, payload)
-            with open(one, "rb") as fh:
-                self.assertEqual(fh.read(), b"v3")
-        finally:
-            ds.close_preview_tool()
-
-    def test_directory_input(self):
-        d = os.path.join(self._tmp.name, "album")
-        os.makedirs(d)
-        self._write(os.path.join("album", "one.png"), _png_bytes())
-        self._write(os.path.join("album", "two.png"), _png_bytes())
-        self._write(os.path.join("album", "page.html"), b"<html></html>")
-        self._write(os.path.join("album", "script.py"), b"print(1)")
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        #：served = 展开全部（不再按类型过滤）；.py 在列表/__FILES__ 可见但网格不渲染
-        self.assertEqual(res["served"], 4)
-        self.assertEqual(res["requested"], 4)
-        index = self._urlopen(res["url"]).read().decode("utf-8")
-        self.assertIn("one.png", index)
-        self.assertIn('"script.py"', index)              # 列表/__FILES__ 全量（可下载/标记）
-        self.assertNotIn('data-key="4-script.py"', index)  # 网格画廊不渲染不可预览类型
-
-    def test_directory_recursive(self):
-        d = os.path.join(self._tmp.name, "album")
-        os.makedirs(os.path.join(d, "sub"))
-        self._write(os.path.join("album", "a.png"), _png_bytes())
-        self._write(os.path.join("album", "sub", "b.png"), _png_bytes())
-        r1 = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertEqual(r1["served"], 1)       # 默认非递归
-        r2 = ds.serve_preview_files([d], ttl_minutes=0, recursive=True)
-        self.assertTrue(r2["success"], r2)
-        self.assertEqual(r2["served"], 2)
-
-    def test_recursive_skips_broken_symlink_and_special(self):
-        """#preview：递归展开只收真实常规文件——os.walk 把损坏软链/FIFO 等
-        非常规项也算进 files，daemon 端逐个 isfile 校验会抛「文件不存在」并
-        取消整棵树预览；rootfs 内链接常指向 rootfs 绝对路径，宿主视角即 broken。"""
-        d = os.path.join(self._tmp.name, "tree")
-        os.makedirs(os.path.join(d, "bin"))
-        self._write(os.path.join("tree", "readme.md"), b"hi")
-        self._write(os.path.join("tree", "bin", "tool"), b"hello")
-        os.symlink("/nonexistent-xyz/target", os.path.join(d, "bin", "arch"))
-        os.mkfifo(os.path.join(d, "bin", "pipe"))
-        res = ds.serve_preview_files([d], ttl_minutes=0, recursive=True)
-        self.assertTrue(res["success"], res)      # 不再被坏链/FIFO 整体取消
-        self.assertEqual(res["served"], 2)        # 只收 readme.md + bin/tool
-        expanded = ds._expand_paths([d], True)
-        self.assertNotIn(os.path.join(d, "bin", "arch"), expanded)
-        self.assertNotIn(os.path.join(d, "bin", "pipe"), expanded)
-
-    def test_dedup_paths(self):
-        p = self._write("a.png", _png_bytes())
-        res = ds.serve_preview_files([p, p], ttl_minutes=0)
-        self.assertEqual(res["served"], 1)
-
-    def test_symlink_alias_dedup_keeps_first_name(self):
-        """：软链别名（软链目录 / 软链文件）不再产生重复条目。
-
-        实测过的有害场景：`serve real/ linkdir/ alink.txt`（三种入口指向同一文件）
-        旧实现按 abspath 存 → `served: 5`，页面上同一文件出现三条；现在按 realpath
-        去重，且**展示名保留首个出现的 basename**（页面看起来仍是用户给的名字）。
-        """
-        d = os.path.join(self._tmp.name, "real")
-        os.makedirs(d)
-        a = self._write(os.path.join("real", "a.txt"), b"a")
-        b = self._write(os.path.join("real", "b.txt"), b"b")
-        linkdir = os.path.join(self._tmp.name, "linkdir")
-        alink = os.path.join(self._tmp.name, "alink.txt")
-        os.symlink(d, linkdir)
-        os.symlink(a, alink)
-        res = ds.serve_preview_files([d, linkdir, alink], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        # 展开面 5 条（real 2 + linkdir 2 + alink 1），去重后只 2 个**真实文件**
-        self.assertEqual(res["requested"], 5)
-        self.assertEqual(res["served"], 2)
-        listed = ds._read_state()["files"]
-        self.assertEqual(sorted(listed), sorted([a, b]))     # 存 realpath，无别名重复
-        # 展示名取"首见"那个：real 目录先传，故 a.txt 就显示 a.txt（不是 alink.txt）
-        page = self._urlopen(self._url(res)).read().decode("utf-8")
-        self.assertIn('"n": "a.txt"', page)
-        self.assertNotIn('"n": "alink.txt"', page)
-
-    def test_dedup_lazy_expansion_drops_symlink_alias(self):
-        """：懒展开（`/ls/`）同样按 realpath 去重——顶层已含软链目标的文件，
-        子目录里的软链不该再出一条重复卡片。"""
-        d = os.path.join(self._tmp.name, "out")
-        sub = os.path.join(d, "sub")
-        os.makedirs(sub)
-        a = self._write(os.path.join("out", "a.txt"), b"a")
-        os.symlink(a, os.path.join(sub, "a-link.txt"))
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(self._url(res)).read().decode("utf-8")
-        m = re.search(r'"id": "(d\d+)"', page)
-        self.assertIsNotNone(m, "注入的目录条目里应含已发布的 sub")
-        ls = json.loads(self._urlopen(self._url(res, "ls/" + m.group(1))).read().decode())
-        # 顶层已经登记了 a.txt；sub 里的软链解析到同一 realpath → 不新增（added=0），
-        # 返回的是**同一个键**的那一条（而不是第二条重复卡片）
-        self.assertEqual(ls["added"], 0)
-        self.assertEqual([f["k"] for f in ls["files"]], ["1-a.txt"])
-        self.assertEqual(ls["files"][0]["p"], a)
-        self.assertEqual(ds._read_state()["files"], [a])
-
-    def test_raw_namespace_keeps_same_basename_distinct(self):
-        """（回归）：不同目录的同名 HTML **不得**互相遮蔽。
-
-        扁平 basename 命名空间下，`a/index.html` 与 `b/index.html` 的 `u`
-        **完全相同**——点 B 的预览显示的是 **A 的内容**（静默错文件，不是 404）。
-        层级化后二者 URL 不同、内容各自正确；相对引用按各自目录解析（不再取根目录同名）。
-        """
-        d = os.path.join(self._tmp.name, "site")
-        for sub, tag in (("a", "PAGE-A"), ("b", "PAGE-B")):
-            os.makedirs(os.path.join(d, sub))
-            self._write(os.path.join("site", sub, "pic.png"), (b"PIC-" + sub.encode()))
-            self._write(os.path.join("site", sub, "index.html"),
-                        b'<html><body><h1>' + tag.encode() + b'</h1><img src="pic.png"></body></html>')
-        res = ds.serve_preview_files([d], ttl_minutes=0, recursive=True)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(self._url(res)).read().decode("utf-8")
-        rows = json.loads(re.search(r"window\.DS_FILES=(\[[^\n]*\]);", page).group(1))
-        htmls = [x for x in rows if x["t"] == "html"]
-        self.assertEqual(len(htmls), 2)
-        self.assertEqual(len({x["u"] for x in htmls}), 2, "同名 HTML 的 u 必须互不相同")
-        for x in htmls:
-            self.assertIn("/raw/r1/%s/index.html" % x["p"].split(os.sep)[-2], x["u"])
-            body = self._urlopen(self._url(res, x["u"].split("/", 2)[-1])).read()
-            want = b"PAGE-" + x["p"].split(os.sep)[-2].upper().encode()
-            self.assertIn(want, body, "该条目的 URL 必须给出**它自己**的内容")
-        # 相对引用：页面各自的 pic.png 按各自目录解析
-        self.assertEqual(self._urlopen(self._url(res, "raw/r1/a/pic.png")).read(), b"PIC-a")
-        self.assertEqual(self._urlopen(self._url(res, "raw/r1/b/pic.png")).read(), b"PIC-b")
-        # 二义性收口：裸 basename 多命中 → 404（宁可 404，也不给错文件）
-        for amb in ("raw/pic.png", "raw/index.html"):
-            with self.assertRaises(urllib.error.HTTPError) as cm:
-                self._urlopen(self._url(res, amb))
-            self.assertEqual(cm.exception.code, 404, amb)
-        # 无遍历面
-        with self.assertRaises(urllib.error.HTTPError) as cmt:
-            self._urlopen(self._url(res, "raw/../outside.txt"))
-        self.assertEqual(cmt.exception.code, 404)
-
-    def test_raw_namespace_multiple_roots_do_not_shadow(self):
-        """：**多个服务根**下同名文件各有一条键（根别名 r1/r2），互不遮蔽。"""
-        for root, tag in (("r1", "ROOT-1"), ("r2", "ROOT-2")):
-            os.makedirs(os.path.join(self._tmp.name, root))
-            self._write(os.path.join(root, "pic.png"), tag.encode())
-            self._write(os.path.join(root, "index.html"),
-                        b'<html><body><h1>' + tag.encode() + b'</h1></body></html>')
-        res = ds.serve_preview_files([os.path.join(self._tmp.name, "r1"),
-                                      os.path.join(self._tmp.name, "r2")], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        self.assertIn(b"ROOT-1", self._urlopen(self._url(res, "raw/r1/index.html")).read())
-        self.assertIn(b"ROOT-2", self._urlopen(self._url(res, "raw/r2/index.html")).read())
-        self.assertEqual(self._urlopen(self._url(res, "raw/r1/pic.png")).read(), b"ROOT-1")
-        self.assertEqual(self._urlopen(self._url(res, "raw/r2/pic.png")).read(), b"ROOT-2")
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self._urlopen(self._url(res, "raw/pic.png"))
-        self.assertEqual(cm.exception.code, 404)
-
-    def test_single_html_registers_sibling_assets(self):
-        """：单文件 HTML 的**相对引用闭环**——`/` 仍服务该文档本身（不是画廊），
-        其兄弟资产按 `raw/<根别名>/<名字>` 可访问（旧行为：一律 404）。"""
-        d = os.path.join(self._tmp.name, "solo")
-        os.makedirs(d)
-        png = _png_bytes()
-        self._write(os.path.join("solo", "sib.png"), png)
-        page = b"<html><body><img src='sib.png'></body></html>"
-        f = self._write(os.path.join("solo", "page.html"), page)
-        res = ds.serve_preview_files([f], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        served = self._urlopen(self._url(res)).read()
-        # 主 URL 就是那个文档
-        self.assertTrue(served.startswith(page[:page.index(b"</body>") + 7]), served[:120])
-        self.assertEqual(self._urlopen(self._url(res, "raw/r1/sib.png")).read(), png)
-        # 单文件模式的 basename 兜底仍可用（只有一条同名）
-        self.assertEqual(self._urlopen(self._url(res, "raw/sib.png")).read(), png)
-
-    def test_raw_map_build_unique_keys_for_rootless_names(self):
-        """无根归属的同名文件在 raw_map 里按顺序唯一化（旧行为覆盖）。
-
-        缺陷态：`_raw_map_build` 的前身直接 `{_raw_key_of(...): key}`，两个显式文件
-        参数的裸 basename 相同 → 后建项覆盖前项，两条 entry 的 raw URL 相同。
-        """
-        files = ["/a/x.html", "/b/x.html", "/c/y.html"]
-        names = {path: os.path.basename(path) for path in files}
-        raw_map, file_keys = ds._raw_map_build([], files, names)
-        self.assertEqual(raw_map["x.html"], "1-x.html")
-        self.assertEqual(raw_map["x.html~2"], "2-x.html")
-        self.assertEqual(raw_map["y.html"], "3-y.html")
-        self.assertEqual(len(set(raw_map.values())), 3)
-        self.assertEqual(file_keys["2-x.html"], "x.html~2")
-        self.assertEqual(ds._raw_lookup(raw_map, "x.html"), "1-x.html")
-        self.assertEqual(ds._raw_lookup(raw_map, "x.html~2"), "2-x.html")
-        # 真实文件名本身就叫 `x.html~2` 时也要循环让位，不覆盖已有键
-        files2 = ["/a/x.html", "/b/x.html", "/c/x.html~2"]
-        names2 = {path: os.path.basename(path) for path in files2}
-        raw2, keys2 = ds._raw_map_build([], files2, names2)
-        self.assertEqual(sorted(raw2), ["x.html", "x.html~2", "x.html~2~2"])
-        self.assertEqual(keys2["3-x.html~2"], "x.html~2~2")
-        # 有归属根时仍是层级键
-        layered, _keys = ds._raw_map_build(
-            ["/r1"], ["/r1/a/x.html", "/r1/b/x.html"],
-            {"/r1/a/x.html": "x.html", "/r1/b/x.html": "x.html"})
-        self.assertEqual(sorted(layered), ["r1/a/x.html", "r1/b/x.html"])
-
-    def test_serve_rootless_same_basename_urls_distinct(self):
-        """`serve a/page.html b/page.html` 两条 entry 的 URL/内容互不遮蔽。
-
-        缺陷态：两个显式文件都没有归属根 → raw 键都是裸 `page.html`，后建覆盖前者，
-        两条 entry 的 `u` 完全相同，点第一条预览打开的是**第二个文件**。
-        """
-        pages = []
-        for name, tag in (("a", "PAGE-A"), ("b", "PAGE-B")):
-            directory = os.path.join(self._tmp.name, name)
-            os.makedirs(directory)
-            path = os.path.join(directory, "page.html")
-            with open(path, "wb") as fh:
-                fh.write(b"<html><body>" + tag.encode() + b"</body></html>")
-            pages.append(path)
-        res = ds.serve_preview_files(pages, ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(self._url(res)).read().decode("utf-8")
-        rows = json.loads(
-            re.search(r"window\.DS_FILES=(\[[^\n]*\]);", page).group(1))
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(len({row["u"] for row in rows}), 2,
-                         "同名文件的 u 必须互不相同")
-        self.assertTrue(any("~2" in row["u"] for row in rows), rows)
-        bodies = {}
-        for row in rows:
-            body = self._urlopen(self._url(res, row["u"].split("/", 2)[-1])).read()
-            bodies[row["u"]] = body
-        self.assertEqual(
-            sorted("A" if b"PAGE-A" in body else "B"
-                   for body in bodies.values()), ["A", "B"],
-            "每个 URL 必须给出它自己文件的内容")
-
-    def test_single_media_gets_bare_player_page(self):
-        """：单文件视频/音频走**裸播放页**——URL 本身就是播放器。
-
-        - 原生控件 + `preload="metadata"` + **无 autoplay**（继承 取舍）；
-        - `/f/<键>` 仍走文件路由（Range 206）——旧实现被单文件分支吞掉，拿到 200 全文；
-        - `/dl/<键>` 带 Content-Disposition；未登记的资产 404（不回落成播放页）。
-        """
-        p = self._write("clip.wav", _wav_bytes(0.3))
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        body = self._urlopen(self._url(res)).read()
-        self.assertIn(b"<audio", body)
-        self.assertIn(b"controls", body)
-        self.assertIn(b'preload="metadata"', body)
-        self.assertNotIn(b"autoplay", body)
-        self.assertIn(b'id="peekTtl"', body)          # 复用单文件胶囊
-        self.assertIn(b'id="peekDl"', body)
-        # 文件路由仍可用：Range → 206 + 正确的 Content-Range
-        req = urllib.request.Request(self._url(res, "f/1-clip.wav"),
-                                     headers={"Range": "bytes=0-99"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            self.assertEqual(r.status, 206)
-            self.assertTrue((r.headers.get("Content-Range") or "").startswith("bytes 0-99/"))
-            self.assertEqual(len(r.read()), 100)
-        # 下载路由带 Content-Disposition
-        with urllib.request.urlopen(self._url(res, "dl/1-clip.wav"), timeout=5) as r:
-            self.assertIn("attachment", r.headers.get("Content-Disposition") or "")
-        # 未登记的资产请求：如实 404，不回落成播放页
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self._urlopen(self._url(res, "f/9-nope.wav"))
-        self.assertEqual(cm.exception.code, 404)
-
-    def test_refresh_registers_new_files_and_drops_deleted(self):
-        """：页面「刷新」必须能**重新扫描磁盘**（用户实机缺陷）。
-
-        旧实现只 `location.reload()`，而索引来自启动快照——`_serve_index` 只能对快照
-        做减法（滤掉已删），**新增文件永远看不见**，`f/<新键>` 也 404。
-        现在 `POST /<token>/refresh` 按启动时的范围重扫、登记新文件并回报完整索引。
-        """
-        d = os.path.join(self._tmp.name, "dir")
-        os.makedirs(os.path.join(d, "sub"))
-        self._write(os.path.join("dir", "one.txt"), b"1")
-        self._write(os.path.join("dir", "sub", "deep.txt"), b"d")
-        res = ds.serve_preview_files([d], ttl_minutes=0, recursive=True)
-        self.assertTrue(res["success"], res)
-
-        def index():
-            page = self._urlopen(self._url(res)).read().decode("utf-8")
-            return json.loads(re.search(r"window\.DS_FILES=(\[[^\n]*\]);", page).group(1))
-
-        def refresh():
-            req = urllib.request.Request(self._url(res, "refresh"), data=b"{}", method="POST")
-            with urllib.request.urlopen(req, timeout=10) as r:
-                return json.loads(r.read().decode("utf-8"))
-
-        self.assertEqual(sorted(x["n"] for x in index()), ["deep.txt", "one.txt"])
-        # 新增（根层 + 子目录）→ 刷新后必须出现，且索引给出的 URL 直接可取
-        self._write(os.path.join("dir", "two-new.txt"), b"2")
-        self._write(os.path.join("dir", "sub", "deep-new.txt"), b"dd")
-        j = refresh()
-        self.assertTrue(j["success"], j)
-        self.assertEqual(j["added"], 2)
-        after = {x["n"]: x for x in index()}
-        self.assertEqual(sorted(after), ["deep-new.txt", "deep.txt", "one.txt", "two-new.txt"])
-        self.assertEqual(self._urlopen(self._url(res, after["two-new.txt"]["u"].split("/", 2)[-1])).read(), b"2")
-        self.assertEqual(self._urlopen(self._url(res, after["deep-new.txt"]["u"].split("/", 2)[-1])).read(), b"dd")
-        # 再次刷新没有新东西 → added=0（幂等）
-        self.assertEqual(refresh()["added"], 0)
-        # 刷新不改变扫描范围：启动时（recursive）展开出来的子目录文件不被挤掉
-        self.assertIn("deep.txt", [x["n"] for x in index()])
-        # 删除 → 刷新后从索引消失（旧实现已支持，一并钉住不回归）
-        os.remove(os.path.join(d, "one.txt"))
-        refresh()
-        self.assertEqual(sorted(x["n"] for x in index()),
-                         ["deep-new.txt", "deep.txt", "two-new.txt"])
-
-    def test_invalid_path_returns_error(self):
-        res = ds.serve_preview_files(["/nonexistent/x.png"])
-        self.assertFalse(res["success"])
-        self.assertIn("路径不存在", res["error"])
-        self.assertFalse(ds.preview_active())
-
-    def test_empty_list_returns_error(self):
-        res = ds.serve_preview_files([])
-        self.assertFalse(res["success"])
-        # 输入类错误：点明病因（无常规文件），而非服务故障；不框为「预览启动失败」
-        self.assertEqual(res.get("error_kind"), "input")
-        self.assertIn("没有可服务的文件", res["error"])
-        self.assertNotIn("预览启动失败", res["error"])
-
-    def test_empty_dir_returns_precise_error(self):
-        # 目录存在但无常规文件（空目录）→ 精确点明病因，且判定为输入类错误
-        d = os.path.join(self._tmp.name, "emptydir")
-        os.makedirs(d)
-        res = ds.serve_preview_files([d], ttl_minutes=0, recursive=True)
-        self.assertFalse(res["success"])
-        self.assertEqual(res.get("error_kind"), "input")
-        self.assertIn("没有可服务的文件", res["error"])
-
-    def test_dir_with_only_subdirs_starts_and_navigates(self):
-        """服务根下只有子目录、没有直属文件时也必须能起服务——目录是一等条目
-，页面据此列出文件夹并按需展开。旧实现被"无文件即报错"的过时守卫拒在
-        启动前（`路径中没有可服务的文件`），而那句话是错的：目录里**有**文件，只是都在子目录里。"""
-        root = os.path.join(self._tmp.name, "gba")
-        os.makedirs(os.path.join(root, "roms"))
-        self._write(os.path.join("gba", "roms", "g.txt"), b"x")
-        res = ds.serve_preview_files([root], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        self.assertEqual(res["served"], 0)          # 无直属文件
-        self.assertEqual(res["dirs"], 1)            # 可进入目录数如实披露
-        page = self._urlopen(self._url(res)).read().decode()
-        self.assertIn("window.DS_FILES=[]", page)
-        dirs = json.loads(re.search(r"window\.DS_DIRS=(\[[^\n]*\]);", page).group(1))
-        self.assertEqual([x["name"] for x in dirs], ["roms"])
-        payload = json.loads(self._urlopen(self._url(res, "ls/" + dirs[0]["id"])).read().decode())
-        self.assertEqual([f["n"] for f in payload["files"]], ["g.txt"])   # 点进去拿得到
-
-    def test_empty_dir_with_only_hidden_items_still_errors(self):
-        """反向守卫： 已确认"只有隐藏项"保持现状——既无可见文件、又无可发布子目录时
-        仍按输入错误报同一句文案（本条只放开**可见子目录**的场景，隐藏项策略一字未动）。"""
-        root = os.path.join(self._tmp.name, "hiddendir")
-        os.makedirs(os.path.join(root, ".hidden"))
-        self._write(os.path.join("hiddendir", ".hidden", "h.txt"), b"x")
-        res = ds.serve_preview_files([root], ttl_minutes=0)
-        self.assertFalse(res["success"])
-        self.assertEqual(res.get("error_kind"), "input")
-        self.assertIn("没有可服务的文件", res["error"])
-
-    def test_serve_cli_discloses_navigable_dirs(self):
-        """CLI human 模式不只说"可服务 0 个文件"——有可进入的目录就如实说一句，
-        否则用户会把一个有内容的预览当成空的（`--json` 的 `dirs` 字段同源）。"""
-        root = os.path.join(self._tmp.name, "cli_only_dirs")
-        os.makedirs(os.path.join(root, "roms"))
-        code, out, err = self._run_cli_json("serve", root, "--ttl", "0")
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("可服务 0 个文件", out)
-        self.assertIn("目录可进入", out)
-
-    def test_daemon_crash_surfaces_stderr(self):
-        """daemon 崩溃且未写 stage=error 时，真实异常从捕获的 stderr 带回而非「未知错误」。"""
-        p = self._write("x.png", _png_bytes())
-        fake_procs = []
-
-        class _FakeProc:
-            returncode = 1
-
-            def poll(self):
-                return 1  # 立即表现已退出
-
-            def kill(self):
-                pass
-
-            def wait(self, timeout=None):
-                return 1
-
-        def fake_popen(cmd, stderr=None, **kw):
-            # 模拟 daemon 启动即崩：把真实异常写到父进程传入的 stderr 匿名临时文件
-            if stderr is not None:
-                stderr.write(b"Traceback: Permission denied serving wallpaper\n")
-                stderr.flush()
-            fake_procs.append((cmd, stderr))
-            return _FakeProc()
-
-        with mock.patch.object(ds.subprocess, "Popen", side_effect=fake_popen):
-            res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertFalse(res["success"])
-        self.assertIn("预览服务启动失败", res["error"])
-        self.assertIn("Permission denied serving wallpaper", res["error"])  # 真实病因
-        self.assertNotIn("未知错误", res["error"])
-        # 失败路径后匿名临时文件已关闭（delete-on-close），无残留
-        self.assertTrue(all(f.closed for _, f in fake_procs))
-
-    def test_script_path_ignores_foreign_argv0(self):
-        """B67：`_script_path()` **不得**把 `sys.argv[0]` 当自家入口——
-        peek 被别的程序 import 后调 `serve_preview_files` 时 argv[0] 是宿主程序，
-        照抄会让 daemon 把宿主再执行一遍（实测自我递归出几十个进程）。"""
-        foreign = os.path.join(self._tmp.name, "hostprogram.py")
-        with open(foreign, "w") as f:
-            f.write("raise SystemExit('should never be re-executed')\n")
-        with mock.patch.object(ds.sys, "argv", [foreign]):
-            self.assertNotEqual(ds._script_path(), os.path.abspath(foreign))
-            # 仍必须定位到 peek 自身（单文件产物 = 测试所 import 的 peekserver.py）
-            self.assertEqual(ds._script_path(), os.path.abspath(ds.__file__))
-
-    def test_package_mode_spawns_module_not_argv0(self):
-        """包模式（定位不到单文件入口）：daemon 用 `-m peek` 起，而不是拿 argv[0] 顶替。"""
-        p = self._write("x.png", _png_bytes())
-        cmds = []
-
-        class _FakeProc:
-            returncode = 1
-
-            def poll(self):
-                return 1
-
-            def kill(self):
-                pass
-
-            def wait(self, timeout=None):
-                return 1
-
-        def fake_popen(cmd, stderr=None, **kw):
-            cmds.append(cmd)
-            return _FakeProc()
-
-        with mock.patch.object(ds, "_script_path", return_value=None), \
-             mock.patch.object(ds, "_read_state_at",
-                               return_value={"stage": "ready", "pid": 1, "port": 1234,
-                                             "token": "t", "served": 1, "pages": 1,
-                                             "ttl_note": "x"}), \
-             mock.patch.object(ds.subprocess, "Popen", side_effect=fake_popen):
-            res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        self.assertTrue(cmds, "daemon 未启动")
-        self.assertEqual(cmds[0][:3], [sys.executable, "-m", "peekserver"])
-        self.assertEqual(cmds[0][3], "daemon")
-
-    def test_hung_daemon_waits_handshake_timeout(self):
-        """daemon 存活但迟迟不就绪时，握手等到可配置超时（PEEK_HANDSHAKE）而非固定 5s，
-        且报错给出真实超时秒数（受限设备双 Python 驻留 + swap 拖慢就绪的时序竞态）。"""
-        p = self._write("x.png", _png_bytes())
-
-        class _AliveProc:
-            returncode = None
-
-            def poll(self):
-                return None  # 进程存活但 never ready
-
-            def kill(self):
-                pass
-
-            def wait(self, timeout=None):
-                return None
-
-        fake_popen_count = []
-
-        def fake_popen(cmd, stderr=None, **kw):
-            fake_popen_count.append(1)
-            return _AliveProc()
-
-        with mock.patch.object(ds.subprocess, "Popen", side_effect=fake_popen), \
-             mock.patch.object(ds, "PEEK_HANDSHAKE", 1):  # 缩短测试超时
-            t0 = time.monotonic()
-            res = ds.serve_preview_files([p], ttl_minutes=0)
-            elapsed = time.monotonic() - t0
-        self.assertFalse(res["success"])
-        # 等到约 1s（不提前在 0.0x 秒放弃），且无「未知错误」
-        self.assertGreaterEqual(elapsed, 0.9)
-        self.assertIn("预览服务启动失败", res["error"])
-        self.assertIn("未在 1 秒内就绪", res["error"])
-        self.assertNotIn("未知错误", res["error"])
-
-    def test_ttl_auto_close(self):
-        p = self._write("x.png", _png_bytes())
-        res = ds.serve_preview_files([p], ttl_minutes=0.01)  # 0.6 秒后自动关
-        self.assertTrue(res["success"], res)
-        self.assertTrue(ds.preview_active())
-        deadline = time.monotonic() + 8
-        while ds.preview_active() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        self.assertFalse(ds.preview_active())
-
-    def test_ttl_reaps_daemon_process(self):
-        """：TTL 自动关闭后 daemon 进程必须被**完全回收**——此前服务虽在
-        TTL 到点关闭（端口关、状态清），但进程变僵尸挂在父进程存活期间（新
-        reaper 线程独占 waitpid 回收，见 _start_daemon_reaper）。"""
-        p = self._write("x.png", _png_bytes())
-        res = ds.serve_preview_files([p], ttl_minutes=0.05)  # 3 秒后自动关
-        self.assertTrue(res["success"], res)
-        pid = ds._read_state()["pid"]
-        deadline = time.monotonic() + 8
-        while ds._read_state() and time.monotonic() < deadline:
-            time.sleep(0.1)  # 等 TTL 触发：服务自关 + 状态文件清空
-        self.assertIsNone(ds._read_state())
-        self._assert_reaped(pid)
-
-    def test_close_reaps_daemon_process(self):
-        """：close_preview_tool（SIGTERM 路径）后 daemon 进程同样立即回收
-        （拆除前的清理点都对 zombie 无感——kill(0) 恒成功掩盖了泄漏）。"""
-        p = self._write("y.png", _png_bytes())
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        pid = ds._read_state()["pid"]
-        #  补：身份判据必须认得**自己刚起的 daemon**（初版按 `.preview.json`
-        # 结尾判，测试隔离出的 preview.json 就被判为"外来进程"而跳过 kill）
-        self.assertTrue(ds._pid_is_preview_daemon(pid),
-                        "身份判据不认得自己的 daemon：%s" % (ds._read_cmdline(pid),))
-        closed = ds.close_preview_tool()
-        self.assertTrue(closed["closed"])
-        self.assertFalse(ds.preview_active())
-        self._assert_reaped(pid)
-
-    def test_index_drops_deleted_files(self):
-        """（A）：标记处理后 AI 删除的文件从页面渲染/索引剔除——刷新即见
-        真实状态（不再残留已删卡片/灯箱跨页引用）。"""
-        p1 = self._write("a.png", _png_bytes())
-        p2 = self._write("b.png", _png_bytes())
-        res = ds.serve_preview_files([p1, p2], ttl_minutes=0)
-        os.unlink(p1)  # AI 已删除（标记处理）
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        self.assertNotIn("a.png", page)
-        self.assertIn("b.png", page)
-
-
-
-
-    def test_path_cannot_break_out_of_inline_script(self):
-        """B46（评审）：文件**路径**里的 `</script>` 不得原样进内联脚本。
-
-        单文件名的 `/` 非法，但目录名合法——`x<` 与 `script><script>alert(1)`
-        两级目录名拼出的完整路径（`…/x</script><script>alert(1)/a.txt`）含
-        闭合标签，同样能注入 JS、读取 URL 中的 token 并外发预览文件。
-        """
-        d = os.path.join(self._tmp.name, "x<", "script><script>alert(1)")
-        os.makedirs(d)
-        with open(os.path.join(d, "a.txt"), "wb") as f:
-            f.write(b"x")
-        res = ds.serve_preview_files([self._tmp.name], ttl_minutes=0, recursive=True)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        self.assertNotIn("</script><script>alert(1)", page)
-        self.assertIn("\\u003c/script\\u003e", page)
-
-
-
-    def test_close_button_route(self):
-        """：页面「关闭服务」→ POST /<token>/close → daemon 关闭
-        （状态清空、进程被回收、preview_active False；文件不受影响）。"""
-        p = self._write("a.png", _png_bytes())
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        self.assertTrue(ds.preview_active())
-        pid = ds._read_state()["pid"]
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        req = urllib.request.Request(base + "/close", data=b"", method="POST")
-        with urllib.request.urlopen(req, timeout=5) as r:
-            body = json.loads(r.read().decode("utf-8"))
-        self.assertEqual(body["success"], True)
-        # daemon 退净需主循环一个 sleep(0.5) 周期——轮询等到状态清空
-        deadline = time.monotonic() + 5
-        while ds._read_state() and time.monotonic() < deadline:
-            time.sleep(0.1)
-        self.assertFalse(ds.preview_active())
-        self.assertIsNone(ds._read_state())
-        self._assert_reaped(pid)
-        # 文件不受影响（磁盘仍在）
-        self.assertTrue(os.path.isfile(p))
-
-
-
-    def test_served_page_js_valid(self):
-        """ 真实回归：渲染页面 <script> 必须可解析——真机病根是 Python 三引号
-        模板里 `join('\\n')` 漏写一层转义 → Python 解释成**真实换行符** → 浏览器
-        收到换行断句、整段 script 语法错误 → 标记/灯箱/视图切换全灭（下载因纯
-        链接导航仍可用—— 同族：模板 JS 写坏交互失效）。有 node 时用真实
-        `node --check` 校验（CI ubuntu runner 自带 node），无 node 环境自动跳过
-        （转义形式钉住已覆盖本回归）。"""
-        d = os.path.join(self._tmp.name, "mix")
-        os.makedirs(d)
-        self._write(os.path.join("mix", "a.png"), _png_bytes())
-        self._write(os.path.join("mix", "b.png"), _png_bytes())
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        m = re.search(r"<script[^>]*>(.*?)</script>", page, re.S)
-        self.assertIsNotNone(m)
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("需要 node 解析页面脚本；转义断言仍覆盖 JSON 注入")
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-            f.write(m.group(1))
-            js_path = f.name
-        try:
-            proc = subprocess.run([node, "--check", js_path],
-                                  capture_output=True, text=True, timeout=15)
-        finally:
-            os.unlink(js_path)
-        self.assertEqual(proc.returncode, 0,
-                         "渲染页面 JS 语法错误（模板 Python 转义泄漏）: "
-                         + (proc.stderr or "").strip())
-
-    def test_serve_replaces_previous(self):
-        p1 = self._write("one.png", _png_bytes())
-        p2 = self._write("two.png", _png_bytes())
-        r1 = ds.serve_preview_files([p1], ttl_minutes=0)
-        url1 = r1["url"]
-        old_pid = ds._read_state()["pid"]
-        r2 = ds.serve_preview_files([p2], ttl_minutes=0)
-        self.assertNotEqual(r1["token"], r2["token"])
-        try:
-            self._urlopen(url1)
-            self.fail("旧预览应已关闭")
-        except (urllib.error.HTTPError, OSError):
-            pass  # 404 / 连接被拒均可（服务已替换关闭）
-        #  补：替换不仅要"链接失效"，旧 daemon 进程也必须真的退净
-        # （收窄判据曾让 close 跳过自己的 daemon——链接照样 404，进程却留着）
-        self._assert_reaped(old_pid)
-        self.assertTrue(ds.preview_active())
-        index = self._urlopen(r2["url"]).read().decode("utf-8")
-        self.assertIn("two.png", index)
-
-    def test_close_all_reaps_orphan_daemons(self):
-        """：`close --all` 落实"全部"——状态文件里只记得当前会话那一个，
-        孤儿 daemon（状态文件丢失/被覆盖后谁都收不到、只能等 TTL）由进程扫描收掉。
-
-        真机路径：`peekserver.py daemon <隔离状态文件>`（script 形态）。
-        """
-        script = ds._script_path()
-        if not script or not os.path.isdir("/proc"):
-            self.skipTest("需要 /proc 与 peek 单文件入口")
-        # `close --all`/`sweep` 会收掉**本机所有** peek daemon（这正是被测语义），
-        # 所以本机已有别的预览在跑时**拒绝执行**——否则跑一次测试就顺手杀了用户的会话。
-        foreign = ds._find_preview_daemons()
-        if foreign:
-            self.skipTest("本机已有 %d 个 peek daemon 在跑，跳过以免误杀" % len(foreign))
-
-        def _spawn_orphan(tag):
-            cfg = os.path.join(self._tmp.name, tag + ".json")
-            ds._write_state_at(cfg, {"stage": "starting", "token": tag,
-                                     "files": [self._write(tag + ".png", _png_bytes())]})
-            proc = subprocess.Popen([sys.executable, script, "daemon", cfg],
-                                    start_new_session=True, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            try:
-                self.assertTrue(self._wait_state(cfg, "ready", 20),
-                                "孤儿 daemon 未就绪（%s）：%s" % (tag, ds._read_state_at(cfg)))
-            except Exception:
-                proc.kill()
-                proc.wait(timeout=3)
-                raise
-            return proc
-
-        self.assertIsNone(ds._read_state(), "前置：当前无会话")
-        orphans = [_spawn_orphan("o1"), _spawn_orphan("o2")]
-        try:
-            for proc in orphans:                      # 前置：扫描确实看得见它们
-                self.assertIn(proc.pid, ds._find_preview_daemons())
-            res = ds.shutdown_preview(all_sessions=True)
-            # success 是调用方契约字段：缺了它 `peek close --all` 会打印「关闭失败」
-            # （真机踩过——收干净了却报错）
-            self.assertTrue(res["success"], res)
-            for proc in orphans:
-                self.assertIn(proc.pid, res["killed"])
-            self.assertEqual(res["remaining"], [])
-            for proc in orphans:                      # 收尸：本进程是它们的父进程
-                proc.wait(timeout=5)
-                self._assert_reaped(proc.pid)
-            self.assertEqual(ds._find_preview_daemons(), [])
-        finally:
-            for proc in orphans:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait(timeout=3)
-
-    def test_close_all_cli_contract_reports_success(self):
-        """`peek close --all` 的 **CLI 契约**：退出码 0 且 JSON 里 `success: true`。
-
-        真机踩过：`shutdown_preview()` 改成返回 `killed`/`remaining` 后漏了 `success`，
-        收干净了却打印 `[ERROR] 关闭失败`（`_emit` 缺省把无 `success` 的返回当失败）。
-        """
-        script = ds._script_path()
-        if not script or not os.path.isdir("/proc"):
-            self.skipTest("需要 /proc 与 peek 单文件入口")
-        # 会收掉**本机所有** peek daemon（被测语义如此），已有别人的预览在跑就不冒险
-        foreign = ds._find_preview_daemons()
-        if foreign:
-            self.skipTest("本机已有 %d 个 peek daemon 在跑，跳过以免误杀" % len(foreign))
-        cfg = os.path.join(self._tmp.name, "orphan.json")
-        ds._write_state_at(cfg, {"stage": "starting", "token": "orphan",
-                                 "files": [self._write("orphan.png", _png_bytes())]})
-        proc = subprocess.Popen([sys.executable, script, "daemon", cfg],
-                                start_new_session=True, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            self.assertTrue(self._wait_state(cfg, "ready", 20), "孤儿 daemon 未就绪")
-            code, out, err = self._run_cli_json("close", "--all", "--json")
-            self.assertEqual(code, 0, (out, err))
-            payload = json.loads(out.strip())
-            self.assertTrue(payload["success"], payload)
-            self.assertIn(proc.pid, payload["killed"])
-            self.assertEqual(payload["remaining"], [])
-            self.assertNotIn("[ERROR]", err)
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=3)
-
-    def test_single_html_served_raw(self):
-        """单 HTML 模式：文件内容**原样**进页面。 起会在 `</body>` **之后**
-        追加一条悬浮胶囊，故原文档到 `</body>` 为止**逐字未改**（`</html>` 顺延到
-        胶囊之后），这里据此断言——不是字节全等，但也不是"随便拼进页面"。"""
-        html = "<!doctype html><html><body><h1>预览</h1></body></html>"
-        p = self._write("page.html", html.encode("utf-8"))
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        data = self._urlopen(res["url"]).read().decode("utf-8")
-        head = html[:html.index("</body>") + len("</body>")]
-        self.assertTrue(data.startswith(head), data[:120])   # 原内容逐字保留
-        self.assertIn("</html>", data)                       # 原收尾标签也还在
-        self.assertIn('id="peekTtl"', data)                  # 仅**追加**了悬浮胶囊
-
-    def test_serve_host_zero(self):
-        """：host=0.0.0.0 起服——结果带 host 字段、URL 显示局域网 IP（mock）、
-        0.0.0.0 暴露面提示、服务可访问。"""
-        p = self._write("a.png", _png_bytes())
-        with mock.patch.object(ds, "_detect_lan_ip", return_value="127.0.0.1"):
-            res = ds.serve_preview_files([p], ttl_minutes=0, host="0.0.0.0")
-        self.assertTrue(res["success"], res)
-        self.assertEqual(res["host"], "0.0.0.0")
-        self.assertIn("127.0.0.1", res["url"])
-        self.assertIn("暴露面", res.get("hint", ""))
-        self.assertEqual(self._urlopen(res["url"]).status, 200)
-
-    def test_chinese_path_and_filename(self):
-        """：中文目录+文件名 end-to-end（此前点击 404：未解码百分比编码）。"""
-        d = os.path.join(self._tmp.name, "示例图库")
-        os.makedirs(d)
-        with open(os.path.join(d, "示例图片.png"), "wb") as f:
-            f.write(_png_bytes())
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        #  后页面不再服务端渲染卡片：断言**注入索引**里的链接是 percent 编码的
-        # 绝对前缀（示例图片 = %E7%A4%BA%E4%BE%8B%E5%9B%BE%E7%89%87），不是裸中文。
-        self.assertIn("%E7%A4%BA%E4%BE%8B%E5%9B%BE%E7%89%87", page)
-        self.assertNotIn("/%s/f/示" % res["token"], page)
-        m = re.search(r'"(?:u|d)": "([^"]*%E7%A4%BA[^"]*\.png)"', page)
-        self.assertIsNotNone(m, "索引里的链接应含编码后的中文名")
-        self.assertEqual(
-            self._urlopen("http://127.0.0.1:%s%s" % (self._port(res["url"]), m.group(1))).status, 200)
-        # 模拟浏览器行为：中文名 percent 编码后请求（服务端 unquote 还原）
-        from urllib.parse import quote
-        enc = quote("1-示例图片.png", safe="-._~")
-        self.assertEqual(self._urlopen(base + "/f/" + enc).read(), _png_bytes())
-        self.assertEqual(self._urlopen(base + "/raw/" + quote("示例图片.png", safe="-._~")).read(), _png_bytes())
-
-    def test_single_chinese_html(self):
-        """：单中文文件名的单 HTML 模式正常。"""
-        p = os.path.join(self._tmp.name, "首页.html")
-        with open(p, "w") as f:
-            f.write("<html><body>中文</body></html>")
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        data = self._urlopen(res["url"]).read().decode("utf-8")
-        # 注入在 </body> 之后，故原文档到 </body> 为止逐字未改
-        self.assertTrue(data.startswith("<html><body>中文</body>"), data[:80])
-        self.assertIn('id="peekTtl"', data)
-
-    def test_head_and_download(self):
-        """：HEAD 200 无 body；dl 附件下载（Content-Disposition + 内容）。"""
-        p = self._write("a.png", _png_bytes())
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        req = urllib.request.Request(base + "/f/1-a.png", method="HEAD")
-        with urllib.request.urlopen(req, timeout=5) as r:
-            self.assertEqual(r.status, 200)
-            self.assertGreater(int(r.headers.get("Content-Length", 0)), 0)
-            self.assertEqual(r.read(), b"")  # HEAD 无 body
-        with urllib.request.urlopen(base + "/dl/1-a.png", timeout=5) as r:
-            self.assertEqual(r.status, 200)
-            cd = r.headers.get("Content-Disposition", "")
-            self.assertIn("attachment", cd)
-            self.assertIn("filename", cd)
-            # RFC5987 必须保留 UTF-8'' 分隔符，否则浏览器把 UTF-8 当文件名前缀
-            self.assertIn("UTF-8''", cd)
-            self.assertEqual(r.read(), _png_bytes())
-        # 安全响应头：referrer/corp 降低 token 泄漏与跨源读取面
-        with self._urlopen(base + "/") as r:
-            self.assertEqual(r.headers.get("Referrer-Policy"), "no-referrer")
-            self.assertEqual(r.headers.get("Cross-Origin-Resource-Policy"), "same-origin")
-
-    def test_file_range_support(self):
-        """：文件本体支持单段 Range（206/Content-Range/open-ended/后缀）。"""
-        data = b"0123456789abcdef"
-        p = self._write("range.bin", data)
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        url = base + "/f/1-range.bin"
-        # 无 Range 时仍 200 全文，且带 Accept-Ranges
-        with self._urlopen(url) as r:
-            self.assertEqual(r.status, 200)
-            self.assertEqual(r.headers.get("Accept-Ranges"), "bytes")
-            self.assertEqual(r.read(), data)
-        # 闭区间
-        req = urllib.request.Request(url, headers={"Range": "bytes=2-5"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            self.assertEqual(r.status, 206)
-            self.assertEqual(r.headers.get("Content-Range"),
-                             "bytes 2-5/%d" % len(data))
-            self.assertEqual(r.read(), data[2:6])
-        # 开区间
-        req = urllib.request.Request(url, headers={"Range": "bytes=10-"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            self.assertEqual(r.status, 206)
-            self.assertEqual(r.headers.get("Content-Range"),
-                             "bytes 10-%d/%d" % (len(data) - 1, len(data)))
-            self.assertEqual(r.read(), data[10:])
-        # 后缀区间
-        req = urllib.request.Request(url, headers={"Range": "bytes=-4"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            self.assertEqual(r.status, 206)
-            self.assertEqual(r.read(), data[-4:])
-
-    def test_file_range_unsatisfiable_or_multipart(self):
-        """：越界 Range 返回 416；多段 Range 忽略并按 200 全文返回。"""
-        p = self._write("a.png", b"abcd")
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        url = base + "/f/1-a.png"
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            req = urllib.request.Request(url, headers={"Range": "bytes=99-"})
-            urllib.request.urlopen(req, timeout=5)
-        self.assertEqual(cm.exception.code, 416)
-        req = urllib.request.Request(url, headers={"Range": "bytes=0-0,2-2"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            self.assertEqual(r.status, 200)
-            self.assertEqual(r.read(), b"abcd")
-
-    def test_archive_in_list_not_grid(self):
-        """：归档（tar.gz/zip）在列表/__FILES__ 可见（可下载/标记）、网格画廊不渲染、
-        dl/ 下载可用且带附件头（此前类型过滤直接剔除——真机"压缩包看不到"病根）。"""
-        d = os.path.join(self._tmp.name, "mix")
-        os.makedirs(d)
-        self._write(os.path.join("mix", "a.png"), _png_bytes())
-        self._write(os.path.join("mix", "pack.tar.gz"), b"\x1f\x8b" + b"\x00" * 16)
-        self._write(os.path.join("mix", "backup.zip"), b"PK" + b"\x00" * 16)
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        self.assertEqual(res["served"], 3)  # 全部展开文件（含归档）
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        # 列表/__FILES__ 全量：归档名出现在索引 JSON；网格无对应卡片
-        # （os.listdir 排序：1-a.png / 2-backup.zip / 3-pack.tar.gz）
-        self.assertIn('"pack.tar.gz"', page)
-        self.assertIn('"backup.zip"', page)
-        self.assertNotIn('data-key="3-pack.tar.gz"', page)
-        self.assertNotIn('data-key="2-backup.zip"', page)
-        # 下载可用（dl/ 路由附件头）；f/ 也可取文件本体（octet 语义）
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        with urllib.request.urlopen(base + "/dl/3-pack.tar.gz", timeout=5) as r:
-            self.assertEqual(r.status, 200)
-            self.assertIn("attachment", r.headers.get("Content-Disposition", ""))
-            self.assertEqual(r.read(), b"\x1f\x8b" + b"\x00" * 16)
-        self.assertEqual(self._urlopen(base + "/f/2-backup.zip").read(), b"PK" + b"\x00" * 16)
-
-
-
-
-
-    def test_page_path_in_files_index(self):
-        """列表行可显示完整路径：FILES 索引应带 p 字段并注入页面。"""
-        p = self._write("photo.png", _png_bytes())
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        self.assertIn('"p":', page)
-        self.assertIn('"p": "%s"' % p.replace("\\", "\\\\"), page)
-
-    def test_page_mtime_in_files_index(self):
-        """ + 索引带 mt（epoch 秒，与磁盘一致）；「修改时间」列/排序/格式化/
-        灯箱元信息由**客户端渲染**，故断言注入索引 + 模板 JS，而非服务端 HTML 片段。"""
-        p = self._write("stamp.png", _png_bytes())
-        os.utime(p, (1700000000, 1700000000))
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        # 索引 mt 值与磁盘 mtime 一致（daemon 与测试同机同时区）
-        m = re.search(r"window\.DS_FILES=(\[[^\n]*\]);", page)
-        self.assertIsNotNone(m, "FILES 索引应注入页面")
-        entry = next(e for e in json.loads(m.group(1)) if e["n"] == "stamp.png")
-        self.assertAlmostEqual(entry["mt"], 1700000000, delta=2)
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn('<option value="mtime">time</option>', tpl)      # 排序项
-        self.assertIn("function fmtTime(mt)", tpl)                       # 格式化
-        self.assertIn("fmtTime(x.mt)", tpl)
-        self.assertIn("((x.mt||0)-(y.mt||0))*d", tpl)                    # 带方向的比较器
-        self.assertIn('["mtime","modified","c-time","var(--col-time)"]', tpl)      # 列表时间列
-        self.assertIn("typeName(x.t)+\" · \"+fmt(x.s)+\" · \"+fmtTime(x.mt)", tpl)  # 灯箱元信息行
-
-
-    def test_text_types_inline_preview(self):
-        """：文本桶扩容——代码/配置扩展名归 txt（网格出卡片、灯箱行内预览）；
-        无扩展名文件按内容嗅探（Makefile 类文本 → txt、NUL 二进制 → other）。"""
-        d = os.path.join(self._tmp.name, "code")
-        os.makedirs(d)
-        self._write(os.path.join("code", "Makefile"), b"all:\n\techo hi\n")
-        self._write(os.path.join("code", "app.py"), b"print('hi')\n")
-        self._write(os.path.join("code", "run.sh"), b"#!/bin/sh\n")
-        self._write(os.path.join("code", "blob"), b"\x00\x01\x02binary")
-        self._write(os.path.join("code", "pack.zip"), b"PK" + b"\x00" * 8)
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        # 分桶函数直判（含嗅探：文本归 txt、NUL 二进制归 other、读不了归 other）
-        self.assertEqual(ds._index_type(".py"), "txt")
-        self.assertEqual(ds._index_type(".iso"), "disk")
-        self.assertEqual(ds._index_type(".img"), "disk")
-        self.assertEqual(ds._index_type(".toml"), "txt")
-        self.assertEqual(ds._index_type("", os.path.join(d, "Makefile")), "txt")
-        self.assertEqual(ds._index_type("", os.path.join(d, "blob")), "other")
-        self.assertEqual(ds._index_type("", "/nonexistent-xx"), "other")
-        # 注入索引里的分桶结果（客户端按 t 渲染）：文本归 txt，二进制/zip 归 other
-        mm = re.search(r"window\.DS_FILES=(\[[^\n]*\]);", page)
-        self.assertIsNotNone(mm, "FILES 索引应注入页面")
-        bucket = {e["n"]: e["t"] for e in json.loads(mm.group(1))}
-        self.assertEqual(bucket["Makefile"], "txt")
-        self.assertEqual(bucket["app.py"], "txt")
-        self.assertEqual(bucket["run.sh"], "txt")
-        self.assertEqual(bucket["blob"], "other")
-        self.assertEqual(bucket["pack.zip"], "other")
-
-
-
-
-    def test_single_html_gets_floating_ttl_capsule(self):
-        """（用户复阅  时指出）：**单文件 HTML/SVG 走"裸 serve"分支，没有模板壳**，
-        原先因此没有 TTL 胶囊、页面上也没有关闭入口（`/close` 路由其实是通的，
-        只是点不到）。现改为原样注入一条悬浮胶囊：倒计时 + 点击关闭。
-        钉住三件事：① 胶囊与关闭弹层就位；② 倒计时初值由服务端 expires 注入；
-        ③ **原文件内容照旧渲染**（不包壳、不改原 DOM）。"""
-        f = self._write("p.html", b"<html><body><h1>hello</h1></body></html>")
-        res = ds.serve_preview_files([f], ttl_minutes=5)
-        self.assertTrue(res["success"], res)
-        self.assertTrue((ds._read_state() or {}).get("single"), "应为单文件模式")
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        self.assertIn('id="peekTtl"', page)                 # 悬浮胶囊
-        self.assertIn('id="peekOv"', page)                  # 关闭确认弹层
-        self.assertIn('id="peekOvYes"', page)
-        self.assertIn("'/'+TOKEN+'/close'", page)           # 复用同一条 close 路由
-        m = re.search(r'data-ttl-left="(\d+)"', page)
-        self.assertIsNotNone(m, "悬浮胶囊应注入剩余秒数")
-        self.assertTrue(0 < int(m.group(1)) <= 5 * 60)
-        # ③ 原内容与结构照旧（注入只**追加**节点）
-        self.assertIn("<h1>hello</h1>", page)
-        # `__PEEK_SINGLE_BODY__` 是媒体页的注入口，单页必须替换成空串——
-        # 旧版漏替换，真机正文里能直接看到这行裸占位符。
-        self.assertNotIn("__PEEK_SINGLE_BODY__", page)
-        # 单文件模式不出现模板工具条的 TTL 胶囊（两者 id 不同，防止将来混用）
-        self.assertNotIn('id="mClose"', page)
-
-    def test_single_svg_gets_capsule_and_keeps_content(self):
-        """ → 单个 SVG 补同一条悬浮胶囊且原图不被破坏。
-
-        ** 改口径**：覆盖层不能再追加到 `</svg>` 之后——SVG 以 `image/svg+xml`
-        提供，XML 解析器会把根元素之后的内容判为 `junk after document element`，真机
-        整张图变成错误页。现改为 HTML 壳内联原标记，故断言三件事：① 内容类型是
-        `text/html`（不再是 `image/svg+xml`）；② 原 SVG 标记**逐字保留**且排在覆盖层
-        之前；③ 前导 XML 声明被剥掉、`__PEEK_SINGLE_BODY__` 不漏出。
-        """
-        f = self._write("s.svg", b"<?xml version='1.0' encoding='UTF-8'?>\n"
-                                 b"<svg xmlns='http://www.w3.org/2000/svg'>"
-                                 b"<rect width='10' height='10'/></svg>")
-        res = ds.serve_preview_files([f], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        with self._urlopen(res["url"]) as r:
-            ctype = r.headers.get("Content-Type")
-            page = r.read().decode("utf-8")
-        self.assertEqual(ctype, "text/html; charset=utf-8")
-        self.assertIn("<rect width='10' height='10'/>", page)   # 原 SVG 内容逐字保留
-        self.assertLess(page.index("<rect width='10' height='10'/>"),
-                        page.index('id="peekTtl"'), "覆盖层必须排在内联 SVG 之后")
-        self.assertIn('data-ttl-left="-1"', page)               # ttl=0 → 静态文案
-        self.assertIn("不自动关闭", page)
-        self.assertNotIn("__PEEK_SINGLE_BODY__", page)          # 占位符不得漏出
-        self.assertNotIn("<?xml", page)                         # 前导声明已剥掉
-
-    def test_single_file_relative_reference_resolves(self):
-        """单文件模式下**页内相对引用**不再 404。
-
-        文档在 `/<token>/` 提供，浏览器把 `src="a.png"` 解析成 `/<token>/a.png`；旧版该
-        路径只认 `f/`/`dl/`/`raw/` 前缀，故恒 404（真机 `naturalWidth=0`）。旧用例只
-        直接请求 `raw/r1/a.png`，**绕开了浏览器真正会请求的 URL**，所以一直没暴露。
-        仍钉住白名单语义：未登记文件、`f/<不存在>` 一律 404；子目录单文件按自己的根解析。
-        """
-        png = _png_bytes()
-        self._write("a.png", png)
-        page = self._write("p.html", b"<html><body><img src='a.png'></body></html>")
-        res = ds.serve_preview_files([page], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        with self._urlopen(base + "/a.png") as r:
-            self.assertEqual(r.read(), png)
-        for bad in ("/nope.png", "/f/9-nope.png", "/raw/r1/nope.png"):
-            with self.assertRaises(urllib.error.HTTPError) as cm:
-                self._urlopen(base + bad)
-            self.assertEqual(cm.exception.code, 404, bad)
-        # 子目录里的单文件：锚点根是子目录，相对引用按该根解析（而不是 tmp 根）
-        png2 = b"\x89PNG\r\n\x1a\n" + b"\x01" * 32
-        os.makedirs(os.path.join(self._tmp.name, "sub"), exist_ok=True)
-        self._write(os.path.join("sub", "b.png"), png2)
-        child = self._write(os.path.join("sub", "child.html"),
-                            b"<html><body><img src='b.png'></body></html>")
-        res2 = ds.serve_preview_files([child], ttl_minutes=0)
-        self.assertTrue(res2["success"], res2)
-        base2 = "http://127.0.0.1:%s/%s" % (self._port(res2["url"]), res2["token"])
-        with self._urlopen(base2 + "/b.png") as r2:
-            self.assertEqual(r2.read(), png2)
-
-    def test_single_page_falls_back_to_raw_for_non_utf8(self):
-        """ 安全阀：非 UTF-8 内容**退回原样裸 serve**——宁可没有胶囊，也不能把
-        用户的字节改坏（解码失败即无法安全做字符串插入）。"""
-        raw = b"<html><body>" + b"\xff\xfe\x00\x01" + b"</body></html>"
-        f = self._write("bad.html", raw)
-        res = ds.serve_preview_files([f], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        body = self._urlopen(res["url"]).read()
-        self.assertEqual(body, raw)              # 字节级原样返回
-        self.assertNotIn(b"peekTtl", body)       # 未注入
-
-    def test_single_mode_route_semantics_unchanged(self):
-        """单文件模式语义。
-
-        **有意放宽**：单文件 HTML 的**所在目录**被补作服务根，其直属兄弟文件
-        也登记进白名单——否则页内 `src='a.png'` 这类相对引用无处可查（旧行为恒 404）。
-        仍钉住两条不放宽的部分：
-        1. URL 本身（`/`）返回**原文档**（到 `</body>` 为止逐字保留，注入只在其后追加）；
-        2. 白名单之外的路径仍 404，不会变成"任意文件可取"。
-        """
-        png = _png_bytes()
-        self._write("a.png", png)
-        html = b"<html><body><img src='a.png'></body></html>"
-        f = self._write("p.html", html)
-        res = ds.serve_preview_files([f], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        port, token = self._port(res["url"]), res["token"]
-        base = "http://127.0.0.1:%s/%s" % (port, token)
-        served = self._urlopen(res["url"]).read().decode("utf-8")
-        # 原文档到 </body> 为止逐字保留（注入在其后追加）
-        self.assertTrue(served.startswith(html.decode("utf-8")[:html.index(b"</body>") + 7]),
-                        served[:120])
-        self.assertIn('id="peekTtl"', served)
-        # 兄弟资源**可**按 raw/ 层级路径取到（相对引用闭环的前提）
-        self.assertEqual(self._urlopen(base + "/raw/r1/a.png").read(), png)
-        # 未登记文件仍 404（白名单语义不变）：目录外的文件不可取，也不存在"任意路径回 HTML"
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self._urlopen(base + "/raw/r1/no_such.png")
-        self.assertEqual(cm.exception.code, 404)
-        with self.assertRaises(urllib.error.HTTPError) as cm2:
-            self._urlopen(base + "/f/9-nope.png")
-        self.assertEqual(cm2.exception.code, 404)
-        # 子路径仍是同一个（注入后的）HTML，而不是兄弟文件的字节
-        got = self._urlopen(base + "/anything").read().decode("utf-8")
-        self.assertIn("<img src='a.png'>", got)
-        self.assertNotIn(png[:8].decode("latin-1"), got)
-
-
-
-
-
-    def test_fmt_ttl_left(self):
-        """：剩余秒数格式化——mm:ss / h:mm:ss / 负数与 0 钳到 0:00。"""
-        self.assertEqual(ds._fmt_ttl_left(900), "15:00")
-        self.assertEqual(ds._fmt_ttl_left(45), "0:45")
-        self.assertEqual(ds._fmt_ttl_left(3661), "1:01:01")
-        self.assertEqual(ds._fmt_ttl_left(0), "0:00")
-        self.assertEqual(ds._fmt_ttl_left(-5), "0:00")
-
-
-    def test_folder_self_referencing_html(self):
-        """：文件夹内自引用 HTML（相对引用兄弟文件）经 raw/ 命名空间闭环。"""
-        d = os.path.join(self._tmp.name, "album")
-        os.makedirs(d)
-        self._write(os.path.join("album", "a.png"), _png_bytes())
-        self._write(os.path.join("album", "page.html"),
-                    b'<html><body><img src="a.png"></body></html>')
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        port, token = self._port(res["url"]), res["token"]
-        base = "http://127.0.0.1:%s/%s" % (port, token)
-        # 页面 card href 走 raw/（html 自引用语义，而非 f/N- 键）
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        self.assertIn('href="/%s/raw/r1/page.html"' % token, page)
-        self.assertNotIn('href="/%s/f/1-page.html"' % token, page)
-        # 注入索引里的 u 必须也走 raw/——旧用例只看 href=（那是 noscript 兜底），
-        # 于是  html 的 u 退化成 f/<键> 也没人发现（页内相对引用 404）。
-        rows = json.loads(re.search(r"window\.DS_FILES=(\[[^\n]*\]);", page).group(1))
-        html = next(x for x in rows if x["t"] == "html")
-        self.assertTrue(html["u"].startswith("/%s/raw/" % token), html["u"])
-        # f/ 命名空间下兄弟文件取不到（正是"相对引用会 404"的原因），raw/ 下可以
-        with self.assertRaises(urllib.error.HTTPError) as cmf:
-            self._urlopen(base + "/f/a.png")
-        self.assertEqual(cmf.exception.code, 404)
-        # raw/ 命名空间：html 与其相对引用兄弟文件均可访问
-        self.assertEqual(self._urlopen(base + "/raw/r1/page.html").status, 200)
-        self.assertEqual(self._urlopen(base + "/raw/r1/a.png").read(), _png_bytes())
-        # 未收录文件仍 404（白名单语义不变）
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self._urlopen(base + "/raw/r1/no_such.png")
-        self.assertEqual(cm.exception.code, 404)
-
-    def test_shutdown_preview_idempotent(self):
-        ds.shutdown_preview()  # 无服务时 no-op 不抛异常
-        p = self._write("ok.png", _png_bytes())
-        ds.serve_preview_files([p], ttl_minutes=0)
-        ds.shutdown_preview()
-        ds.shutdown_preview()  # 二次调用幂等
-        self.assertFalse(ds.preview_active())
-
-    def test_marks_routes_are_gone(self):
-        """marks 退役——预览模式三条路由一律 404。"""
-        p = self._write("a.png", _png_bytes())
-        res = ds.serve_preview_files([p], ttl_minutes=0)
-        port = self._port(res["url"])
-        base = "http://127.0.0.1:%s/%s" % (port, res["token"])
-        with self.assertRaises(urllib.error.HTTPError) as ctx:
-            self._urlopen(base + "/marks")
-        self.assertEqual(ctx.exception.code, 404)
-        for path in ("/mark", "/clear"):
-            req = urllib.request.Request(base + path, data=b"{}", method="POST",
-                                         headers={"Content-Type": "application/json"})
-            with self.assertRaises(urllib.error.HTTPError) as ctx:
-                urllib.request.urlopen(req, timeout=5)
-            self.assertEqual(ctx.exception.code, 404)
-
-    def test_marks_cli_subcommand_removed(self):
-        """`peekserver marks` 不再是子命令（--help 不再列出）。"""
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        proc = subprocess.run([sys.executable, "peekserver.py", "--help"],
-                              cwd=root, capture_output=True, text=True, timeout=30)
-        self.assertEqual(proc.returncode, 0)
-        self.assertNotIn("marks", proc.stdout)
-
-
-class TestHttpReadTimeout(PreviewTestBase):
-    """连接级读超时——只连不发的客户端不能长期占线程。"""
-
-    def test_half_open_connection_is_closed(self):
-        self.assertEqual(ds._PreviewHandler.timeout, 60)
-        self.assertEqual(ds._ServiceHandler.timeout, 60)
-        path = self._write("a.txt")
-        with mock.patch.object(ds._PreviewHandler, "timeout", 0.5):
-            srv = ds._PreviewServer()
-            info = srv.start([path], ttl_minutes=0)
-            self.addCleanup(srv.close)
-            sock = socket.create_connection(("127.0.0.1", info["port"]), timeout=3)
-            self.addCleanup(sock.close)
-            sock.settimeout(3)
-            started = time.monotonic()
-            try:
-                data = sock.recv(1)
-            except ConnectionResetError:
-                data = b""
-            elapsed = time.monotonic() - started
-        self.assertEqual(data, b"")
-        self.assertLess(elapsed, 2.0)
-
-
-class TestBatchZipDownload(PreviewTestBase):
-    """ 批量下载：只读 `/zip` 路由的契约（流式 zip、白名单、按类型压缩、条目名去重）。"""
-
-    def _serve_mix(self):
-        """起一个含「可压缩文本 + 二进制」的预览，返回 `(res, 全部 key)`。"""
-        d = os.path.join(self._tmp.name, "ziproot")
-        os.makedirs(d, exist_ok=True)
-        self._write(os.path.join("ziproot", "note.md"), "hello peek ".encode() * 2000)
-        self._write(os.path.join("ziproot", "blob.bin"), bytes(range(256)) * 200)
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        st = ds._read_state() or {}
-        keys = ["%d-%s" % (i, st["names"][p]) for i, p in enumerate(st["files"], 1)]
-        return res, keys
-
-    @staticmethod
-    def _post_form(url, keys):
-        """页面隐藏表单的真实形态：`application/x-www-form-urlencoded` + 重复 `k` 字段。"""
-        body = urllib.parse.urlencode([("k", k) for k in keys]).encode("utf-8")
-        req = urllib.request.Request(
-            url, data=body, method="POST",
-            headers={"Content-Type": "application/x-www-form-urlencoded"})
-        return urllib.request.urlopen(req, timeout=10)
-
-    def test_zip_packs_selection_with_per_type_compression(self):
-        """勾选的文件打成一个 zip 流式发回；文本 deflate、二进制 store（口径 C）。"""
-        res, keys = self._serve_mix()
-        with self._post_form(self._url(res, "zip"), keys) as r:
-            self.assertEqual(r.headers.get("Content-Type"), "application/zip")
-            self.assertIn("attachment", r.headers.get("Content-Disposition", ""))
-            body = r.read()
-        z = zipfile.ZipFile(io.BytesIO(body))
-        self.assertIsNone(z.testzip())
-        self.assertEqual(sorted(z.namelist()), ["blob.bin", "note.md"])   # 单根 → 根内相对路径
-        info = {i.filename: i for i in z.infolist()}
-        self.assertEqual(info["note.md"].compress_type, zipfile.ZIP_DEFLATED)
-        self.assertLess(info["note.md"].compress_size, info["note.md"].file_size)
-        self.assertEqual(info["blob.bin"].compress_type, zipfile.ZIP_STORED)
-        self.assertEqual(info["blob.bin"].compress_size, info["blob.bin"].file_size)
-        self.assertEqual(z.read("note.md"), "hello peek ".encode() * 2000)
-        self.assertEqual(z.read("blob.bin"), bytes(range(256)) * 200)
-
-    def test_zip_route_is_token_gated_and_whitelist_only(self):
-        """token 错 → 404；未知 key / 穿越串被忽略；全部无效 → success:false（不发空 zip）。"""
-        res, keys = self._serve_mix()
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self._post_form("http://127.0.0.1:%s/deadbeef/zip" % self._port(res["url"]), keys)
-        self.assertEqual(cm.exception.code, 404)
-        with self._post_form(self._url(res, "zip"), ["999-nope.txt"]) as r:
-            self.assertFalse(json.loads(r.read().decode("utf-8"))["success"])
-        with self._post_form(self._url(res, "zip"),
-                             keys + ["999-nope.txt", "../etc/passwd"]) as r:
-            z = zipfile.ZipFile(io.BytesIO(r.read()))
-        self.assertEqual(sorted(z.namelist()), ["blob.bin", "note.md"])
-
-    def test_zip_arcnames_dedupe_same_relpath_across_roots(self):
-        """多根同名相对路径用根别名区分；无归属根撞名时追加序号，绝不静默覆盖。"""
-        r1 = os.path.join(self._tmp.name, "r1")
-        r2 = os.path.join(self._tmp.name, "r2")
-        os.makedirs(r1)
-        os.makedirs(r2)
-        p1, p2 = os.path.join(r1, "same.md"), os.path.join(r2, "same.md")
-        for p in (p1, p2):
-            with open(p, "w") as f:
-                f.write("x")
-        self.assertEqual(ds._zip_arcnames({"roots_real": [r1, r2]}, [p1, p2]),
-                         ["r1/same.md", "r2/same.md"])
-        self.assertEqual(ds._zip_arcnames({"roots_real": []}, [p1, p2]),
-                         ["same.md", "same.md (2)"])
-
-    def test_zip_filename_strips_control_chars(self):
-        """归档名里的控制字符必须清掉（防 Content-Disposition 头注入）。"""
-        name = ds._zip_filename({"roots": ["/tmp/a\r\nX-Injected: 1"]})
-        self.assertTrue(name.endswith(".zip"))
-        self.assertNotIn("\r", name)
-        self.assertNotIn("\n", name)
-
-
-
-def _qr_ref_func_map(ver, size):
-    """测试用：按标准重建功能图形掩码（与编码器独立书写，便于回归）。"""
-    f = [[False] * size for _ in range(size)]
-
-    def mark(r, c):
-        if 0 <= r < size and 0 <= c < size:
-            f[r][c] = True
-    for r0, c0 in ((0, 0), (0, size - 7), (size - 7, 0)):
-        for dr in range(-1, 8):
-            for dc in range(-1, 8):
-                mark(r0 + dr, c0 + dc)
-    for i in range(8, size - 8):
-        mark(6, i)
-        mark(i, 6)
-    if ver >= 2:
-        for r in ds._QR_ALIGN[ver]:
-            for c in ds._QR_ALIGN[ver]:
-                if (r <= 7 and c <= 7) or (r <= 7 and c >= size - 8) or \
-                        (r >= size - 8 and c <= 7):
-                    continue
-                for dr in range(-2, 3):
-                    for dc in range(-2, 3):
-                        mark(r + dr, c + dc)
-    mark(size - 8, 8)
-    for i in range(6):
-        mark(i, 8)
-    mark(7, 8)
-    mark(8, 8)
-    mark(8, 7)
-    for i in range(9, 15):
-        mark(8, 14 - i)
-    for i in range(8):
-        mark(8, size - 1 - i)
-    for i in range(8, 15):
-        mark(size - 15 + i, 8)
-    if ver >= 7:
-        for i in range(18):
-            a = size - 11 + i % 3
-            b = i // 3
-            mark(b, a)
-            mark(a, b)
-    return f
-
-
-def _qr_decode_matrix(mod):
-    """测试用解码器：反掩码 → 之字形读码 → 解交织 → RS 校验 → 段解析。"""
-    size = len(mod)
-    ver = (size - 17) // 4
-    bits = 0
-    for i in range(6):
-        bits |= (1 if mod[i][8] else 0) << i
-    bits |= (1 if mod[7][8] else 0) << 6
-    bits |= (1 if mod[8][8] else 0) << 7
-    bits |= (1 if mod[8][7] else 0) << 8
-    for i in range(9, 15):
-        bits |= (1 if mod[8][14 - i] else 0) << i
-    data5 = (bits ^ 0x5412) >> 10
-    if (data5 >> 3) != 0:
-        raise AssertionError("ECC level is not M")
-    mask = data5 & 7
-    func = _qr_ref_func_map(ver, size)
-    raw = []
-    right = size - 1
-    while right >= 1:
-        if right == 6:
-            right = 5
-        for vert in range(size):
-            for j in range(2):
-                x = right - j
-                upward = ((right + 1) & 2) == 0
-                y = size - 1 - vert if upward else vert
-                if not func[y][x]:
-                    raw.append(1 if (mod[y][x] ^ ds._qr_mask(mask, y, x)) else 0)
-        right -= 2
-    ecc_len, groups = ds._QR_BLOCKS[ver]
-    lens = []
-    for n, d in groups:
-        lens.extend([d] * n)
-    total = sum(lens) + ecc_len * len(lens)
-    cw = []
-    for i in range(total):
-        v = 0
-        for b in raw[i * 8:(i + 1) * 8]:
-            v = (v << 1) | b
-        cw.append(v)
-    nb = len(lens)
-    blocks = [[] for _ in range(nb)]
-    idx = 0
-    for i in range(max(lens)):
-        for b in range(nb):
-            if i < lens[b]:
-                blocks[b].append(cw[idx])
-                idx += 1
-    eccs = [[] for _ in range(nb)]
-    for _i in range(ecc_len):
-        for b in range(nb):
-            eccs[b].append(cw[idx])
-            idx += 1
-    div = ds._qr_rs_divisor(ecc_len)
-    stream = []
-    for b in range(nb):
-        if any(ds._qr_rs_remainder(blocks[b] + eccs[b], div)):
-            raise AssertionError("bad ecc block")
-        stream.extend(blocks[b])
-    bits = []
-    for byte in stream:
-        for k in range(7, -1, -1):
-            bits.append((byte >> k) & 1)
-    pos = 0
-
-    def take(n):
-        nonlocal pos
-        v = 0
-        for _ in range(n):
-            v = (v << 1) | bits[pos]
-            pos += 1
-        return v
-
-    alnum = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
-    out = []
-    while pos + 4 <= len(bits):
-        mode = take(4)
-        if mode == 0:
-            break
-        if mode == 1:
-            cnt = take(10 if ver <= 9 else 12 if ver <= 26 else 14)
-            while cnt >= 3:
-                out.append("%03d" % take(10))
-                cnt -= 3
-            if cnt == 2:
-                out.append("%02d" % take(7))
-            elif cnt == 1:
-                out.append("%d" % take(4))
-        elif mode == 2:
-            cnt = take(9 if ver <= 9 else 11 if ver <= 26 else 13)
-            while cnt >= 2:
-                v = take(11)
-                out.append(alnum[v // 45] + alnum[v % 45])
-                cnt -= 2
-            if cnt:
-                out.append(alnum[take(6)])
-        elif mode == 4:
-            cnt = take(8 if ver <= 9 else 16)
-            out.append(bytes(take(8) for _ in range(cnt)).decode("utf-8"))
-        elif mode == 7:
-            take(8)
-        else:
-            raise AssertionError("unsupported mode %d" % mode)
-    return "".join(out)
-
-
-# 外部参考实现（quickchart，ECC M、margin 0）生成的矩阵；它会把大写/数字段
-# 切成 alphanumeric 多段，因此与我们的单段 byte 编码矩阵不同，但内容必须一致。
-_QR_REF_P2 = (
-    "1111111010111101001101000110101111111",
-    "1000001001000011101101100110101000001",
-    "1011101001011100011101010001101011101",
-    "1011101011000001011000010101001011101",
-    "1011101011100101001100111101001011101",
-    "1000001011010001000100001110101000001",
-    "1111111010101010101010101010101111111",
-    "0000000010011110010001010011100000000",
-    "1000101110001011001110101100011111001",
-    "0101110110001010101100000110101010010",
-    "0110011011110000110000111001011100100",
-    "0000110111001100011101010001100000110",
-    "1000001100001101000111000010101000011",
-    "0100100101111000111100011111010111001",
-    "0101101100010101001011110001110101100",
-    "1100100100111011100001010010000000100",
-    "1010111010011100100110111101011111101",
-    "0111100000000100001101000010101010010",
-    "0001101100101111010010011111011100100",
-    "1100000111010101111001010001110000110",
-    "1001111000100110000110100010001000000",
-    "0001010111101010101100011101000110001",
-    "1100101110001001010011110001010111100",
-    "0101000011110101111001010011100111100",
-    "1000101010000000001111001100011111101",
-    "1100100100001110100100000010101010000",
-    "0010111001010010110011111001001100100",
-    "0010110100101010011011010011111000100",
-    "1110101011110111000010100010111110010",
-    "0000000010011000111100011101100010101",
-    "1111111011100011001010110000101011000",
-    "1000001001011101100001010011100011100",
-    "1011101011101100100101111100111110101",
-    "1011101000110010001010000011001100001",
-    "1011101000111011010011111100101000100",
-    "1000001000101101111101010001110110110",
-    "1111111011100110000110100011011000011",
+from tests.helpers import (
+    ServiceRunTestCase,
+    _chrome_exe,
+    _NoRedirect,
+    _png_bytes,
+    _real_png_bytes,
+    _run_probe_js,
+    _wav_bytes,
 )
-
-
-class TestQrCode(unittest.TestCase):
-    """自写 QR 编码器。"""
-
-    def test_reference_matrix_decodes(self):
-        mod = [[c == "1" for c in row] for row in _QR_REF_P2]
-        payload = "http://198.51.100.9:8080/s/" + "A" * 43 + "#c=ABCD"
-        self.assertEqual(_qr_decode_matrix(mod), payload)
-
-    def test_roundtrip_across_versions(self):
-        seen = set()
-        for size in (10, 20, 30, 50, 80, 110, 150, 200):
-            payload = ("abcdefghij" * 40)[:size] + "#c=ABCD"
-            ver, _mask, mod = ds._qr_matrix(payload)
-            seen.add(ver)
-            self.assertEqual(_qr_decode_matrix(mod), payload, payload[:20])
-        self.assertGreaterEqual(len(seen), 5, "payload 长度应覆盖多个版本")
-
-    def test_version_info_bits(self):
-        payload = "https://example.com/" + "x" * 130 + "#c=ABCD"
-        ver, _mask, mod = ds._qr_matrix(payload)
-        self.assertGreaterEqual(ver, 7)
-        expected = ds._qr_version_bits(ver)
-        size = len(mod)
-        for i in range(18):
-            a = size - 11 + i % 3
-            b = i // 3
-            self.assertEqual(bool(mod[b][a]), bool((expected >> i) & 1))
-            self.assertEqual(bool(mod[a][b]), bool((expected >> i) & 1))
-
-    def test_svg_shape(self):
-        payload = "https://example.com/s/AAAA#c=ABCD"
-        ver, _mask, mod = ds._qr_matrix(payload)
-        dim = len(mod) + 8
-        svg = ds._qr_svg(payload)
-        self.assertIn('xmlns="http://www.w3.org/2000/svg"', svg)
-        self.assertIn('viewBox="0 0 %d %d"' % (dim, dim), svg)
-        self.assertIn('shape-rendering="crispEdges"', svg)
-        self.assertIn('<rect width="100%', svg)
-        self.assertTrue(svg.split("<path")[1].startswith(' d="M'))
-
-    def test_payload_too_long_raises(self):
-        with self.assertRaises(ValueError):
-            ds._qr_matrix("x" * 300)
-
-
-class TestZipCollect(unittest.TestCase):
-    """文件夹收集的边界、去重与空目录条目（不起服务）。"""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = os.path.join(self._tmp.name, "root")
-        os.makedirs(self.root)
-
-    def _state(self, dirs=None, files=None):
-        return {"roots_real": [os.path.realpath(self.root)],
-                "files": files or {},
-                "dir_paths": dirs or {}}
-
-    def test_collect_dedupes_file_and_folder(self):
-        folder = os.path.join(self.root, "folder")
-        os.makedirs(folder)
-        path = os.path.join(folder, "a.txt")
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write("a")
-        got = ds._zip_collect(self._state({"d1": folder}, {"k1": path}), ["k1"], ["d1"])
-        self.assertEqual(got["count"], 1)
-        self.assertEqual(got["files"], [os.path.realpath(path)])
-
-    def test_collect_limits(self):
-        folder = os.path.join(self.root, "folder")
-        os.makedirs(folder)
-        for i in range(3):
-            with open(os.path.join(folder, "f%d.txt" % i), "w", encoding="utf-8") as fh:
-                fh.write("x")
-        st = self._state({"d1": folder})
-        with mock.patch.object(ds, "_ZIP_MAX_FILES", 2):
-            self.assertTrue(ds._zip_collect(st, [], ["d1"])["too_many"])
-        with mock.patch.object(ds, "_ZIP_MAX_BYTES", 1):
-            self.assertTrue(ds._zip_collect(st, [], ["d1"])["too_big"])
-        with mock.patch.object(ds, "_ZIP_MAX_DIRS", 0):
-            self.assertTrue(ds._zip_collect(st, [], ["d1"])["too_many"])
-
-    def test_dir_arcnames_dedupe(self):
-        r1 = os.path.join(self.root, "r1")
-        r2 = os.path.join(self.root, "r2")
-        p1 = os.path.join(r1, "empty")
-        p2 = os.path.join(r2, "empty")
-        for path in (p1, p2):
-            os.makedirs(path)
-        names = ds._zip_dir_arcnames({"roots_real": [r1, r2]}, [p1, p2], [])
-        self.assertEqual(names, ["empty/", "r2/empty/"])
-
-
-class TestBatch5PreviewHardening(unittest.TestCase):
-    """评审  Batch 5：B64 下载头控制字符、B65 启动清扫口径。"""
-
-    def test_download_header_has_no_control_chars(self):
-        """B64：文件名含 CR/LF 时下载头不得被注入（ASCII 回退名去控制字符）。"""
-        with tempfile.TemporaryDirectory() as d:
-            name = "a\r\nX-Injected: 1.txt"
-            with open(os.path.join(d, name), "w") as f:
-                f.write("x")
-            with mock.patch.object(ds, "_state_path",
-                                   return_value=os.path.join(d, "st.json")):
-                res = ds.serve_preview_files([d], ttl_minutes=0)
-                self.assertTrue(res["success"], res)
-                try:
-                    key = "1-" + name
-                    url = res["url"] + "dl/" + urllib.parse.quote(key, safe="")
-                    resp = urllib.request.urlopen(url, timeout=5)
-                    cd = resp.headers.get("Content-Disposition", "")
-                finally:
-                    ds.shutdown_preview()
-            self.assertNotIn("\r", cd)
-            self.assertNotIn("\n", cd)
-            # 真正的判据：CRLF 被去掉后不会多出一个注入头
-            self.assertIsNone(resp.headers.get("X-Injected"))
-
-
-class TestInlineJsonScriptEscaping(unittest.TestCase):
-    """B46（评审）：内联 <script> 的 JSON 必须转义 < > &。"""
-
-    def test_escapes_html_metacharacters(self):
-        out = ds._json_for_script({"n": "a</script><script>x</script>&"})
-        self.assertNotIn("<", out)
-        self.assertNotIn(">", out)
-        self.assertNotIn("&", out)
-        self.assertIn("\\u003c/script\\u003e", out)
-        self.assertIn("\\u0026", out)
-
-    def test_result_is_valid_json_after_escape(self):
-        payload = {"n": "中文</script>", "k": "1-a.txt"}
-        self.assertEqual(json.loads(ds._json_for_script(payload)), payload)
-
-
-class TestPreviewPidIdentity(unittest.TestCase):
-    """B58（评审）：杀预览 daemon 前核对身份，防 pid 复用误杀无关进程。"""
-
-    def test_current_pid_is_not_preview_daemon(self):
-        self.assertFalse(ds._pid_is_preview_daemon(os.getpid()))
-
-    def test_unreadable_proc_falls_back_to_true(self):
-        """非 Linux（无 /proc）或读取失败 → 保持原回收行为（返回 True）。"""
-        with mock.patch("builtins.open", side_effect=OSError):
-            self.assertTrue(ds._pid_is_preview_daemon(1234))
-
-    def test_daemon_argv_predicate_matches_only_real_daemon(self):
-        """ 收窄判据：只认「py + 入口 + daemon + 配置文件」的位置形态。
-
-        初版按"末参数 basename 是 `.preview.json`"判，结果测试隔离出的状态文件叫
-        `preview.json` 时**连自己的 daemon 都不杀**（真机教训）——故改用**位置**判据，
-        并刻意不看配置文件名。
-        """
-        self.assertTrue(ds._is_preview_daemon_argv(
-            ["/usr/bin/python3", "/home/x/peekserver.py", "daemon", "/tmp/iso/preview.json"]))
-        self.assertTrue(ds._is_preview_daemon_argv(
-            ["/usr/bin/python3", "-m", "peekserver", "daemon", "/tmp/x/.preview.json"]))
-        # 否定集：无关程序、构建脚本里作为路径段出现的 daemon、缺参/多参、裸 daemon
-        for argv in (
-            ["/usr/bin/python3", "-m", "dsh", "web"],              # 无关
-            ["/bin/bash", "./build.sh", "src/peekserver/daemon", "x"],   # 路径段，不在子命令位
-            ["daemon"],                                            # 裸 daemon
-            ["/usr/bin/python3", "peekserver.py", "daemon", "a.json", "extra"],   # 多参
-            ["/usr/bin/python3", "peekserver.py", "daemon"],             # 缺配置
-            ["/usr/bin/python3", "/opt/ds/ds.py", "--preview-daemon", "/tmp/c.json"],  # ds 旧形态
-        ):
-            self.assertFalse(ds._is_preview_daemon_argv(argv), argv)
-
-    def test_shutdown_skips_kill_for_foreign_pid(self):
-        with mock.patch.object(ds, "_read_state", return_value={"pid": 999999}), \
-             mock.patch.object(ds, "_pid_is_preview_daemon", return_value=False), \
-             mock.patch.object(ds.os, "kill") as kill, \
-             mock.patch.object(ds, "_clear_state"):
-            ds.shutdown_preview()
-        kill.assert_not_called()
-
-
-class TestPreviewSweep(PreviewTestBase):
-    """启动清扫： 追记——清死进程/过期/未完成 spawn 残留；活跃预览不动。"""
-
-    def test_sweep_clears_dead_pid(self):
-        ds._write_state({"stage": "ready", "token": "x", "pid": 999999999,
-                         "port": 1, "files": [], "expires": None})
-        ds.preview_sweep()
-        self.assertFalse(ds.preview_active())
-
-    def test_sweep_kills_expired_alive(self):
-        # 真实 daemon + 把过期时间改到过去 → sweep 击杀 + 清状态
-        p = self._write("a.png", _png_bytes())
-        ds.serve_preview_files([p], ttl_minutes=0)
-        st = ds._read_state()
-        st["expires"] = time.time() - 10
-        ds._write_state(st)
-        ds.preview_sweep()
-        self.assertFalse(ds.preview_active())
-
-    def test_sweep_keeps_active(self):
-        p = self._write("a.png", _png_bytes())
-        ds.serve_preview_files([p], ttl_minutes=0)
-        ds.preview_sweep()
-        self.assertTrue(ds.preview_active())
-
-    def test_sweep_reaps_orphan_without_state_file(self):
-        """：状态文件丢失后，孤儿 daemon 由 `sweep` 的进程扫描收掉
-        （旧实现只看状态文件那一个 pid，这类进程只能等 TTL）。"""
-        script = ds._script_path()
-        if not script or not os.path.isdir("/proc"):
-            self.skipTest("需要 /proc 与 peek 单文件入口")
-        # 会收掉**本机所有** peek daemon（被测语义如此），已有别人的预览在跑就不冒险
-        foreign = ds._find_preview_daemons()
-        if foreign:
-            self.skipTest("本机已有 %d 个 peek daemon 在跑，跳过以免误杀" % len(foreign))
-        cfg = os.path.join(self._tmp.name, "orphan.json")
-        ds._write_state_at(cfg, {"stage": "starting", "token": "orphan",
-                                 "files": [self._write("orphan-src.png", _png_bytes())]})
-        proc = subprocess.Popen([sys.executable, script, "daemon", cfg],
-                                start_new_session=True, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            self.assertTrue(self._wait_state(cfg, "ready", 20),
-                            "孤儿 daemon 未就绪：%s" % (ds._read_state_at(cfg),))
-            self.assertIsNone(ds._read_state(), "前置：本测试的会话状态文件不存在")
-            res = ds.preview_sweep()
-            self.assertIn(proc.pid, res["killed"])
-            self.assertEqual(res["remaining"], [])
-            self.assertEqual(ds._find_preview_daemons(), [])
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=3)
-
-    def test_sweep_clears_starting_stale(self):
-        """陈旧（mtime 超出握手窗口）的 starting 残留才清扫（B65 收窄口径）。"""
-        ds._write_state({"stage": "starting", "token": "x"})
-        old_ts = time.time() - 3600
-        os.utime(ds._state_path(), (old_ts, old_ts))
-        ds.preview_sweep()
-        self.assertFalse(ds.preview_active())
-
-    def test_sweep_keeps_fresh_starting(self):
-        """B65（评审）：刚写入的 starting（并发 serve 正在启动）不得被清掉，
-        否则启动方轮询不到 ready、握手超时后杀掉自己刚起的 daemon。"""
-        ds._write_state({"stage": "starting", "token": "x"})
-        ds.preview_sweep()
-        # 未被清扫（preview_active 只认 ready，故直接看状态文件是否还在）
-        st = ds._read_state()
-        self.assertIsNotNone(st)
-        self.assertEqual(st.get("stage"), "starting")
-
-    def test_sweep_fresh_starting_skips_orphan_kill(self):
-        """新鲜 starting 期间 sweep 不得把刚 spawn 的 daemon 当孤儿杀掉。
-
-        缺陷态（旧代码）：orphans 在判断状态的 mtime 之前就按“进程表减去 state.pid”
-        算出；starting 状态还没有 pid，刚起的 daemon 会被误杀。
-        """
-        ds._write_state({"stage": "starting", "token": "x"})
-        with mock.patch.object(ds, "_find_preview_daemons",
-                               return_value=[424242]) as find:
-            with mock.patch.object(ds, "_kill_daemons") as kill:
-                res = ds.preview_sweep()
-        self.assertEqual(res.get("orphans"), 0)
-        self.assertEqual(res.get("killed"), [])
-        kill.assert_not_called()
-        self.assertFalse(find.called, "新鲜 starting 不应扫描孤儿 daemon")
-
-    def test_preview_server_uses_bounded_http_server(self):
-        """serve 预览也必须使用有界连接槽 server。"""
-        p = self._write("a.png", _png_bytes())
-        srv = ds._PreviewServer()
-        try:
-            srv.start([p], ttl_minutes=0)
-            self.assertIsInstance(srv._httpd, ds._BoundedThreadingHTTPServer)
-        finally:
-            srv.close()
-
-
-class TestPreviewStateUnit(PreviewTestBase):
-    """状态文件读写/pid 存活等纯逻辑。"""
-
-    def test_state_roundtrip(self):
-        ds._write_state({"stage": "ready", "pid": 1, "token": "t"})
-        self.assertEqual(ds._read_state()["token"], "t")
-        ds._clear_state()
-        self.assertIsNone(ds._read_state())
-
-    def test_pid_alive_false(self):
-        self.assertFalse(ds._pid_alive(None))
-        self.assertFalse(ds._pid_alive(999999999))
-
-
-class TestDisplayHostAndHostParam(unittest.TestCase):
-    """：URL 显示映射（0.0.0.0 → 局域网 IP / 回退 127.0.0.1）+ host 参数。"""
-
-    def test_specific_host_unchanged(self):
-        self.assertEqual(ds._display_host("127.0.0.1"), "127.0.0.1")
-        self.assertEqual(ds._display_host("10.0.1.66"), "10.0.1.66")
-
-    def test_zero_bind_shows_lan_ip(self):
-        with mock.patch.object(ds, "_detect_lan_ip", return_value="10.0.50.74"):
-            self.assertEqual(ds._display_host("0.0.0.0"), "10.0.50.74")
-            self.assertEqual(ds._display_host("::"), "10.0.50.74")
-
-    def test_zero_bind_fallback_localhost(self):
-        with mock.patch.object(ds, "_detect_lan_ip", return_value=None):
-            self.assertEqual(ds._display_host("0.0.0.0"), "127.0.0.1")
-
-    def test_lan_ip_falls_back_to_interface_enumeration(self):
-        """：没有默认路由/外网被墙时，**必须**靠枚举网卡拿到地址。
-
-        修前的实现只用「UDP connect 8.8.8.8 取源地址」，那种网络下返回 None →
-        `--host 0.0.0.0` 打印的 URL 回退成 127.0.0.1 → 他机连不上却看着像可用。
-        """
-        class _NoRoute(socket.socket):
-            def connect(self, *a, **k):
-                raise OSError("network unreachable")
-        with mock.patch.object(ds.socket, "socket", _NoRoute), \
-             mock.patch.object(ds, "_iface_ips",
-                               return_value=["127.0.0.1", "172.17.0.1", "10.0.50.74"]):
-            self.assertEqual(ds._detect_lan_ip(), "10.0.50.74")   # 私有且非容器网段
-
-    def test_lan_ip_prefers_private_and_rejects_unusable(self):
-        """私有地址优先；回环/链路本地/组播/保留一律不算可用地址。"""
-        class _NoRoute(socket.socket):
-            def connect(self, *a, **k):
-                raise OSError("network unreachable")
-        with mock.patch.object(ds, "_usable_lan_ip", wraps=ds._usable_lan_ip) as _u:
-            for ip, ok in (("127.0.0.1", False), ("127.0.1.1", False), ("169.254.1.1", False),
-                           ("0.0.0.0", False), ("224.0.0.1", False), ("::1", False),
-                           ("10.0.1.5", True), ("10.1.2.3", True), ("不是IP", False)):
-                self.assertEqual(ds._usable_lan_ip(ip), ok, ip)
-        with mock.patch.object(ds.socket, "socket", _NoRoute), \
-             mock.patch.object(ds, "_iface_ips", return_value=["169.254.9.9", "10.0.0.8"]):
-            self.assertEqual(ds._detect_lan_ip(), "10.0.0.8")
-
-    def test_lan_ip_none_when_nothing_usable(self):
-        class _NoRoute(socket.socket):
-            def connect(self, *a, **k):
-                raise OSError("network unreachable")
-        with mock.patch.object(ds.socket, "socket", _NoRoute), \
-             mock.patch.object(ds, "_iface_ips", return_value=["127.0.0.1"]):
-            self.assertIsNone(ds._detect_lan_ip())
-
-    def test_iface_ips_parses_ifconfig_and_never_raises(self):
-        """`ifconfig -a` 解析（macOS/老 Linux 路径）；命令缺失/超时一律空串，不抛。"""
-        out = ("lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
-               "\tinet 127.0.0.1 netmask 0xff000000\n"
-               "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
-               "\tinet 10.0.64.7 netmask 0xffffff00 broadcast 10.0.64.255\n")
-        with mock.patch.object(ds, "_run_quiet", side_effect=lambda cmd: out if cmd[0] == "ifconfig" else ""):
-            self.assertEqual(ds._iface_ips(), ["127.0.0.1", "10.0.64.7"])
-        with mock.patch.object(ds, "_run_quiet", return_value=""):
-            self.assertEqual(ds._iface_ips(), [])
-
-    def test_detect_lan_ip_returns_local(self):
-        # 真实探测不打外部包：只保证不返回 127 开头的本机地址
-        ip = ds._detect_lan_ip()
-        if ip is not None:
-            self.assertFalse(ip.startswith("127."))
-
-    def test_invalid_host_returns_error(self):
-        res = ds.serve_preview_files(["/tmp/x.png"], host=123)
-        self.assertFalse(res["success"])
-        self.assertIn("无效监听地址", res["error"])
-
-
-class TestSshTunnelHint(unittest.TestCase):
-    """：SSH 回环预览自动生成**客户端侧** `ssh -L` 转发命令。
-
-    三块：① `SSH_CONNECTION` 解析（取服务端字段、**不可信输入**严格校验）；
-    ② 命令拼装（只在"绑回环 + 有非回环地址"时给）；③ 登录名建议值（`SUDO_USER` 优先，
-    **不调 whoami**——实测 `sudo` 下 whoami 给 root，而命令要的是 SSH 登录账号）。
-    """
-
-    _ADDR = "203.0.113.9"
-
-    def _env(self, ssh=None, user=None):
-        """当前环境副本 + 覆写 SSH 相关变量（非法值也能注入，用于注入面用例）。"""
-        e = {k: v for k, v in os.environ.items()
-             if k not in ("SSH_CONNECTION", "SSH_TTY", "SUDO_USER", "USER", "LOGNAME")}
-        if ssh is not None:
-            e["SSH_CONNECTION"] = ssh
-        if user is not None:
-            e["SUDO_USER"] = user
-        return e
-
-    # ---- ① SSH_CONNECTION 解析 ----
-
-    def test_server_addr_comes_from_third_field(self):
-        with mock.patch.dict(os.environ, self._env("198.51.100.7 51234 203.0.113.9 22"),
-                             clear=True):
-            self.assertEqual(ds._ssh_connection_addr(), self._ADDR)
-            self.assertEqual(ds._ssh_connection_port(), 51234)
-
-    def test_server_addr_accepts_ipv6(self):
-        with mock.patch.dict(os.environ, self._env("UNKNOWN UNKNOWN 2001:db8::7 22"),
-                             clear=True):
-            self.assertEqual(ds._ssh_connection_addr(), "2001:db8::7")
-
-    def test_non_usable_server_addr_falls_back(self):
-        # UNKNOWN / 回环 / 字段不足 / 非法 IP 一律 None（调用方回退网卡探测）
-        for raw in ("UNKNOWN UNKNOWN UNKNOWN 22", "1.2.3.4 5 127.0.0.1 22",
-                    "1.2.3.4 5 ::1 22", "1.2.3.4 5", "", "garbage"):
-            with mock.patch.dict(os.environ, self._env(raw), clear=True):
-                self.assertIsNone(ds._ssh_connection_addr(), raw)
-        with mock.patch.dict(os.environ, self._env(None), clear=True):
-            self.assertIsNone(ds._ssh_connection_addr())
-
-    def test_usable_tunnel_addr_rejects_loopback_keeps_public(self):
-        self.assertTrue(ds._usable_tunnel_addr("203.0.113.9"))
-        self.assertTrue(ds._usable_tunnel_addr("10.0.0.5"))
-        for bad in ("127.0.0.1", "::1", "169.254.1.1", "0.0.0.0", "not-an-ip", ""):
-            self.assertFalse(ds._usable_tunnel_addr(bad), bad)
-
-    def test_malicious_ssh_connection_cannot_inject_shell(self):
-        """`SSH_CONNECTION` 是**环境注入的不可信输入**——绝不能把未校验串拼进一条
-        用户会直接复制执行的命令（否则 `ssh -L ...; rm -rf ~` 这类就是命令注入）。"""
-        evil = "1.2.3.4 5 '; touch /tmp/pwned; echo ' 22"
-        with mock.patch.dict(os.environ, self._env(evil), clear=True):
-            self.assertIsNone(ds._ssh_connection_addr())
-            cmd = ds._tunnel_hint("127.0.0.1", ds._ssh_connection_addr(),
-                                  ds._suggested_login_user(), 46277, "tok")
-            self.assertIsNone(cmd)                          # 地址不可信 → 整条不给
-            good = ds._tunnel_hint("127.0.0.1", self._ADDR, "user", 46277, "tok")
-            self.assertNotIn("touch", good)
-            self.assertNotIn(";", good.split("   #")[0])    # 命令体里没有分号注入
-
-    # ---- ② 命令拼装 ----
-
-    def test_command_uses_real_port_and_exit_on_forward_failure(self):
-        cmd = ds._tunnel_hint("127.0.0.1", self._ADDR, "user", 46277)
-        self.assertTrue(cmd.startswith("ssh -N -o ExitOnForwardFailure=yes "
-                                       "-L 46277:localhost:46277 user@203.0.113.9"), cmd)
-        # `-N` 不得配 `-f`（否则复制过去看不到任何输出，失败也无从察觉）
-        self.assertNotIn(" -f", cmd)
-
-    def test_command_skipped_when_directly_reachable_or_addr_unknown(self):
-        # 直连可达（0.0.0.0 / 具体绑址）不给隧道命令——不与既有提示抢注意力
-        self.assertIsNone(ds._tunnel_hint("0.0.0.0", self._ADDR, "user", 46277))
-        self.assertIsNone(ds._tunnel_hint("10.0.0.7", self._ADDR, "user", 46277))
-        # 没有可用地址 / 端口非法：宁可没有，也不给一条连不上的命令
-        self.assertIsNone(ds._tunnel_hint("127.0.0.1", None, "user", 46277))
-        self.assertIsNone(ds._tunnel_hint("127.0.0.1", "127.0.0.1", "user", 46277))
-        self.assertIsNone(ds._tunnel_hint("127.0.0.1", self._ADDR, "user", None))
-        self.assertIsNone(ds._tunnel_hint("127.0.0.1", self._ADDR, "user", 0))
-
-    def test_command_includes_url_and_port_hint_but_user_may_be_blank(self):
-        cmd = ds._tunnel_hint("::1", self._ADDR, None, 46277, "tok123")
-        # user 未探到（None）：冒号前留空，命令仍可执行，用户补一个词
-        self.assertIn("@203.0.113.9", cmd)
-        self.assertIn("46277", cmd)
-        self.assertNotIn("user", cmd)
-        # token 在隧道里原样保留 → 命令里带上完整 URL，避免用户只抄 localhost 丢 token
-        self.assertIn("http://127.0.0.1:46277/tok123/", cmd)
-
-    def test_command_adds_sshd_port_hint_from_client_source_port(self):
-        """sshd 监听端口从环境拿不到，但客户端源端口可作**提示**：
-        非 22 时提醒用户自行加 `-p`。"""
-        with mock.patch.dict(os.environ, self._env("198.51.100.7 51234 203.0.113.9 22"),
-                             clear=True):
-            cmd = ds._tunnel_hint("127.0.0.1", self._ADDR, "user", 46277)
-            self.assertIn("-p", cmd)
-            self.assertIn("51234", cmd)
-        with mock.patch.dict(os.environ, self._env(None), clear=True):
-            self.assertNotIn("-p", ds._tunnel_hint("127.0.0.1", self._ADDR, "user", 46277))
-
-    # ---- ③ 登录名建议值 ----
-
-    def test_sudo_user_wins_over_effective_root(self):
-        """实测：`user` SSH 登入后 `sudo peek` —— whoami/getpass 都给 root，
-        而命令里要的是 **SSH 登录账号** user。"""
-        with mock.patch.dict(os.environ, self._env(None, user="user"), clear=True), \
-             mock.patch.object(ds.getpass, "getuser", return_value="root"):
-            self.assertEqual(ds._suggested_login_user(), "user")
-
-    def test_sudo_user_ignored_under_real_root(self):
-        with mock.patch.dict(os.environ, self._env(None, user="user"), clear=True), \
-             mock.patch.object(ds.getpass, "getuser", return_value="root"), \
-             mock.patch.object(ds.os, "getuid", return_value=0):
-            self.assertEqual(ds._suggested_login_user(), "root")
-
-    def test_login_user_falls_back_and_filters_unsafe_chars(self):
-        with mock.patch.dict(os.environ, self._env(None), clear=True), \
-             mock.patch.object(ds.getpass, "getuser", return_value="bob"):
-            self.assertEqual(ds._suggested_login_user(), "bob")
-        # shell 不安全的名字（域\账号）宁可退回 None：命令照打、冒号前留空
-        with mock.patch.dict(os.environ, self._env(None), clear=True), \
-             mock.patch.object(ds.getpass, "getuser", return_value="DOMAIN\\bob"):
-            self.assertIsNone(ds._suggested_login_user())
-        with mock.patch.dict(os.environ, self._env(None), clear=True), \
-             mock.patch.object(ds.getpass, "getuser", return_value="-rf"):
-            self.assertIsNone(ds._suggested_login_user())
-
-
-class TestPreviewHostResolution(unittest.TestCase):
-    """：host 引擎自动解析矩阵——显式 > PEEK_HOST env > SSH×私网 →
-    0.0.0.0 > 127.0.0.1。需要（SSH=没有本地浏览器）× 安全（私网=暴露面仅局域网）
-    两个信号同时成立才默认 0.0.0.0；探测失败/非法 IP 一律保守回环；永不抛异常。"""
-
-    def _resolve(self, explicit=None, ssh=False, ip="10.0.1.5", env=None):
-        e = {k: v for k, v in os.environ.items()
-             if k not in ("PEEK_HOST", "SSH_CONNECTION", "SSH_TTY")}
-        if env:
-            e["PEEK_HOST"] = env
-        if ssh:
-            e["SSH_CONNECTION"] = "10.0.1.2 50000 10.0.1.5 22"
-        with mock.patch.dict(os.environ, e, clear=True), \
-             mock.patch.object(ds, "_detect_lan_ip", return_value=ip):
-            return ds._resolve_preview_host(explicit)
-
-    def test_explicit_wins_over_everything(self):
-        self.assertEqual(self._resolve("0.0.0.0", ssh=True), "0.0.0.0")
-        self.assertEqual(self._resolve("10.0.1.9", ssh=True, env="10.0.0.1"), "10.0.1.9")
-
-    def test_env_pins_machine_policy(self):
-        self.assertEqual(self._resolve(env="127.0.0.1", ssh=True), "127.0.0.1")
-        self.assertEqual(self._resolve(env="0.0.0.0"), "0.0.0.0")
-
-    def test_ssh_private_lan_auto_exposes(self):
-        # 主场景：SSH 无头盒子 × 家庭局域网 → 0.0.0.0（手机直开，ssh -L 消失）
-        self.assertEqual(self._resolve(ssh=True, ip="10.0.1.5"), "0.0.0.0")
-        self.assertEqual(self._resolve(ssh=True, ip="10.1.2.3"), "0.0.0.0")
-
-    def test_local_session_stays_loopback(self):
-        # 本机有浏览器，不需要暴露——最小暴露原则（私网也不自动开）
-        self.assertEqual(self._resolve(ssh=False, ip="10.0.1.5"), "127.0.0.1")
-
-    def test_ssh_public_ip_conservative(self):
-        # SSH + 公网 IP（VPS）：需要但不安全 → 回环 + ssh -L 指引由调用方输出
-        # （IP 选真实公网地址——RFC 5737 文档段被 ipaddress 视为 is_private）
-        self.assertEqual(self._resolve(ssh=True, ip="8.8.4.4"), "127.0.0.1")
-
-    def test_detect_failure_conservative(self):
-        self.assertEqual(self._resolve(ssh=True, ip=None), "127.0.0.1")
-        self.assertEqual(self._resolve(ssh=True, ip="not-an-ip"), "127.0.0.1")
-
-    def test_serve_uses_resolved_host_end_to_end(self):
-        # 端到端：SSH×私网环境下 serve → 绑定 0.0.0.0、URL 显示局域网 IPv4
-        e = {k: v for k, v in os.environ.items()
-             if k not in ("PEEK_HOST", "SSH_CONNECTION", "SSH_TTY")}
-        e["SSH_CONNECTION"] = "10.0.1.2 50000 10.0.1.5 22"
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        with open(os.path.join(d, "a.png"), "wb") as f:
-            f.write(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
-        with mock.patch.dict(os.environ, e, clear=True), \
-             mock.patch.object(ds, "_detect_lan_ip", return_value="10.0.50.74"), \
-             mock.patch.object(ds, "_state_path", return_value=os.path.join(d, "st.json")):
-            try:
-                res = ds.serve_preview_files([d], ttl_minutes=0)
-                self.assertTrue(res["success"], res)
-                self.assertEqual(res["host"], "0.0.0.0")
-                self.assertIn("10.0.50.74", res["url"])
-            finally:
-                ds.shutdown_preview()  # 杀 daemon + 清状态（读同一 patch 后 _state_path）
-
-    def test_serve_warns_when_lan_ip_undetectable(self):
-        """：绑 0.0.0.0 却探测不到局域网 IP 时，**终端必须明确警告**。
-
-        否则用户拿到的是一个 `http://127.0.0.1:...` 链接（看着正常），发出去别人打不开。
-        警告只能写在 `--json` 的 hint 里等于没写——终端才是主路径。
-        """
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        with open(os.path.join(d, "a.txt"), "wb") as f:
-            f.write(b"x")
-        with mock.patch.object(ds, "_detect_lan_ip", return_value=None), \
-             mock.patch.object(ds, "_state_path", return_value=os.path.join(d, "st.json")):
-            try:
-                res = ds.serve_preview_files([d], ttl_minutes=0, host="0.0.0.0")
-                self.assertTrue(res["success"], res)
-                self.assertTrue(res["url"].startswith("http://127."), res["url"])
-                self.assertIn("[WARN]", res["hint"])
-                out, err = io.StringIO(), io.StringIO()
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    ds.main(["serve", os.path.join(d), "--host", "0.0.0.0"])
-                self.assertIn("[WARN]", err.getvalue())
-                self.assertIn("127.0.0.1", out.getvalue())
-            finally:
-                ds.shutdown_preview()
-
-    def test_serve_prints_tunnel_when_public_ip_guards_loopback(self):
-        """ 端到端（公网机 / VPS）：SSH×公网 → 绑回环 → 连接是 127.0.0.1
-        （本机浏览器打不开），故必须给出**客户端侧** `ssh -L` 命令，且地址取
-        `SSH_CONNECTION` 的服务端字段（客户端刚连通过的那个，必然可达）。"""
-        e = {k: v for k, v in os.environ.items()
-             if k not in ("PEEK_HOST", "SSH_CONNECTION", "SSH_TTY", "SUDO_USER", "USER")}
-        e["SSH_CONNECTION"] = "198.51.100.7 51234 203.0.113.9 22"
-        e["SUDO_USER"] = "user"
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        with open(os.path.join(d, "a.txt"), "wb") as f:
-            f.write(b"x")
-        with mock.patch.dict(os.environ, e, clear=True), \
-             mock.patch.object(ds, "_detect_lan_ip", return_value="8.8.4.4"), \
-             mock.patch.object(ds, "_state_path", return_value=os.path.join(d, "st.json")):
-            try:
-                res = ds.serve_preview_files([d], ttl_minutes=0)
-                self.assertTrue(res["success"], res)
-                self.assertEqual(res["host"], "127.0.0.1")
-                self.assertTrue(res["url"].startswith("http://127.0.0.1:"), res["url"])
-                port = res["url"].split("/")[2].split(":")[1]
-                self.assertIn("ssh -N -o ExitOnForwardFailure=yes -L %s:localhost:%s "
-                              "user@203.0.113.9" % (port, port), res["tunnel"])
-                # 地址必须取 SSH_CONNECTION 的服务端字段，而不是网卡探测值
-                self.assertNotIn("8.8.4.4", res["tunnel"])
-                # CLI 契约：命令走 stderr，stdout 仍只有 URL（脚本可继续解析）
-                out, err = io.StringIO(), io.StringIO()
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = ds.main(["serve", d, "--ttl", "0"])
-                self.assertEqual(code, 0)
-                # CLI 会**替换**服务（新 token/端口），故按它自己的输出断言
-                cli_url = out.getvalue().strip().splitlines()[0]
-                self.assertTrue(cli_url.startswith("http://127.0.0.1:"), cli_url)
-                cli_port = cli_url.split("/")[2].split(":")[1]
-                self.assertIn("ssh -N -o ExitOnForwardFailure=yes -L %s:localhost:%s "
-                              "user@203.0.113.9" % (cli_port, cli_port), err.getvalue())
-                self.assertNotIn("ssh -N", out.getvalue())
-            finally:
-                ds.shutdown_preview()
-
-    def test_serve_skips_tunnel_when_directly_reachable(self):
-        """局域网直连（绑 0.0.0.0 + 私网地址）不给隧道命令：URL 本身已可达，
-        再给一条 ssh 命令只会分散对暴露面的注意力。"""
-        e = {k: v for k, v in os.environ.items()
-             if k not in ("PEEK_HOST", "SSH_CONNECTION", "SSH_TTY")}
-        e["SSH_CONNECTION"] = "10.0.1.2 50000 10.0.1.5 22"
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
-        with open(os.path.join(d, "a.txt"), "wb") as f:
-            f.write(b"x")
-        with mock.patch.dict(os.environ, e, clear=True), \
-             mock.patch.object(ds, "_detect_lan_ip", return_value="10.0.50.74"), \
-             mock.patch.object(ds, "_state_path", return_value=os.path.join(d, "st.json")):
-            try:
-                res = ds.serve_preview_files([d], ttl_minutes=0)
-                self.assertTrue(res["success"], res)
-                self.assertEqual(res["host"], "0.0.0.0")
-                self.assertIsNone(res["tunnel"])
-            finally:
-                ds.shutdown_preview()
-
-
 
 
 class TestPackageModeInstall(unittest.TestCase):
@@ -2535,1726 +141,15 @@ class TestPackageModeInstall(unittest.TestCase):
         self.assertIn("**%s**" % ver, read("README.md"))
 
 
-class TestServePort(PreviewTestBase):
-    """：`--port` / `PEEK_PORT` 固定监听端口 + 暴露时的安全组提醒。
 
-    动机：云厂商安全组按端口放行，而旧版每 `serve` 一次就换一次内核临时口——规则每次失效。
-    纪律：**越界/非法端口启动即报错，绝不静默退回随机**（静默换口会让安全组规则再次悄悄
-    失效）；固定口被占时给可操作文案而不是裸 `Address already in use`。
-    """
 
-    def _dir_with_file(self):
-        d = os.path.join(self._tmp.name, "d")
-        os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "a.txt"), "wb") as f:
-            f.write(b"x")
-        return d
 
-    @staticmethod
-    def _free_port():
-        """借内核拿一个当前空闲的端口号（绑 0 后立即释放）——测试不写死端口号。"""
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-        s.close()
-        return port
 
-    def test_fixed_port_binds_and_is_reported(self):
-        d = self._dir_with_file()
-        port = self._free_port()
-        res = ds.serve_preview_files([d], ttl_minutes=0, host="127.0.0.1", port=port)
-        self.assertTrue(res["success"], res)
-        self.assertEqual(res["port"], port)
-        self.assertTrue(res["url"].startswith("http://127.0.0.1:%d/" % port), res["url"])
-        # 真能打开（不只是返回体自报）
-        with self._urlopen(self._url(res)) as r:
-            self.assertEqual(r.status, 200)
 
-    def test_fixed_port_in_use_reports_actionable_error(self):
-        """固定口被占：必须点明病因与下一步，不让用户面对裸 errno 去猜。
 
-        用**非 peek 的**占用者（真 socket），避免被"替换语义"（serve 会先关掉自己的
-        旧 daemon）掩盖——替换语义下的同口重启是允许的（见下一条）。
-        """
-        d = self._dir_with_file()
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        s.listen(1)
-        port = s.getsockname()[1]
-        try:
-            res = ds.serve_preview_files([d], ttl_minutes=0, host="127.0.0.1", port=port)
-            self.assertFalse(res["success"], res)
-            self.assertEqual(res.get("error_kind"), "input")
-            self.assertIn("已被占用", res["error"])
-            self.assertIn("--port", res["error"])
-            self.assertEqual(res["error"].count("启动预览服务失败"), 0)  # CLI 层才加前缀
-        finally:
-            s.close()
 
-    def test_restart_on_same_fixed_port_replaces_old_daemon(self):
-        """同口重跑 = 替换语义（不是 bug）：serve 先关旧 daemon 并等它退净，再绑同口。"""
-        d = self._dir_with_file()
-        port = self._free_port()
-        first = ds.serve_preview_files([d], ttl_minutes=0, host="127.0.0.1", port=port)
-        self.assertTrue(first["success"], first)
-        second = ds.serve_preview_files([d], ttl_minutes=0, host="127.0.0.1", port=port)
-        self.assertTrue(second["success"], second)
-        self.assertEqual(second["port"], port)
 
-    def test_invalid_port_fails_fast_instead_of_falling_back(self):
-        """越界端口**启动即报错**（不静默退回随机）——静默换口会让安全组规则悄悄失效。"""
-        for bad in (70000, -1, 65536):
-            with self.assertRaises(ValueError) as cm:
-                ds._resolve_serve_port(bad)
-            self.assertIn("无效端口", str(cm.exception))
-        # 非 int（argparse 只把合法整数喂进来；这里防御直接调用方）
-        self.assertRaises(ValueError, ds._resolve_serve_port, "abc")
 
-    def test_port_precedence_and_env_fallback(self):
-        # PEEK_PORT 是**导入期常量**（config.py 在 import 时读环境）——故用 patch.object
-        # 钉住它，而不是 patch.dict（改 os.environ 不会回写到常量上，实测踩过）。
-        self.assertEqual(ds._resolve_serve_port(12345), 12345)   # 显式最高
-        self.assertEqual(ds._resolve_serve_port(0), 0)           # 0=内核分配，合法
-        with mock.patch.object(ds, "PEEK_PORT", 12346):
-            self.assertEqual(ds._resolve_serve_port(None), 12346)        # env 兜底
-            self.assertEqual(ds._resolve_serve_port(12345), 12345)       # 显式压过 env
-        with mock.patch.object(ds, "PEEK_PORT", "abc"):
-            self.assertRaises(ValueError, ds._resolve_serve_port, None)  # env 写错也报错
-
-    def test_peek_port_env_works_in_real_subprocess(self):
-        """环境变量这条链路必须用**真子进程**验：`PEEK_PORT` 由 config.py 在 import 时读取。"""
-        d = self._dir_with_file()
-        port = self._free_port()
-        env = dict(os.environ, PEEK_PORT=str(port))
-        try:
-            proc = subprocess.run(
-                [sys.executable, ds._script_path(), "serve", d, "--ttl", "0",
-                 "--host", "127.0.0.1"],
-                capture_output=True, text=True, timeout=60, env=env)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn(":%d/" % port, proc.stdout)
-        finally:
-            ds.shutdown_preview()   # 子进程起的 daemon：本进程按 patch 后的状态文件收掉
-
-    def test_cli_port_contract_and_sg_hint(self):
-        """CLI 契约：`--port` 透传 + 绑非回环时提示安全组要放行的端口（走 stderr）。"""
-        d = self._dir_with_file()
-        port = self._free_port()
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = ds.main(["serve", d, "--ttl", "0", "--host", "0.0.0.0",
-                            "--port", str(port)])
-        self.assertEqual(code, 0, err.getvalue())
-        self.assertIn(":%d/" % port, out.getvalue())
-        self.assertIn("安全组", err.getvalue())
-        self.assertIn(str(port), err.getvalue())
-        # 语法错误（越界端口）走失败路径，且 stdout 不放 URL
-        out2, err2 = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
-            code2 = ds.main(["serve", d, "--port", "70000"])
-        self.assertEqual(code2, 1)
-        self.assertIn("无效端口", err2.getvalue())
-        self.assertEqual(out2.getvalue(), "")
-
-    def test_no_sg_hint_for_loopback_binding(self):
-        d = self._dir_with_file()
-        port = self._free_port()
-        res = ds.serve_preview_files([d], ttl_minutes=0, host="127.0.0.1", port=port)
-        self.assertTrue(res["success"], res)
-        self.assertIsNone(res["sg_hint"])       # 回环 = 无暴露面，不提示安全组
-
-
-class TestPreviewPageContract(PreviewTestBase):
-    """ /：新页面契约的**服务端与静态**部分（浏览器行为见下一类）。"""
-
-    def _serve_files(self):
-        """6 个文件、大小/类型可区分：2 图 / 2 文本 / 1 网页 / 1 其他。"""
-        d = os.path.join(self._tmp.name, "mix")
-        os.makedirs(d, exist_ok=True)
-        self._write(os.path.join("mix", "big.png"), b"\x89PNG\r\n\x1a\n" + b"x" * 400)
-        self._write(os.path.join("mix", "mid.png"), b"\x89PNG\r\n\x1a\n" + b"x" * 200)
-        self._write(os.path.join("mix", "note.txt"), b"hi")
-        self._write(os.path.join("mix", "small.txt"), b"hello")
-        self._write(os.path.join("mix", "page.html"), b"<html><body>hi</body></html>")
-        self._write(os.path.join("mix", "pack.zip"), b"PK\x03\x04")
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        return res, self._urlopen(res["url"]).read().decode("utf-8")
-
-    def test_page_has_four_zones(self):
-        """四区结构（顶栏/筛选栏/内容区/浮层）都在页面上。"""
-        _, page = self._serve_files()
-        for marker in ('class="tb"', 'id="appbar"', 'id="sidebar"', 'id="content"',
-                       'id="pager"', 'id="actionbar"', 'id="pv"', 'id="pvBody"', 'id="scrim"',
-                       'id="cmdAsk"', 'id="acctBtn"', 'id="toast"'):
-            self.assertIn(marker, page)
-
-    def test_command_bar_confirm_contract(self):
-        """短确认统一到命令栏 confirm 模式；确认类弹层只留同名冲突。
-
-        缺陷态（旧模板）必失败：旧版没有 #cmdAsk/#cmdActs/#confirmOk，却有
-        delOv/emptyOv/logoutOv/closeOv/pluginImportOv 等弹层和原生 confirm()。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        # 命令栏 confirm 结构：问句 + cancel/confirm，默认隐藏
-        for node in ('id="cmdAsk"', 'id="cmdActs"',
-                     'id="confirmCancel"', 'id="confirmOk"'):
-            self.assertIn(node, tpl, "命令栏确认应含 %s" % node)
-        self.assertRegex(tpl, r'<span id="cmdAsk"[^>]*\shidden></span>')
-        self.assertRegex(tpl, r'<span id="cmdActs"[^>]*\shidden>')
-        # 账户菜单两步确认（logout / close preview / end share；TTL 同入口），默认隐藏
-        for node in ('id="acctConfirm"', 'id="acctCancel"'):
-            self.assertIn(node, tpl, "账户菜单应含 %s" % node)
-        self.assertRegex(tpl, r'<button[^>]*id="acctConfirm"[^>]*\shidden>')
-        self.assertRegex(tpl, r'<button[^>]*id="acctCancel"[^>]*\shidden>')
-        self.assertIn('acctAsk("close",$("ttl"))', tpl)          # TTL 关闭服务走同一入口
-        # 插件模式命令栏隐藏 → 旧数据导入改 pane 内横幅
-        for node in ('id="pluginView"', 'id="pluginBanner"', 'id="pluginBannerText"',
-                     'id="pluginImportLater"', 'id="pluginImportOk"'):
-            self.assertIn(node, tpl, "插件横幅应含 %s" % node)
-        self.assertRegex(tpl, r'<div class="plugin-banner" id="pluginBanner"[^>]*\shidden>')
-        # 已删弹层与按钮/子节点不得残留（存在即为旧模板/回退）
-        gone = (
-            "delOv", "emptyOv", "shareDelOv", "shareRegenOv", "shareCleanOv",
-            "editDelOv", "logoutOv", "closeOv", "shareCloseOv", "pluginImportOv",
-            "delOk", "emptyOk", "shareDelOk", "shareRegenOk", "shareCleanOk",
-            "editDelOk", "closeOk", "logoutOk", "shareCloseOk", "pluginImportN",
-            "delN", "delTitle", "delBody", "emptyN", "emptyRoots", "shareDelName",
-            "shareCleanN", "editDelN", "logoutWho", "shareCloseTitle", "shareCloseBody",
-        )
-        for gid in gone:
-            self.assertNotIn('id="%s"' % gid, tpl, "不应再有 id=%s" % gid)
-        # 模板不得再用原生 confirm()（函数名 confirmAccept/cancelConfirm 不算）
-        self.assertIsNone(re.search(r"\bconfirm\s*\(", tpl),
-                          "模板里不得再出现原生 confirm()")
-        # 真正执行确认的行为都在，且指针确认有 ~220ms 臂延迟 + 默认焦点 cancel
-        self.assertIn("function startConfirm(", tpl)
-        self.assertIn("function cancelConfirm(", tpl)
-        self.assertIn("function confirmAccept(", tpl)
-        self.assertIn("Date.now()+220", tpl)
-        self.assertIn('document.activeElement===$("confirmOk")', tpl)
-        self.assertIn('ck==="y"||ck==="Y"', tpl)
-        # 确认条内 ←/→ 在 cancel/confirm 间移焦
-        self.assertIn('ck==="ArrowLeft"', tpl)
-        self.assertIn('ck==="ArrowRight"', tpl)
-        self.assertIn('$("confirmCancel").focus()', tpl)
-        self.assertIn('$("confirmOk").focus()', tpl)
-        for mode in ("trash:", "empty:", "revoke:", "regenerate:", "clean:",
-                     "delete revisions:", "unpublish:", "rotate:", "reset:", "zip:"):
-            self.assertIn('mode:"%s"' % mode, tpl, "迁移后的确认应带动作名 %s" % mode)
-        # 唯一保留的确认类弹层：同名冲突（四选一，不是 yes/no）
-        self.assertIn('id="conflictOv"', tpl)
-        self.assertIn('id="conflictAll"', tpl)
-        # util pane 与手机详情抽屉保留
-        for kept in ('id="shareOv"', 'id="hostingOv"', 'id="shareHistoryOv"',
-                     'id="xsheet"'):
-            self.assertIn(kept, tpl, " 只删确认类弹层，应保留 %s" % kept)
-        # 弹窗头部只剩 conflictOv + shareHistoryOv 两个
-        self.assertEqual(tpl.count('<span class="mhd-mark"'), 2)
-        self.assertEqual(tpl.count('class="mx" data-close='), 2)
-        self.assertIn('class="mx" data-close="conflictOv"', tpl)
-        self.assertIn('class="mx" data-close="shareHistoryOv"', tpl)
-        # 事件委托预算： 复用既有委托，不新增
-        self.assertLessEqual(tpl.count("addEventListener"), 67)
-
-    def test_marks_ui_removed_and_paths_present(self):
-        """页面不再有抽屉/提交/marked only；新增 paths 复制入口。"""
-        _, page = self._serve_files()
-        for gone in ('id="drawer"', 'id="queueBtn"', 'id="submit"', 'id="qcOv"', "marked only"):
-            self.assertNotIn(gone, page, "marks 退役后不应再有 %s" % gone)
-        self.assertIn('id="pathsBtn"', page)
-        self.assertIn("function copyPaths(", page)
-        self.assertIn("function selectedPaths(", page)
-
-    def test_move_busy_and_cancel_contract(self):
-        """paste 期间有 dock 操作态与 AbortController 取消入口。"""
-        _, page = self._serve_files()
-        for marker in ('id="movBox"', 'id="movName"', 'id="movFill"',
-                       "AbortController", "MOV.busy", "function movBegin(",
-                       "function movEnd(", "signal:signal", 'id="upCancel"',
-                       "function movJobStart(", "function movPoll(",
-                       "function resumeMoveJob(", "peek-mov-job", "/fs/job/"):
-            self.assertIn(marker, page)
-        self.assertIn("if(MOV.job){movCancelJob();return;}", page)
-
-    def test_system_paste_contract(self):
-        """系统剪贴板 paste 处理器不再限于 USB；按钮在 new folder 前。"""
-        _, page = self._serve_files()
-        self.assertIn("function pasteFromClipboard(", page)
-        self.assertIn("function _clipboardFiles(", page)
-        self.assertIn("function _savePastedText(", page)
-        self.assertIn("function _pastedMdName(", page)
-        self.assertIn("2*1024*1024", page)
-        self.assertIn("_pasteDirWritable()", page)
-        self.assertIn("if(e.shiftKey)return;", page)
-        self.assertLess(page.index('id="pasteBtn"'), page.index('id="newFolderBtn"'),
-                        "paste 按钮应在 new folder 前")
-
-    def test_appbar_node_set_is_constant(self):
-        """/顶栏节点集恒定——不得有"有内容才出现"的条件元素。
-
-        旧页面把 4 个条件按钮放进工具条，一显隐就右推其后节点；
-        新结构把它们全部移进浮层。这里断言顶栏内**没有** `display:none` 条件节点。
-        命令行恢复**顶栏下方**（底部全屏圆角会裁剪）。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        start = tpl.index('id="appbar"')
-        bar = tpl[start:tpl.index("</header>", start)]
-        self.assertNotIn('style="display:none"', bar)
-        # 搜索/视图/排序移到 cmd / stat，仍是**静态常驻**节点，不在顶栏里按内容显隐。
-        for ctl in ('id="ttl"', 'id="refresh"', 'id="theme"'):
-            self.assertIn(ctl, bar, "顶栏应含常驻节点 %s" % ctl)
-        for ctl in ('id="q"', 'id="viewToggle"', 'id="sort"', 'id="filterBtn"',
-                    'id="sortDir"'):
-            self.assertIn(ctl, tpl, "应含常驻控件 %s" % ctl)
-        # 列表/网格合并为单个无边框按钮，旧的两个 id 不再存在
-        self.assertFalse('id="vList"' in tpl or 'id="vGrid"' in tpl,
-                         "视图切换应只剩 #viewToggle")
-        cmd = tpl.index('class="cmd"')
-        self.assertGreater(cmd, tpl.index("</header>"),
-                           "命令行应位于顶栏之后")
-        self.assertLess(cmd, tpl.index('id="sidebar"'),
-                        "命令行应在主体之前")
-        self.assertLess(cmd, tpl.index('id="content"'),
-                        "命令行应在内容区之前")
-
-    def test_index_injects_full_file_metadata(self):
-        """/单一数据源——索引含 n/k/u/d/t/s/mt/p/dir，客户端据此渲染两视图。"""
-        res, page = self._serve_files()
-        m = re.search(r"window\.DS_FILES=(\[[^\n]*\]);", page)
-        self.assertIsNotNone(m, "应注入 FILES 索引")
-        rows = json.loads(m.group(1))
-        self.assertEqual(len(rows), 6)
-        one = next(r for r in rows if r["n"] == "big.png")
-        for field in ("n", "k", "u", "d", "t", "s", "mt", "p", "dir"):
-            self.assertIn(field, one)
-        self.assertEqual(one["t"], "img")
-        self.assertTrue(one["u"].startswith("/%s/f/" % res["token"]))
-        self.assertTrue(one["d"].startswith("/%s/dl/" % res["token"]))
-        self.assertIn("window.DS_ROOTS=", page)
-        self.assertIn("window.DS_TOKEN='%s'" % res["token"], page)
-
-    def test_noscript_fallback_lists_all_files(self):
-        """无 JS 时仍能列出并打开文件（服务端渲染的兜底清单）。
-
-        网页类走 `raw/` 命名空间（保住相对引用），其余走 `f/`；两条链接都在。
-        """
-        res, page = self._serve_files()
-        # `<head>` 里另有一个 `<noscript><style>`（无 JS 时把滚动权交回文档），
-        # 故这里按"含兜底清单 `<ul>`"挑，而不是取第一个 noscript。
-        lists = [b for b in re.findall(r"<noscript>(.*?)</noscript>", page, re.S) if "<ul>" in b]
-        self.assertEqual(len(lists), 1, "应恰有一个 <noscript> 兜底清单")
-        ns = lists[0]
-        for name in ("big.png", "note.txt", "page.html", "pack.zip"):
-            self.assertIn(name, ns, "兜底清单应含 %s" % name)
-        # html 走 raw/<根别名>/<根内相对路径>（层级命名空间）
-        self.assertIn("/%s/raw/r1/page.html" % res["token"], ns)
-        self.assertIn("/%s/f/1-big.png" % res["token"], ns)
-        self.assertEqual(ns.count("下载"), 6)
-
-    def test_no_external_resources(self):
-        """零外部依赖——页面不得引用任何 http(s) 资源。"""
-        _, page = self._serve_files()
-        self.assertNotIn('="http', page)
-        self.assertNotIn("href=\"//", page)
-        self.assertNotIn("cdn", page.lower())
-
-    def test_frontend_p2_guards_contract(self):
-        """视图拖放守卫 / 插件单次握手 / 轮询降噪 / Markdown 控制字符。"""
-        tpl = ds._INDEX_TEMPLATE
-        drop = re.search(r"function _dropOK\(\)\{(.*?)\}", tpl, re.S)
-        self.assertIsNotNone(drop)
-        for view in ("HOSTING_VIEW", "EDITED_VIEW", "PLUGIN_VIEW"):
-            self.assertIn("!" + view, drop.group(1))
-        accept = re.search(r"function accept\(ev,pluginId\)\{(.*?)reset\(\);", tpl, re.S)
-        self.assertIsNotNone(accept)
-        self.assertIn("if(port)return false", accept.group(1))
-        self.assertIn("SERVICE_WATCH_WARNED", tpl)
-        self.assertIn(r"[\u0000-\u001F\u007F]", tpl)
-
-    def test_server_pagination_removed(self):
-        """/服务端分页与 `/p/<n>` 路由一并移除（改客户端分页）。"""
-        res, page = self._serve_files()
-        self.assertNotIn("/p/", page)
-        for dead in ("__ITEMS__", "__NAV__", "__PAGE__", "__PAGES__", "pagination_bar"):
-            self.assertNotIn(dead, page)
-        self.assertFalse(hasattr(ds, "_pagination_bar"))
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self._urlopen("http://127.0.0.1:%s/%s/p/1" % (self._port(res["url"]), res["token"]))
-        self.assertEqual(cm.exception.code, 404)
-
-    def test_ttl_capsule_and_close_modal(self):
-        """ / TTL 倒计时胶囊（服务端算剩余秒数）+ 点击进账户菜单两步关闭。
-
-        旧实现点 TTL 开 #closeOv 弹层；顶栏确认统一到 #acctMenu 内的
-        #acctConfirm/#acctCancel 两步（TTL 也走同一入口），不再有 #closeOv/#closeOk。
-        """
-        d = os.path.join(self._tmp.name, "ttl")
-        os.makedirs(d, exist_ok=True)
-        self._write(os.path.join("ttl", "a.png"), _png_bytes())
-        res = ds.serve_preview_files([d], ttl_minutes=5)
-        page = self._urlopen(res["url"]).read().decode("utf-8")
-        m = re.search(r'id="ttl" data-ttl-left="(\d+)"', page)
-        self.assertIsNotNone(m, "TTL 胶囊应注入剩余秒数")
-        self.assertGreater(int(m.group(1)), 0)
-        self.assertIn('id="acctConfirm"', page)
-        self.assertIn('id="acctCancel"', page)
-        self.assertIn('acctAsk("close",$("ttl"))', page)
-        self.assertNotIn('id="closeOv"', page)
-        self.assertNotIn('id="closeOk"', page)
-        # ttl=0 → 静态文案"不自动关闭"（胶囊仍可点，用于主动关服务）
-        res0 = ds.serve_preview_files([d], ttl_minutes=0)
-        page0 = self._urlopen(res0["url"]).read().decode("utf-8")
-        self.assertIn("不自动关闭", page0)
-        self.assertIn('id="ttl" data-ttl-left="-1"', page0)
-
-    def test_template_guards_and_delegation(self):
-        """/23/40/52/64/71/72：关键守卫必须在模板里，且事件走委托。"""
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn("},120);", tpl)                    # 搜索防抖 ≤150ms
-        self.assertIn("2097152", tpl)                    # 文本行内预览 2MiB 守卫
-        self.assertIn("prefers-reduced-motion", tpl)     # 
-        self.assertIn('im.loading="lazy"', tpl)          # 
-        self.assertIn('im.decoding="async"', tpl)
-        self.assertIn("PAGE_SIZES=[100,300,500,1000]", tpl)   # 每页循环
-        self.assertIn('$("content").addEventListener("click"', tpl)   # 委托
-        self.assertIn('$("content").addEventListener("change"', tpl)
-        self.assertNotIn("onclick=", tpl)                # 无内联事件处理器
-        # refresh 必须带 CSRF；轮询只请求签名，手动刷新强制 full
-        self.assertIn('var rurl=BASE+"/refresh"+(onlyIfChanged?"":"?full=1")', tpl)
-        # 轮询带 since=索引修订号；响应 rev 更旧时丢弃；上传响应更新 rev
-        self.assertIn('if(onlyIfChanged&&SERVICE_REV!==null)rurl+="?since="'
-                      "+encodeURIComponent(SERVICE_REV)", tpl)
-        self.assertIn("j.rev<SERVICE_REV", tpl)
-        self.assertIn("function noteRev(j)", tpl)
-        self.assertIn("window.DS_REV=__REV__;", tpl)
-        self.assertIn("document.addEventListener(\"visibilitychange\"", tpl)
-        self.assertIn("window.addEventListener(\"pageshow\"", tpl)
-        # 搜索框/命令输入有焦点不再暂停轮询（编辑态仍由 LBED.on 暂停）
-        self.assertNotIn("var a = document.activeElement;", tpl)
-        self.assertIn('fetch(rurl,{method:"POST",headers:'
-                      '{"X-CSRF-Token":CSRF,"X-State-Epoch":EPOCH}})', tpl)
-        self.assertIn("var EXPANDED", tpl)
-        self.assertIn('setAttribute("data-tree"', tpl)
-        self.assertIn('data-root-tree', tpl)           # 单根也可折叠
-        # 手机命令栏输入框固定 16px（iOS 聚焦 <16px 会自动放大）；桌面仍 13px
-        self.assertIn("@media (max-width:820px){ .cmd input{ font-size:16px; } }", tpl)
-        self.assertIn('EXPANDED[rp]', tpl)
-        self.assertIn('id="sdResizer"', tpl)            # PC 侧栏可拖宽
-        self.assertIn('initSidebarWidth', tpl)
-        self.assertIn('peek-side-w', tpl)
-        self.assertIn('el("span","guides")', tpl)       # DIR 树引导线
-        self.assertIn('.sd .frow .guides', tpl)
-        self.assertIn('.sd-resizer', tpl)
-        self.assertIn("(rec.sub||0)>0", tpl)          # 只看有没有子目录
-        self.assertIn('" leaf"', tpl)                  # 无子目录用 leaf，别撞全局 .empty
-        self.assertNotIn(".sd .frow .car.empty", tpl)
-        self.assertIn(".sd .frow .car.open", tpl)
-        # M5 文件管理/回收站入口与弹层
-        self.assertIn('id="newFolderBtn"', tpl)
-        self.assertIn('id="copyBtn"', tpl)
-        self.assertIn('id="trashBtn"', tpl)
-        # delOv/emptyOv 已收进命令栏 confirm，不再存在
-        self.assertNotIn('id="delOv"', tpl)
-        self.assertNotIn('id="emptyOv"', tpl)
-        self.assertIn('startConfirm({mode:"trash:"', tpl)
-        self.assertIn('startConfirm({mode:"empty:"', tpl)
-        self.assertNotIn('id="retOv"', tpl)        # 保留期切换不再确认
-        self.assertIn('id="retTok"', tpl)
-        self.assertIn('setAttribute("data-trash"', tpl)
-        self.assertIn('id="restoreBtn"', tpl)
-        self.assertIn('id="emptyBtn"', tpl)
-        # 应用外壳要多一个顶栏 wheel 转发（顶栏在滚动容器 .body 之外），上限 30→31
-        # 新增 filterClose / sortDir / 当前行捕获监听；上限 31→36
-        # M4 上传的文件选择 change 只能独立监听（click/cancel 已折进 actionbar 委托）；36→37
-        # M5 的 menu/modal 确认共用一个 document click 委托；37→38
-        # 保留期输入需要独立的 input 过滤监听；38→39
-        # 拖放需要 dragenter/dragover/dragleave/drop 四个 document 级监听，
-        # 委托预算从 39 提到 43。
-        # 命令行输入失焦需要一个独立 blur 监听；44→45。
-        # 筛选集入口/新增/保存/逐行删除四个监听已随  命令化移除（45→41）。
-        # 手机端绿点可用性需要 matchMedia change 监听（特性检测 + 绑定各含一次）；41→43。
-        # 侧栏拖拽需要 pointerdown/dblclick/resize + document 的 move/up/cancel；43→49。
-        # 编辑缓冲 beforeunload 守卫新增一个独立监听（64→65）。
-        self.assertLessEqual(tpl.count("addEventListener"), 67)  # resizer/sidebar + 文本预览 copy
-        # 自动刷新在按钮 disabled 时排队，避免复制后丢索引
-        self.assertIn("var RESCAN_PENDING=null;", tpl)
-        self.assertIn("function _rescanDrain()", tpl)
-        self.assertIn("height:var(--win-h);", tpl)               # 窗口固定高（不随筛选缩）
-        self.assertIn("width:min(var(--win-w)", tpl)           # 终端窗口宽
-        self.assertIn("html,body{ height:100%; }", tpl)
-        self.assertIn("position:sticky", tpl)            # 表头吸顶
-        self.assertIn("@media (hover:none)", tpl)        # 触屏不靠 hover 暴露操作
-        self.assertIn("@media (max-width:820px)", tpl)   # 手机断点
-        self.assertIn("if(c&&c.focus)c.focus();", tpl)   # 打开浮层移入焦点
-        self.assertIn('id="pickAll"', tpl)               # 两视图通用的全选控件
-        self.assertIn(".cbx{", tpl)                      # 自绘复选框
-        self.assertIn("appearance:none", tpl)
-        self.assertIn(":indeterminate::after", tpl)      # 半选态
-        self.assertNotIn("headPick", tpl)                # 表头重复复选框已移除
-        self.assertIn('id="sortDir"', tpl)               # 排序方向控件
-        self.assertIn('id="filterClose"', tpl)           # 手机筛选 sheet 关闭
-        self.assertIn("#actionbar{ position:static;", tpl)  # 选中条内嵌常驻
-        self.assertGreaterEqual(tpl.count('type="button"'), 12)  # 原生 button
-
-    def test_favicon_and_icon_palette_are_explicit(self):
-        """favicon 换成几何化图形（不再手绘感），且**每个类型桶都显式取色**。
-
-        背景：用户看到"文件夹/图片是蓝的、音乐/文档是灰的"而怀疑有兩套图标——实际是
-        `video/audio/txt` **没有颜色规则、落到默认灰**。这里钉住"每个桶都有规则"。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn('rel="icon"', tpl)                 # 浏览器标签页图标
-        self.assertIn("data:image/svg+xml", tpl)         # 内联、零外链
-        for cls in (".ticon.t-img", ".ticon.t-video", ".ticon.t-audio",
-                    ".ticon.t-html", ".ticon.t-txt", ".ticon.t-disk", ".ticon.t-other"):
-            self.assertIn(cls, tpl, "%s 应有显式配色（否则又回落到默认灰）" % cls)
-        for tok in ("--color-info", "--color-violet", "--color-orange",
-                    "--color-text-secondary", "--color-text-tertiary"):
-            self.assertIn(tok, tpl, "类型桶配色应取 token：%s" % tok)
-        self.assertIn(".ficon{ color: var(--color-warning); }", tpl)  # 目录主色
-
-    def test_brand_leaf_and_favicon_follow_accent(self):
-        """品牌标记换成 TinyVectors 叶片；顶栏/登录页同一条 path，favicon 跟随主题/accent。
-
-        许可：叶片不是原创（来源 TinyVectors.com），README/模板必须保留出处；这里钉住
-        几何、16px、accent 取色、运行时从页面 path 读几何与无 JS fallback。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        login = ds._LOGIN_TEMPLATE
-        paths = []
-        for page, cls in ((tpl, "logo"), (login, "login-logo")):
-            self.assertIn('class="%s"' % cls, page)
-            self.assertIn('class="%s" viewBox="249 40 500 920" width="16" height="16"' % cls, page)
-            self.assertIn('data-brand="leaf"', page)
-            self.assertNotIn('class="folder"', page)
-            self.assertNotIn('class="gap"', page)
-            self.assertNotIn('class="file"', page)
-            self.assertNotIn('x="10" y="22" width="44" height="32"', page)
-            m = re.search(r'<path[^>]*data-brand="leaf"[^>]*\sd="([^"]+)"', page)
-            self.assertTrue(m, "叶片 path 必须在模板里")
-            paths.append(m.group(1))
-            self.assertIn("tinyvectors.com", page)   # 出处
-        self.assertEqual(paths[0], paths[1])         # 两页同一 path，防漂移
-        self.assertTrue(paths[0].startswith("M462.2 942.6"))
-        for page in (tpl, login):
-            self.assertIn('id="brandIcon"', page)
-            self.assertIn('href="data:image/svg+xml,', page)
-            self.assertIn("M462.2", page)            # 无 JS fallback 也含同一 path
-            self.assertNotIn("%237ee787", page)      # 不写死绿色
-            self.assertIn("function syncBrandFavicon(", page)
-            self.assertIn('tok("--color-accent"', page)
-            self.assertIn('tok("--color-surface"', page)
-            self.assertNotIn('tok("--color-border"', page)
-            self.assertIn("getBBox", page)
-            self.assertIn(".logo path", page)
-            self.assertIn("x='6' y='6' width='52' height='52'", page)
-            self.assertIn("syncBrandFavicon();", page)
-        self.assertNotIn("--color-brand-folder", tpl)
-        self.assertIn("fill: var(--color-accent)", tpl)
-        self.assertIn(".tb .logo{ width:16px; height:16px", tpl)
-        self.assertIn(".login-logo{width:16px; height:16px", login)
-        self.assertIn("fill:var(--color-accent)", login)
-        self.assertIn("if(j.accent){", tpl)
-        self.assertIn("dataset.accent=j.accent;", tpl)
-
-    def test_brand_favicon_fallback_is_derived_from_inline_path(self):
-        """无 JS fallback 必须由模板内联 path 派生，不能再手写一份几何/颜色。"""
-        for page in (ds._INDEX_TEMPLATE, ds._LOGIN_TEMPLATE):
-            self.assertNotIn("__BRAND_FAVICON__", page)
-            m = re.search(r'href="data:image/svg\+xml,([^"]+)"', page)
-            self.assertTrue(m, "favicon 必须是内联 data URI")
-            uri = urllib.parse.unquote(m.group(1))
-            self.assertIn("<path fill='#2d7d4f'", uri)
-            self.assertIn("M462.2", uri)
-            self.assertIn("viewBox='249 40 500 920'", uri)
-            self.assertNotIn("stroke=", uri)
-            self.assertIn("x='6' y='6' width='52' height='52'", uri)
-
-    def test_actionbar_keeps_list_actions_in_preview(self):
-        """预览打开时底栏仍显示列表操作；预览图标留在 `.pvfoot`。
-
-         三栏后桌面预览仍显示列表，但 `renderActionBar()` 还按 “预览替换
-        列表”逻辑：PV_VIEW 时隐藏 selBox/全部文件按钮并提前 return，底栏变空。这里钉住
-        PV_VIEW 分支不隐藏 selBox、不 return，且后续列表分支仍在。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        start = tpl.index("function renderActionBar(){")
-        end = tpl.index("function syncButtonSeps(", start)
-        body = tpl[start:end]
-        pv_start = body.index("if(PV_VIEW){")
-        pv_end = body.index("\n  }", pv_start)
-        pv_block = body[pv_start:pv_end]
-        self.assertIn('$("pvActs").hidden=false', pv_block)
-        self.assertIn('$("pvInfo").hidden=false', pv_block)
-        self.assertNotIn('$("selBox").hidden=true', pv_block)
-        self.assertNotIn("return;", pv_block)
-        self.assertIn('if(UP.busy){$("upCancel").hidden=false;return;}\n  $("selBox").hidden=false;', body)
-        self.assertIn('$("pathsBtn").hidden=USB_VIEW||!n', body)
-        self.assertIn('$("copyBtn").hidden=false;$("cutBtn").hidden=false', body)
-
-    def test_lightbox_iframe_backdrop_contract(self):
-        """ / 网页预览的圆角白边——白底必须挪进文档内部，且只在页面没写背景时注入。
-
-        静态守卫三件事：iframe 与圆角容器都不得自带白底（任何被圆角裁的白层都会在抗锯齿处
-        混出亮边）；有 `_sbBackdrop` 这个"只在页面无背景时注入"的兜底；且只在灯箱 iframe 调用。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        for needle, why in (
-                ("#pvBody iframe.view{", "iframe 样式应在"),
-                ("background:transparent", "iframe 不得自带底色（白底由文档内部兜底）"),
-                ("#pvBody{", "预览正文容器应带内边距，iframe 不贴圆角"),
-                ('id="peek-bd"', "应有文档内部白底兜底"),
-                ("_sbBackdrop(fr.contentDocument)", "只在灯箱 iframe 调用兜底"),
-                ("has(d.documentElement)||has(d.body)", "页面自带背景则不插手"),
-                ('el("div","view viewwrap")', "容器应复用 .view")):
-            self.assertTrue(needle in tpl, "%s：%s" % (why, needle))
-
-    def test_lightbox_fit_and_size_contract(self):
-        """ / 图片适应窗口（不裁切、不放大、不出滚动条）+ 舞台尺寸 + 手机全屏。
-
-        竖向图片的根因（真机 + headless 复现）：#pvBody 原为 `display:grid`，grid 隐式行高
-        `auto` 让 `max-height:100%` 失去确定参照，只剩 max-width 生效 → 高度溢出并出滚动条。
-        改为 flex 后百分比 max-height 可解析；图片仍保留 max-width/max-height（不放大）。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn(
-            "#pvBody{ flex:1; min-height:0; min-width:0; overflow:auto; padding:0; "
-            "display:flex; align-items:center; justify-content:center;", tpl)
-        self.assertNotIn("#pv.editing{ outline: var(--focus-ring) solid var(--color-accent);", tpl)
-        self.assertIn(".pvh-mode{ color: var(--color-text-tertiary); font-size: var(--text-xs);", tpl)
-        self.assertIn("#pvBody .view{ max-width:100%; max-height:100%; }", tpl)
-        # 预览是 .mn 的内容视图，不再有浮层面板/独立尺寸 token
-        self.assertIn(".pv{ display:none; flex:1; min-height:0;", tpl)
-        self.assertIn(".mn.pv-mode .pv{ display:flex; flex-direction:column; }", tpl)
-        self.assertNotIn("--lb-w:", tpl)
-
-    def test_preview_scrollbar_injection_contract(self):
-        """ / 预览形态（灯箱 iframe 内的用户文档 / 单文件页）也要注入滚动条样式。
-
-        静态守卫三件事：模板里带注入器、单文件覆盖层带同一份、注入前有"尊重页面自带样式"的让位判断。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        ov = ds._SINGLE_OVERLAY
-        for t, name in ((tpl, "_INDEX_TEMPLATE"), (ov, "_SINGLE_OVERLAY")):
-            self.assertTrue('id="peek-sb"' in t, "%s 应注入 id=peek-sb 的样式" % name)
-            self.assertTrue(":root{scrollbar-width:thin" in t, "%s 应带同款滚动条 CSS" % name)
-            self.assertTrue("_sbFit" in t, "%s 注入前应判断页面是否自带滚动条样式" % name)
-            self.assertTrue("scrollbar-color" in t)
-        self.assertTrue("_sbInject(fr.contentDocument)" in tpl, "灯箱 iframe 应注入")
-        self.assertTrue("_sbInject(document)" in ov, "单文件页应注入自身")
-        self.assertTrue("__SB_CSS__" not in tpl, "占位符必须已被替换")
-        self.assertTrue("__SB_JS__" not in ov, "占位符必须已被替换")
-
-    def test_mobile_layout_contract(self):
-        """ /、手机适配的关键结构必须在模板里（静态守卫，缺依赖也能跑）。"""
-        tpl = ds._INDEX_TEMPLATE
-        for needle, why in (
-                ("@media (max-width:820px)", "手机断点"),
-                (".sd.sheet", "侧栏变筛选 sheet"),
-                ("#content table.filelist thead th.c-size{ display:none; }", "手机隐藏大小列"),
-                ("inset:calc((var(--cbx-hit) - var(--cbx-size)) / -2)", "复选框命中区 ≥36"),
-                ('id="xsheet"', "详情抽屉"),
-                ('data-close="xsheet"', "抽屉关闭走既有委托"),
-                (".sd.sheet .sdhead .x", "sheet 关闭按钮"),
-                (".pvh-facts #lbMeta{ display:none; }", "手机预览头只留文件名/序号/新窗口"),
-                ('id="filterBtn"', "手机筛选入口"),
-                ('id="filterClose"', "sheet 关闭入口")):
-            self.assertTrue(needle in tpl, "%s：%s" % (why, needle))
-        # 侧栏按钮在顶栏最右（theme 之后）；返回 ↰ 用新图标
-        start = tpl.index('id="appbar"')
-        self.assertIn('id="filterBtn"', tpl[start:tpl.index('</header>', start)])
-        self.assertLess(tpl.index('id="refresh"'), tpl.index('id="theme"'))
-        self.assertLess(tpl.index('id="theme"'), tpl.index('id="filterBtn"'))
-        self.assertIn('data-icon="panel"', tpl)
-        self.assertIn("panel-bottom", tpl)
-        self.assertIn("up-level", tpl)
-
-    def test_scrollbar_style_is_themed(self):
-        """滚动条自绘细圆角 + **悬停才显形**，颜色取主题变量。
-
-        背景： 把滚动容器收进卡片后，默认滚动条暴露在卡片右缘，与这套自绘控件割裂。
-         先做"常显细圆角"， 依用户真机对比改为**悬停显形**；触屏没有 hover，
-        故 `@media (hover:none)` 必须退回常显（同 「不得只在 hover 下暴露唯一操作」）。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        # 一律 assertTrue(needle in tpl)：assertIn 失败时会把整个模板打进报告（实测刷屏）
-        for needle, why in (
-                ("scrollbar-width:thin", "标准属性（Firefox/Chrome）"),
-                ("scrollbar-color:transparent transparent", "默认隐形"),
-                ("#pvBody .md:hover", "Markdown 滚动区悬停显形"),
-                ("#pvBody .md pre:hover", "Markdown 代码块滚动条"),
-                ("#pvBody .md .md-table:hover", "Markdown 表格滚动条"),
-                ("::-webkit-scrollbar{ width:12px", "自绘（WebKit/Blink）"),
-                ("border-radius:999px", "圆角胶囊"),
-                ("#content:hover::-webkit-scrollbar-thumb", "悬停显形（thumb）"),
-                ("@media (hover:none){", "触屏常显兜底"),
-                ("scrollbar-color: color-mix(in srgb, var(--color-text-tertiary)", "取主题 token")):
-            self.assertTrue(needle in tpl, "%s：%s" % (why, needle))
-        for sel in ("#content", "#sidebar", "#pvBody pre.txt", "#pvBody .lb-ta",
-                    "#pvBody .md", "#pvBody .md pre", "#pvBody .md .md-table"):
-            self.assertTrue(sel + "::-webkit-scrollbar-thumb" in tpl, "%s 应同一套滚动条" % sel)
-        self.assertTrue("scrollbar-color:#" not in tpl, "不得硬编码滚动条色值")
-
-    def test_bidi_isolation_for_left_truncation(self):
-        """`direction:rtl` 左截断的值必须用 `<bdi>` 隔离（否则 "37.1 KB" 会被
-        bidi 重排成 "KB 37.1"——设计稿阶段实证的缺陷）。"""
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn("direction:rtl", tpl)
-        self.assertIn("unicode-bidi:isolate", tpl)
-        self.assertGreaterEqual(tpl.count('el("bdi"'), 5)   # 值一律经 <bdi> 隔离后插入
-
-    def test_terminal_window_and_inline_actionbar(self):
-        """终端窗口 1080×88vh；底部选中条改为**内嵌常驻**（不再浮动/按视口居中）。
-        浮动条居中契约随之。"""
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn("height:var(--win-h);", tpl)
-        self.assertIn("width:min(var(--win-w)", tpl)
-        self.assertIn("@media (min-width:1920px)", tpl)   # 大屏满宽
-        self.assertIn(".win{ width:100%; }", tpl)
-        self.assertIn("#actionbar{ position:static;", tpl)
-        self.assertIn('class="ft" id="actionbar"', tpl)
-        self.assertIn('$("pathsBtn").disabled=USB_VIEW||!n', tpl)
-        # type/size/modified 的表头与值都居中（C；NAME 左）
-        self.assertIn("td.c-type{ color: var(--color-text-secondary); font-size: var(--text-xs); text-align:var(--align-num); }", tpl)
-
-    def test_dock_buttons_use_no_static_accent(self):
-        """dock 不出现静态 accent 边框；英文文本按钮统一 pvtog 文本样式。
-
-        回归点是 `.b p` 让 dock 变成一排常亮绿按钮； 进一步按 pvtog
-        去框、去底、加虚线底边，但保留文字色阶与当前字号，primary 只保留 accent 文字。
-        """
-        tpl = ds._INDEX_TEMPLATE
-        start = tpl.index('<div class="ft" id="actionbar"')
-        end = tpl.index('<aside class="pv-pane"', start)  # dock 后是预览/工具 pane
-        dock = tpl[start:end]
-        self.assertNotIn('class="b p"', dock)
-        self.assertNotIn('class="xb p"', dock)
-        for bid in ("newFolderBtn", "newFileBtn", "uploadBtn", "restoreBtn", "zipDl"):
-            self.assertIn('class="b" id="%s"' % bid, dock)
-        self.assertIn('class="b q" id="clearSel"', dock)      # quiet 档仍在
-        # primary 仍保留给命令栏确认与手机 sheet 主动作
-        # 旧弹层的 logoutOk 随弹层删除，primary 改由命令栏 #confirmOk 承接
-        self.assertIn('class="b p" id="confirmOk"', tpl)
-        self.assertIn('class="xb p" id="xopen"', tpl)
-        self.assertIn(".b.p{ color: var(--color-accent);", tpl)
-        # pvtog 形状：无框/无底/无圆角/padding 0/虚线底边；字号仍是 text-sm
-        self.assertIn(".b{\n  border:0;\n  border-bottom: var(--border-w) dotted currentColor;\n"
-                      "  background:none;", tpl)
-        self.assertIn("padding:0;\n  font-size: var(--text-sm);", tpl)
-        self.assertIn(".b:hover:not(:disabled){ color: var(--color-accent);", tpl)
-        self.assertIn(".xsheet .xb{ border:0; border-bottom: var(--border-w) dotted currentColor;",
-                      tpl)
-        self.assertIn("function syncButtonSeps(root)", tpl)
-        self.assertIn('sep.textContent="·"', tpl)
-        # 中点扩到弹层 / 手机抽屉 / 历史行 / hosting footer / 预览头；
-        # 判据覆盖链接、display 显隐与文本按钮（纯图标跳过）
-        self.assertIn(".ft .sp .sep, .smft .sp .sep, .modal .mft .sep, .xacts .sep, "
-                      ".histrow .acts .sep, .pvh-facts .sep{", tpl)
-        self.assertIn('watchButtonSeps(document.querySelector("#actionbar > .sp:not(.pvacts)"))',
-                      tpl)
-        self.assertIn('document.querySelectorAll(".smft .sp")', tpl)
-        self.assertIn('watchButtonSeps(document.querySelector(".pvh-facts"))', tpl)
-        self.assertIn('watchButtonSeps($("xacts"))', tpl)
-        self.assertIn('document.querySelectorAll(".modal .mft")', tpl)
-        self.assertIn('n.tagName==="A"', tpl)
-        self.assertIn('(n.textContent||"").trim()!==""', tpl)
-        self.assertIn('attributeFilter:["hidden","style"]', tpl)
-        self.assertIn("syncButtonSeps(acts);", tpl)
-
-    def test_lightbox_text_source_and_edit_contract(self):
-        """HTML/SVG 默认沙箱渲染；edit 即源码；编辑态冻结导航。"""
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn('id="lbEdit"', tpl)
-        self.assertIn("edit:'<path", tpl)
-        self.assertIn("function _lbTextual", tpl)
-        self.assertIn("function _lbSave", tpl)
-        self.assertIn("function _lbPvUrl", tpl)
-        self.assertIn("function _lbFetchSourceForEdit", tpl)
-        self.assertIn('fr.setAttribute("sandbox","allow-scripts")', tpl)
-        self.assertIn('post("/fs/write"', tpl)
-        self.assertIn('id="pvDirty"', tpl)
-        self.assertIn('id="pvDiscard"', tpl)
-        self.assertIn('id="pvSave"', tpl)
-        self.assertIn("lb-ed", tpl)
-        self.assertIn("lb-ta", tpl)
-        # pv 分支先于源码/普通 img/iframe；HTML/SVG 仍不是直接下载
-        self.assertIn("if(_dlx&&_dlx.dl&&!_dlx.tx)", tpl)
-        self.assertIn('if(pv&&x.t==="html")', tpl)
-        self.assertLess(tpl.index('if(pv&&x.t==="html")'), tpl.index("if(_lbTextual(x))"))
-        self.assertIn('typeName(x.t)+((x.tx&&!x.pv)?" · 源码":"")', tpl)
-        # 预览是 .mn 内嵌视图；编辑态冻结导航/下载/新窗口而不是隐藏
-        self.assertIn("var PV_VIEW=false;", tpl)
-        self.assertIn('id="pvBody"', tpl)
-        self.assertIn('id="pvActs"', tpl)
-        self.assertIn('id="pvHead"', tpl)
-        self.assertIn("_pvFreeze(true)", tpl)
-        self.assertIn("_pvFreeze(false)", tpl)
-        self.assertIn("function _pvCanLeave", tpl)
-        self.assertIn("先保存或退出编辑", tpl)
-        # 编辑 textarea 无边框；去掉整框 accent outline，改 header editing 标签
-        self.assertIn("#pvBody .lb-ta{ flex:1; min-height:0; width:100%; resize:none; box-sizing:border-box; border:0;", tpl)
-        self.assertIn('$("pv").classList.add("editing")', tpl)
-        self.assertIn('$("pv").classList.remove("editing")', tpl)
-        self.assertIn('id="pvhMode"', tpl)
-        self.assertIn('$("pvhMode").hidden=false', tpl)
-        self.assertIn('$("pvhMode").hidden=true', tpl)
-        self.assertIn("function _lbEditDirty", tpl)
-        # 编辑态源码行号 gutter（PC、wrap=off、滚动同步）
-        self.assertIn("function _lbEditApplyLines", tpl)
-        self.assertIn("function _lbLnRefresh", tpl)
-        self.assertIn('ta.setAttribute("wrap","off")', tpl)
-        # gutter 自身滚动同步（不能对整块做 translateY，否则滚动后盒子移出视口）
-        self.assertIn("pre.scrollTop=ta.scrollTop", tpl)
-        self.assertNotIn('pre.style.transform="translateY("', tpl)
-        self.assertIn("#pvBody .lb-ed.has-ln{ flex-direction:row;", tpl)
-        self.assertIn("#pvBody .lb-ln{", tpl)
-        # 冻结态浅色、无 hover 高亮、有过渡
-        self.assertIn(".pvi:disabled", tpl)
-        self.assertIn(".pvi:hover:not(:disabled):not([aria-disabled=\"true\"])", tpl)
-        self.assertIn("transition: color var(--dur-fast)", tpl)
-        self.assertIn('b.setAttribute("data-icon",on?"eye":"edit")', tpl)
-
-    def test_preview_reflow_fullscreen_task_contract(self):
-        """.txt reflow、任务勾选写盘与预览全屏的静态契约。"""
-        tpl = ds._INDEX_TEMPLATE
-        for key in ('id="lbReflow"', 'id="lbFull"', 'function _reflowText',
-                    'function _reflowProse', 'function _mdTaskOffsets',
-                    'function _mdWireTasks', 'function _lbTaskSave',
-                    'function _pvFullSet', 'html.pv-full .tb',
-                    '#pvBody .md .md-task:not(:disabled)'):
-            self.assertIn(key, tpl)
-        self.assertIn('lsGet("peek-reflow")', tpl)
-        self.assertNotIn("requestFullscreen", tpl)   # CSS 全屏，不用 Fullscreen API
-        # 预览头文件名可改名入口
-        self.assertIn('.pvh-name #lbCap.rn{ cursor:pointer; text-decoration: underline dotted', tpl)
-        self.assertIn('html.pv-full .pvh-name #lbCap.rn{ text-decoration:none;', tpl)
-        self.assertIn('if(t.id==="lbCap")', tpl)
-        self.assertIn('startCmd("rename",{file:nx.k})', tpl)
-        self.assertIn('if(target&&target.file)', tpl)
-
-    def test_drag_drop_upload_contract(self):
-        """整页拖放；文件夹递归枚举，plan/dirs/path 上传。"""
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn('id="dropZone"', tpl)
-        self.assertIn("function _serveDrop", tpl)
-        self.assertIn("function folderStart", tpl)
-        self.assertIn('document.addEventListener("drop"', tpl)
-        self.assertIn("folderStart(items,dirs)", tpl)
-        self.assertNotIn("文件夹上传暂不支持", tpl)
-        self.assertIn("/upload/plan", tpl)
-        self.assertIn("/upload/dirs", tpl)
-        self.assertIn("&path=", tpl)
-        self.assertIn("回收站视图不能上传", tpl)
-        self.assertIn(".dropzone", tpl)
-        # 同名冲突弹层与策略参数
-        self.assertIn('id="conflictOv"', tpl)
-        self.assertIn('data-conflict="rename"', tpl)
-        self.assertIn("on_conflict=", tpl)
-        self.assertIn("_askConflict", tpl)
-        # token 勾选框 + 短文案 + 触屏兜底提示
-        self.assertIn('class="cbx" id="conflictAll"', tpl)
-        self.assertIn("应用到全部", tpl)
-        self.assertIn("覆盖旧文件；旧文件移到回收站", tpl)
-        self.assertIn("conflict-hint", tpl)
-        self.assertNotIn("选择处理方式", tpl)
-
-    def test_window_title_header_and_controls(self):
-        """平铺顶栏（品牌+作用域+图标）；无窗口点/缩放；登出/关闭走菜单两步。"""
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn("<title>__PAGE_TITLE__</title>", tpl)
-        self.assertIn('class="path" title="__SCOPE_ROOTS__"', tpl)
-        self.assertIn('class="brand"', tpl)
-        self.assertIn('class="logo"', tpl)
-        self.assertIn("thead th.c-time{ text-align:var(--align-num); }", tpl)          # 表头居中
-        self.assertIn("td.c-type{ color: var(--color-text-secondary); font-size: var(--text-xs); text-align:var(--align-num); }", tpl)
-        self.assertIn('id="acctBtn"', tpl)
-        self.assertIn('id="acctMenu"', tpl)
-        self.assertIn('id="acctAction"', tpl)
-        self.assertIn('data-icon="close"', tpl)
-        self.assertNotIn('id="winZoom"', tpl)
-        self.assertNotIn('peek-zoom', tpl)
-        self.assertNotIn('function syncZoom()', tpl)
-        # 顶栏确认改 #acctMenu 内两步（logout / close preview / end share），
-        # 旧 closeOv/logoutOv 弹层已删除。
-        self.assertNotIn('id="closeOv"', tpl)
-        self.assertNotIn('id="logoutOv"', tpl)
-        self.assertIn('id="acctConfirm"', tpl)
-        self.assertIn('id="acctCancel"', tpl)
-        self.assertIn('acctAsk(SERVICE?"logout":"close",$("acctBtn"))', tpl)
-        self.assertIn("function acctRun(", tpl)
-        # 服务模式由品牌菜单承接退出登录；顶栏不再有 logout/X 按钮，只留隐藏表单带 CSRF
-        self.assertIn('id="logoutForm"', tpl)
-        self.assertNotIn('id="logout"', tpl)
-        # 全视口平铺壳，不再有窗口边框/阴影/缩放
-        self.assertIn('.app{ display:block; padding:0; background: var(--color-canvas); }', tpl)
-        self.assertIn('width:100%; height:100vh; height:100dvh;', tpl)
-        self.assertIn('.tb .brand{', tpl)
-        # 主壳顶栏整行文字用同一 compensation 上移 1.5px；图标/行高不动
-        self.assertIn("--topbar-text-shift: -1.5px;", tpl)
-        self.assertIn(".tb .brand b,\n.tb .brand .caret,\n.tb .path,\n.tb .ttl{"
-                      " position:relative; top:var(--topbar-text-shift); }", tpl)
-        self.assertIn('id="pvResizer"', tpl)
-        # 复选框仍手绘、无字体字形
-        self.assertNotIn('content:"✓"', tpl)
-        self.assertIn("center/var(--cbx-dash-w) var(--cbx-dash-h) no-repeat", tpl)  # 半选横条背景居中
-        self.assertIn("mask:url(\"data:image/svg+xml", tpl)  # 勾用 SVG mask
-        self.assertIn("center/var(--cbx-mark) var(--cbx-mark) no-repeat", tpl)
-        self.assertNotIn("tr.cur-row .cbx:checked", tpl)  # 当前行不再用透明 tint 勾
-
-    def test_icon_set_inline_svg(self):
-        """内联 SVG 图标（UI + 文件类型），无字体字形。"""
-        tpl = ds._INDEX_TEMPLATE
-        # ICONS 是 JS 对象字面量，重复 key 会静默覆盖（曾让三横顶掉面板 icon）
-        blk = tpl[tpl.index("var ICONS={") + len("var ICONS={"):]
-        blk = blk[:blk.index("};")]
-        keys = re.findall(r'^\s*"?([a-z-]+)"?\s*:', blk, re.M)
-        self.assertEqual(len(keys), len(set(keys)), "ICONS 存在重复 key：%s" % keys)
-        self.assertEqual(len(keys), 33, "ICONS 应为 33 个")
-        for name in ("refresh", "theme", "edit", "eye", "eye-off", "panel", "panel-bottom",
-                     "up-level", "arrow-up", "arrow-down",
-                     "list", "grid", "expand", "enter", "chevron-left", "chevron-right", "close",
-                     "external", "download", "copy", "folder", "img", "txt", "html", "video", "audio",
-                     "disk", "other", "wastebasket", "link", "hosting", "edited", "plugins"):
-            key = '"%s":' % name if "-" in name else name + ":"
-            self.assertIn(key, tpl)
-        self.assertIn("function svgIcon(", tpl)
-        self.assertIn('stroke-width="1.7"', tpl)
-        self.assertIn("function paintIcons(", tpl)
-        self.assertIn("data-icon=", tpl)
-        # copy = 当前双页 + 前页 T，避免与“复制文件”混淆
-        self.assertIn('M11 13h5M13.5 13v4', tpl)
-        # SYSTEM 行不再接 16px 图标，只留与 DIR 叶子一致的 3px 暗点
-        self.assertNotIn("SYS_ICON", tpl)
-        self.assertNotIn('el("span","sico")', tpl)
-        self.assertNotIn(".sd .frow .sico{", tpl)
-        self.assertIn('row.classList.add("sys")', tpl)
-        self.assertIn(".sd .frow.sys .dot{ display:none; }", tpl)
-        # refresh 的视觉 bbox 中心回到 (12,12)——圆弧与箭头整体下移 1 单位
-        self.assertIn('M20 12a8 8 0 1 1-2.34-5.66', tpl)
-        self.assertIn('M20 5v5h-5', tpl)
-        # theme 改为线稿对比圆（唯一实心图标取消）；顶栏图标去框、间距 4px
-        self.assertIn('M12 4v16', tpl)
-        self.assertNotIn('fill="currentColor"', tpl)
-        self.assertIn(".tb .icon + .icon{ margin-left: calc(var(--space-1) - var(--space-3)); }", tpl)
-        self.assertIn("border: var(--border-w) solid transparent;\n  background: transparent;", tpl)
-        # 原生 button 默认 padding 1px 6px 会把 16px 图标推右 3px，图标按钮必须清零
-        self.assertIn("width:var(--icon-btn); height:var(--icon-btn); display:grid; place-items:center;\n  padding:0;", tpl)
-        self.assertIn(".x{ display:grid; place-items:center; padding:0; }", tpl)
-        for glyph in (">↻<", ">◐<", ">☰<", ">≡<", ">▦<", ">⤢<", ">‹<", ">›<", ">↗<"):
-            self.assertNotIn(glyph, tpl)
-        self.assertIn('svgIcon("up-level",16)', tpl)   # 返回上一层 ↰
-        # 分页箭头改为文本 < >；chevron-left 仍用于预览头（16）与 DIR 树（12）
-        self.assertIn('el("button","pg prev","<")', tpl)
-        self.assertIn('svgIcon("enter",14)', tpl)
-
-    def test_design_tokens_cover_controls(self):
-        """组件/尺寸 token 已定义并被使用；断点占位已替换；C 对齐走 token。"""
-        tpl = ds._INDEX_TEMPLATE
-        for tok in ("--win-w: 1440px", "--win-h: 88vh",
-                    "--cbx-size: 14px", "--cbx-hit: 32px", "--cbx-mark: 10px",
-                    "--cbx-dash-w: 8px", "--cbx-dash-h: 1.5px", "--hit: 32px",
-                    "--align-num: center", "--col-type: 60px", "--pv-ctl: 30px",
-                    "--pv-w: clamp(420px, 48vw, 920px)", "--pv-resizer-w: 6px",
-                    "--control-sm: 22px", "--icon-btn: 24px", "--focus-ring: 2px",
-                    "--z-toast: 1001"):
-            self.assertIn(tok, tpl)
-        self.assertIn("width:min(var(--win-w), 100%)", tpl)
-        self.assertIn("height:var(--win-h);", tpl)
-        self.assertIn("text-align:var(--align-num)", tpl)
-        self.assertIn(".modal .mhd-mark{ width:6px; height:6px;", tpl)
-        self.assertIn(".modal .mx{", tpl)
-        self.assertIn("center/var(--cbx-mark) var(--cbx-mark)", tpl)
-        self.assertIn("center/var(--cbx-dash-w) var(--cbx-dash-h)", tpl)
-        self.assertIn("@media (max-width:820px)", tpl)
-        self.assertNotIn("__BP_", tpl)
-
-    def test_empty_state_and_pager_hidden_rule(self):
-        """/无匹配时的空态 + 清除入口，且**不显示分页条**。"""
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn("no matching files", tpl)
-        self.assertIn("nothing to show here", tpl)
-        self.assertIn('b.id="efClear"', tpl)
-        self.assertIn('el("button","b q","clear")', tpl)   # 复用 dock clear 的 token 按钮
-        # `N items · < 1/2 >` + 右侧循环按钮；点 1/2 进命令栏 page 模式
-        self.assertIn('el("span","info",(total||0)+" items")', tpl)
-        self.assertIn('el("button","pages",state.page+"/"+pages)', tpl)
-        self.assertIn('el("button","sz",state.pageSize+"/page")', tpl)
-        self.assertIn("PAGE_SIZES=[100,300,500,1000]", tpl)
-        self.assertIn("startPageCmd(", tpl)
-        self.assertNotIn('el("span","numset")', tpl)
-        self.assertNotIn('if(!total){p.style.display="none";return;}', tpl)
-
-    def test_ls_expands_lazily_and_stays_within_roots(self):
-        """按需展开只认**服务端发布的目录 id**；软链外逃不发布；未发布 id 一律 404；
-        新登记的文件写回状态文件（重启/调试时从同一份 `files` 恢复白名单）。"""
-        root = os.path.join(self._tmp.name, "root")
-        os.makedirs(os.path.join(root, "子", "更深"))
-        self._write(os.path.join("root", "顶层.txt"), b"x")
-        self._write(os.path.join("root", "子", "中层.txt"), b"x")
-        if os.name == "posix":
-            os.symlink("/etc", os.path.join(root, "逃逸"))
-        res = ds.serve_preview_files([root], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        page = self._urlopen(res["url"]).read().decode()
-        dirs = json.loads(re.search(r"window\.DS_DIRS=(\[[^\n]*\]);", page).group(1))
-        names = [x["name"] for x in dirs]
-        self.assertIn("子", names)                       # 目录是一等条目
-        self.assertNotIn("逃逸", names)                   # 软链指向根外：不发布 → 不可导航
-        self.assertNotIn("中层.txt", page)                # 懒展开：进入前不载入子目录文件
-        sub = next(x for x in dirs if x["name"] == "子")
-        payload = json.loads(self._urlopen(base + "/ls/" + sub["id"]).read().decode())
-        self.assertEqual([f["n"] for f in payload["files"]], ["中层.txt"])
-        self.assertEqual([x["name"] for x in payload["dirs"]], ["更深"])
-        key = payload["files"][0]["k"]
-        from urllib.parse import quote
-        self.assertEqual(self._urlopen(base + "/f/" + quote(key, safe="-._~")).read(), b"x")  # 已进白名单
-        state_files = (ds._read_state() or {}).get("files") or []
-        self.assertIn(os.path.join(root, "子", "中层.txt"), state_files)    # 落盘（跨进程可见）
-        with self.assertRaises(urllib.error.HTTPError) as cm:
-            self._urlopen(base + "/ls/d999")              # 未发布的目录 id
-        self.assertEqual(cm.exception.code, 404)
-
-    def test_media_types_mime_and_range(self):
-        """宽集媒体登记 MIME 与分桶；`/f/` 出正确类型且支持 Range——这是**客户端解码**
-        的前提（peek 不转码）；模板里不得出现 autoplay。"""
-        cases = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".ogv": "video/ogg",
-                 ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
-                 ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".flac": "audio/flac",
-                 ".opus": "audio/ogg", ".ogg": "audio/ogg"}
-        for ext, mime in cases.items():
-            self.assertEqual(ds._CONTENT_TYPES.get(ext), mime, ext)
-        for ext in (".mp4", ".webm", ".mkv", ".mov"):
-            self.assertEqual(ds._index_type(ext), "video", ext)
-        for ext in (".mp3", ".flac", ".opus", ".wav"):
-            self.assertEqual(ds._index_type(ext), "audio", ext)
-        d = os.path.join(self._tmp.name, "media")
-        os.makedirs(d)
-        self._write(os.path.join("media", "v.mp4"), b"\x00" * 500)
-        self._write(os.path.join("media", "a.wav"), _wav_bytes())
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        page = self._urlopen(res["url"]).read().decode()
-        rows = json.loads(re.search(r"window\.DS_FILES=(\[[^\n]*\]);", page).group(1))
-        self.assertEqual({x["n"]: x["t"] for x in rows}, {"a.wav": "audio", "v.mp4": "video"})
-        base = "http://127.0.0.1:%s/%s" % (self._port(res["url"]), res["token"])
-        vid = next(x for x in rows if x["t"] == "video")
-        req = urllib.request.Request(base + "/f/" + vid["k"], headers={"Range": "bytes=0-99"})
-        with urllib.request.urlopen(req, timeout=5) as f:
-            self.assertEqual(f.status, 206)                       # 拖动进度条的底层
-            self.assertEqual(f.headers.get("Content-Type"), "video/mp4")
-            self.assertTrue(f.headers.get("Content-Range").startswith("bytes 0-99/"))
-        tpl = ds._INDEX_TEMPLATE
-        self.assertIn("createElement(x.t)", tpl)                  # 按桶建 <video>/<audio>
-        self.assertIn('m.preload="metadata"', tpl)                # 只取元数据，不整片下载
-        self.assertNotIn("m.autoplay", tpl)                      #  明确不自动播放（注释提及不算）
-        self.assertNotIn('autoplay="', tpl)
-        self.assertIn("播放器", tpl)                               # 解码失败时的可操作提示
-
-def _chrome_exe():
-    """headless chrome 可执行文件；缺依赖时相关用例 skip 而非 fail。"""
-    hits = sorted(glob.glob(
-        "/tmp/browsers/chrome-headless-shell/*/chrome-headless-shell-linux-*/chrome-headless-shell"))
-    return hits[-1] if hits else None
-
-
-# hover 能力仿真：headless 默认报 `(hover:none)`，于是
-# `@media (hover:none)` 的触屏兜底会把"悬停显形"整条路径盖住——首版断言其实
-# 测的是"触屏常显"，是**假绿**。这两条 Blink 设置让 headless 如实报 `(hover:hover)`，
-# 从而能真正验证"默认隐形 → 悬停显形"；触屏兜底则由不注入该参数的 mobile 场景覆盖。
-_HOVER_CAPABLE = {"PEEK_CHROME_ARGS": "--blink-settings=primaryHoverType=2,availableHoverTypes=2"}
-
-
-_PROBE_JS = r"""
-const puppeteer = require(CORE);
-(async () => {
-  const b = await puppeteer.launch({ executablePath: EXE,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'].concat(
-      (process.env.PEEK_CHROME_ARGS || '').split(' ').filter(Boolean)) });
-  const p = await b.newPage();
-  const errs = [];
-  p.on('pageerror', e => errs.push('pageerror: ' + e.message));
-  p.on('console', m => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
-  const URL = URLV, SCEN = SCENV, report = {};
-  const fs = require('fs');
-  const path = require('path');
-  const SRCDIR = process.env.PEEK_PROBE_DIR || '';
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  const rows = () => p.$$eval('#content tbody tr', a => a.length);
-  const cards = () => p.$$eval('#content .card', a => a.length);
-  /* 视图切换是单按钮翻转——只在当前视图不等于目标时才点，避免把列表翻成网格。*/
-  const setView = async v => { await p.evaluate(v => {
-    const b = document.getElementById('viewToggle');
-    if (b && b.getAttribute('data-view') !== v) b.click();
-  }, v); await wait(200); };
-  const txt = (sel) => p.$eval(sel, e => e.textContent);
-  const rect = (sel) => p.$eval(sel, e => { const r = e.getBoundingClientRect();
-    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; });
-
-  const MOB = (SCEN === 'mobile');   // 手机场景用真机视口 + 触屏仿真
-  await p.setViewport(MOB ? { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }
-                          : { width: 1440, height: 900 });
-  await p.goto(URL, { waitUntil: 'networkidle0' });
-  await wait(300);
-
-  if (SCEN === 'icons') {
-    /* 量每个类型桶字形的**内容包围盒**（所有子元素并集）。
-       注意 getBBox() 直接调在 <svg> 根上只返回**最后一个**子元素的范围（实测踩过），
-       必须逐个 querySelectorAll 再求并集。*/
-    report.icons = await p.$$eval('#content tbody td.c-icon', tds => tds.map(td => {
-      const svg = td.querySelector('svg');
-      if (!svg) return null;
-      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-      svg.querySelectorAll('path,rect,circle,line,polyline,polygon').forEach(e => {
-        const b = e.getBBox();
-        x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
-        x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
-      });
-      const span = td.querySelector('span') || { className: '' };
-      const m = String(span.className).match(/t-(\w+)/);
-      const k = m ? m[1] : (String(span.className).indexOf('ficon') >= 0 ? 'folder' : '?');
-      return { k: k, w: +(x1 - x0).toFixed(2), h: +(y1 - y0).toFixed(2),
-               box: +svg.getBoundingClientRect().width.toFixed(1) };
-    }).filter(Boolean));
-  }
-
-  if (SCEN === 'refresh') {
-    /* 页面「刷新」必须是**重新扫描磁盘**，而不是 location.reload()。
-       这里真写一个文件、真点按钮，断言新文件出现在列表里、且原有行一条不丢。*/
-    const names = () => p.$$eval('#content tbody tr td.name a', a => a.map(x => x.textContent));
-    report.before = await names();
-    fs.writeFileSync(path.join(SRCDIR, 'later-added.txt'), 'x');
-    await p.click('#refresh');
-    await wait(900);
-    report.after = await names();
-    report.hrefStable = (await p.evaluate(() => location.href)) === URL;
-    report.toast = await txt('#toast');
-
-    /* 反向：删掉一个已有文件，再刷新应当消失（客户端按服务端返回值收敛索引）*/
-    fs.unlinkSync(path.join(SRCDIR, 'later-added.txt'));
-    await p.click('#refresh');
-    await wait(900);
-    report.afterDelete = await names();
-  }
-
-  if (SCEN === 'account') {
-    /* 品牌菜单替代右上角 X；serve 下动作是 close preview。
-       顶栏确认改菜单内两步（#acctConfirm/#acctCancel），TTL 关闭服务走同一入口。*/
-    const acctState = () => p.evaluate(() => ({
-      menuOpen: !document.getElementById('acctMenu').hidden,
-      confirmHidden: document.getElementById('acctConfirm').hidden,
-      cancelHidden: document.getElementById('acctCancel').hidden,
-      actionHidden: document.getElementById('acctAction').hidden,
-      confirmText: document.getElementById('acctConfirm').textContent,
-      actionText: document.getElementById('acctAction').textContent,
-      focus: document.activeElement && document.activeElement.id,
-    }));
-    report.menuBefore = await p.$eval('#acctMenu', e => e.hidden);
-    report.brandTitle = await p.$eval('#acctBtn', e => e.title);
-    await p.click('#acctBtn');
-    await wait(120);
-    report.menuOpen = await p.$eval('#acctMenu', e => !e.hidden);
-    report.expanded = await p.$eval('#acctBtn', e => e.getAttribute('aria-expanded'));
-    report.label = await p.$eval('#acctAction', e => e.textContent);
-    report.focus = await p.evaluate(() => document.activeElement && document.activeElement.id);
-    await p.keyboard.press('Escape');
-    await wait(120);
-    report.menuClosed = await p.$eval('#acctMenu', e => e.hidden);
-    report.expandedClosed = await p.$eval('#acctBtn', e => e.getAttribute('aria-expanded'));
-    report.focusBack = await p.evaluate(() => document.activeElement && document.activeElement.id);
-    /* TTL 关闭服务不再弹 closeOv，改为账户菜单两步；默认焦点 cancel。*/
-    await p.click('#ttl');
-    await wait(150);
-    report.ttlAsk = await acctState();
-    await p.click('#acctCancel');
-    await wait(120);
-    report.ttlReset = await acctState();
-    /* 动作项 → confirm/cancel 两步；点 cancel 复位到动作项。*/
-    await p.click('#acctAction');
-    await wait(150);
-    report.acctArm = await acctState();
-    await p.click('#acctCancel');
-    await wait(120);
-    report.acctReset = await acctState();
-    await p.keyboard.press('Escape');
-    await wait(100);
-  }
-
-  if (SCEN === 'render') {
-    report.href0 = await p.evaluate(() => location.href);
-    report.initial = { rows: await rows(), count: await txt('#count'),
-                       pagerShown: await p.$eval('#pager', e => e.style.display !== 'none') };
-    // paths 按钮随选择出现（marks 退役后的交接入口）
-    report.paths = await p.evaluate(() => {
-      const b = document.getElementById('pathsBtn');
-      const start = b ? b.hidden : null;
-      const cb = document.querySelector('#content tbody [data-pick]');
-      if (cb) cb.click();
-      return { exists: !!b, hiddenAtStart: start, visibleAfterPick: b ? !b.hidden : false };
-    });
-    report.sidebarCounts = await p.$$eval('#fType .frow', a => a.map(x => x.querySelector('.n').textContent));
-    report.sidebarLabels = await p.$$eval('#fType .frow .lb2 bdi', a => a.map(x => x.textContent));
-    // 自绘复选框（原生控件在深色主题下不可控，实机量算 appearance:auto/16px/radius:0）
-    report.cbx = await p.evaluate(() => { const e = document.querySelector('#content .cbx');
-      const s = getComputedStyle(e); return { appearance: s.appearance, w: s.width, radius: s.borderRadius }; });
-    // 列表勾选框必须与类型图标同一条垂直中心线——旧版 `.cbx` 按 baseline 对齐，
-    // 表格基线下方还有字体下沿空间，实测中心线高出 2.83px（用户真机报“勾选框偏高”）。
-    report.pickGeom = await p.evaluate(() => {
-      const iconTd = document.querySelector('#content tbody td.c-icon');
-      const row = iconTd.closest('tr');
-      const cb = row.querySelector('td:first-child .cbx');
-      const icon = iconTd.querySelector('svg');
-      const cy = e => { const r = e.getBoundingClientRect(); return r.y + r.height / 2; };
-      const cx = e => { const r = e.getBoundingClientRect(); return r.x + r.width / 2; };
-      const pa = document.querySelector('#pickAll');
-      return { cb: +cy(cb).toFixed(2), icon: +cy(icon).toFixed(2),
-               diff: +(cy(cb) - cy(icon)).toFixed(2),
-               pickAll: +cx(pa).toFixed(2), rowX: +cx(cb).toFixed(2),
-               xdiff: +(cx(pa) - cx(cb)).toFixed(2) };
-    });
-    // 顶栏 refresh/theme 去框扁平、间距收到 4px（字形边缘 12px）；主题为线稿对比圆
-    report.topbarIcons = await p.evaluate(() => {
-      const btn = id => document.getElementById(id).getBoundingClientRect();
-      const svg = id => document.querySelector('#' + id + ' svg').getBoundingClientRect();
-      // refresh 与 theme 之间多了 filterBtn，按相邻对量间距（每对都应是 4/12px）
-      const ids = ['refresh', 'theme', 'filterBtn'];
-      const boxes = ids.map(btn), svgs = ids.map(svg);
-      const gaps = boxes.slice(1).map((b, i) => +(b.x - (boxes[i].x + boxes[i].width)).toFixed(2));
-      const glyphGaps = svgs.slice(1).map((b, i) => +(b.x - (svgs[i].x + svgs[i].width)).toFixed(2));
-      const cs = getComputedStyle(document.getElementById('theme'));
-      return { gaps, glyphGaps,
-               border: cs.borderTopColor, background: cs.backgroundColor,
-               themePath: document.querySelector('#theme svg path').getAttribute('d') };
-    });
-    /* 顶栏整行文字视觉居中。`.tb` 用 align-items:center 对齐的是字体行盒，
-       等宽字形的墨迹中心在不同字体下偏移不同（用户真机量算约 1.5px）；因此不做
-       绝对像素断言，而是在同浏览器里把补偿 token 置 0 再恢复，验证整行文字都由
-       同一条规则上移 1.5px（旧 CSS 没有这条规则 → 差值 0，应 FAIL）。*/
-    report.topbarText = await (async () => {
-      const targets = { brand: '#acctBtn b', path: '.tb .path', ttl: '#ttl' };
-      const measure = async sel => {
-        const box = await p.$eval(sel, e => {
-          const r = e.getBoundingClientRect();
-          return { on: r.width > 0 && r.height > 0,
-                   x: Math.round(r.x), y: Math.round(r.y),
-                   width: Math.ceil(r.width), height: Math.ceil(r.height) };
-        }).catch(() => null);
-        if (!box || !box.on) return null;
-        const pad = 4;
-        const clip = { x: Math.max(0, box.x - pad), y: Math.max(0, box.y - pad),
-                       width: box.width + pad * 2, height: box.height + pad * 2 };
-        const b64 = await p.screenshot({ clip, encoding: 'base64' });
-        return await p.evaluate(async (b64, clip) => {
-          const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
-          const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
-          const x = c.getContext('2d'); x.drawImage(img, 0, 0);
-          const d = x.getImageData(0, 0, img.width, img.height).data;
-          const bg = [d[0], d[1], d[2]];
-          let top = null, bottom = null;
-          for (let yy = 0; yy < img.height; yy++) {
-            for (let xx = 0; xx < img.width; xx++) {
-              const i = (yy * img.width + xx) * 4;
-              const dist = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1])
-                         + Math.abs(d[i + 2] - bg[2]);
-              if (dist > 60) { if (top === null) top = yy; bottom = yy; }
-            }
-          }
-          return top === null ? null : clip.y + (top + bottom + 1) / 2;
-        }, b64, clip);
-      };
-      const shifted = {}, zero = {};
-      for (const [key, sel] of Object.entries(targets)) shifted[key] = await measure(sel);
-      await p.evaluate(() => document.documentElement.style.setProperty('--topbar-text-shift', '0px'));
-      await wait(50);
-      for (const [key, sel] of Object.entries(targets)) zero[key] = await measure(sel);
-      await p.evaluate(() => document.documentElement.style.removeProperty('--topbar-text-shift'));
-      const out = {};
-      for (const key of Object.keys(targets)) {
-        out[key] = (shifted[key] === null || zero[key] === null)
-          ? null : +(shifted[key] - zero[key]).toFixed(2);
-      }
-      return out;
-    })();
-    // 前导图标列 + 名称左对齐（文件夹名与文件名同一起点）
-    report.iconCells = await p.$$eval('#content tbody td.c-icon svg', a => a.length);
-    report.nameAligned = await p.evaluate(() => new Set(
-      Array.from(document.querySelectorAll('#content tbody .name a'))
-        .map(a => Math.round(a.getBoundingClientRect().left))).size);
-    report.clearDefault = await p.$eval('#clearFilters', e => e.hidden);
-    await p.evaluate(() => document.querySelector('#fType [data-v="img"]').click());
-    await wait(150);
-    report.clearAfterType = await p.$eval('#clearFilters', e => e.hidden);
-    report.byType = { rows: await rows(), chips: await p.$$eval('#chips .chip', a => a.map(x => x.textContent)),
-                      count: await txt('#count') };
-    await p.type('#q', 'png'); await wait(300);
-    report.bySearch = { rows: await rows(),
-      sidebarLabels: await p.$$eval('#fType .frow .lb2 bdi', a => a.map(x => x.textContent)),
-      sidebarCounts: await p.$$eval('#fType .frow', a => a.map(x => x.querySelector('.n').textContent)) };
-    report.clearAfterSearch = await p.$eval('#clearFilters', e => e.hidden);
-    await p.evaluate(() => document.getElementById('clearFilters').click());
-    await wait(150);
-    report.afterClear = { rows: await rows(),
-                          chips: await p.$$eval('#chips .chip', a => a.map(x => x.textContent)) };
-    await p.evaluate(() => document.querySelector('#fType [data-v=""]').click());
-    await wait(150);
-    await p.evaluate(() => document.querySelector('th[data-k="size"]').click());
-    await wait(150);
-    report.bySize = { first: await p.$eval('#content tbody tr:first-child .name a', e => e.textContent),
-                      dir: await p.$eval('th[data-k="size"]', e => e.getAttribute('data-dir')) };
-    await setView('grid');
-    report.grid = { cards: await cards() };
-    await p.type('#q', 'zzz-不存在'); await wait(300);
-    report.empty = { hasEmpty: await p.$eval('#content', e => !!e.querySelector('.empty')),
-                     pagerShown: await p.$eval('#pager', e => e.style.display !== 'none'),
-                     /* 空态下 .body 的宽度——≥1101px 它是列向 flex 项，width:auto
-                        会 shrink-to-fit，整行缩窄居中（实测 1535 视口下只剩 713px）。*/
-                     bodyW: await p.evaluate(() => Math.round(
-                       document.querySelector('.bd').getBoundingClientRect().width)),
-                     vw: await p.evaluate(() => innerWidth) };
-    await p.evaluate(() => document.getElementById('efClear').click());
-    await wait(150);
-    report.afterEmptyClear = { rows: await rows(), cards: await cards() };
-    // 所有客户端操作都不得触发导航
-    report.hrefStable = (await p.evaluate(() => location.href)) === report.href0;
-    // 过滤后打开灯箱，导航集合应是**过滤结果**（2 张图）
-    await setView('list');
-    await p.evaluate(() => document.querySelector('#fType [data-v="img"]').click()); await wait(200);
-    await p.evaluate(() => document.querySelector('#content tbody .name a').click()); await wait(350);
-    report.lbFilteredIdx = await txt('#lbIdx');
-    await p.keyboard.press('Escape'); await wait(150);
-  }
-
-  if (SCEN === 'zip') {
-    /* 真勾选 → 真点「批量下载」→ 真发 POST /zip → 浏览器把归档落盘。
-       条目名/压缩方式/白名单由服务端契约用例把关，这里验客户端接线与浏览器落盘
-       （刻意走隐藏表单导航：fetch→blob() 会把整个归档读进内存）。*/
-    const DL = process.env.PEEK_PROBE_DL || '';
-    let cdp = null;
-    try { cdp = await p.createCDPSession(); }
-    catch (e) { try { cdp = await p.target().createCDPSession(); } catch (e2) { cdp = null; } }
-    if (cdp) {
-      try {
-        await cdp.send('Browser.setDownloadBehavior',
-                       { behavior: 'allow', downloadPath: DL, eventsEnabled: true });
-      } catch (e) {
-        try { await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: DL }); }
-        catch (e2) { report.cdpError = String(e2).slice(0, 160); }
-      }
-    }
-    await setView('list'); await wait(50);
-    await p.evaluate(() => { const c = document.querySelectorAll('#content tbody [data-pick]'); c[0].click(); c[1].click(); });
-    await wait(200);
-    report.sel = { bar: await p.$eval('#actionbar', e => getComputedStyle(e).display !== 'none'), n: await txt('#selN') };
-    const reqP = p.waitForRequest(r => r.url().includes('/zip') && r.method() === 'POST', { timeout: 8000 });
-    await p.click('#zipDl');
-    const req = await reqP;
-    report.zip = { keys: ((req.postData() || '').match(/(?:^|&)k=/g) || []).length,
-                   url: req.url(),
-                   action: await p.$eval('#zipForm', e => e.getAttribute('action')),
-                   toast: await txt('#toast') };
-    const nfs = require('fs'), npath = require('path');
-    let saved = null;
-    for (let i = 0; i < 60 && !saved; i++) {
-      await wait(200);
-      let names = [];
-      try { names = nfs.readdirSync(DL); } catch (e) { names = []; }
-      const zips = names.filter(n => n.endsWith('.zip')).map(n => npath.join(DL, n));
-      if (zips.length) saved = zips[zips.length - 1];
-    }
-    if (saved) {
-      const buf = nfs.readFileSync(saved);
-      report.zipFile = { name: npath.basename(saved), size: buf.length,
-                         isPK: buf[0] === 0x50 && buf[1] === 0x4b };
-    }
-  }
-
-  if (SCEN === 'layout') {
-    report.columns = { sidebar: (await rect('#sidebar')).y, panel: (await rect('#panelbox')).y };
-    report.before = { appbar: await rect('.appbar'), content: await rect('#content') };
-    await p.evaluate(() => { document.querySelector('#content tbody [data-pick]').click(); });
-    await wait(350);
-    report.after = { appbar: await rect('.appbar'), content: await rect('#content'),
-                     barPosition: await p.$eval('#actionbar', e => getComputedStyle(e).position),
-                     barShown: await p.$eval('#actionbar', e => e.classList.contains('show')) };
-    await p.evaluate(() => { document.querySelector('#content tbody .name a').click(); });
-    await wait(350);
-    report.lightbox = { open: await p.$eval('.mn', e => e.classList.contains('pv-mode')),
-                        meta: await p.$eval('#lbMeta', e => e.textContent),
-                        dl: await p.$eval('#lbDl', e => e.getAttribute('href')) };
-    await p.keyboard.press('Escape'); await wait(250);
-    report.lightboxClosed = !(await p.$eval('.mn', e => e.classList.contains('pv-mode')));
-    // 把视口压矮以强制可滚，滚下去后顶栏仍钉在视口顶部。
-    // 滚动发生在卡片内的 #content（文档与 .body 都不滚）——见。
-    await p.setViewport({ width: 1440, height: 400 }); await wait(250);
-    await p.evaluate(() => { const c = document.getElementById('content'); c.scrollTop = c.scrollHeight; }); await wait(250);
-    report.docScrollable = await p.evaluate(() => document.scrollingElement.scrollHeight > window.innerHeight + 1);
-    report.contentScrollTop = await p.evaluate(() => Math.round(document.getElementById('content').scrollTop));
-    report.stickyTop = await p.evaluate(() => Math.round(document.querySelector('.appbar').getBoundingClientRect().top));
-    await p.setViewport({ width: 1440, height: 900 }); await wait(150);
-    report.widths = {};
-    for (const w of [1440, 1024, 768, 390]) {
-      await p.setViewport({ width: w, height: 900 }); await wait(250);
-      report.widths[String(w)] = await p.evaluate(() => ({
-        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        sidebarVisible: getComputedStyle(document.getElementById('sidebar')).display !== 'none',
-        filterBtnVisible: getComputedStyle(document.getElementById('filterBtn')).display !== 'none',
-      }));
-    }
-    await p.setViewport({ width: 768, height: 900 }); await wait(200);
-    await p.evaluate(() => document.getElementById('filterBtn').click()); await wait(300);
-    report.sheet = await p.$eval('#sidebar', e => e.classList.contains('sheet'));
-    const p2 = await b.newPage();
-    await p2.setJavaScriptEnabled(false);
-    await p2.goto(URL, { waitUntil: 'load' });
-    report.nojs = { items: await p2.$$eval('.ns li', a => a.length) };
-  }
-
-  if (SCEN === 'shell') {
-    /* / 卡片式外壳——右卡片（含卡片头与分页条）**整体不动**，
-       只有卡片内的列表滚动；列名吸顶；左栏固定并可按高度自适应压缩。
-       真量：文档不滚、列表滚；滚到底卡片/卡片头/分页条/左栏/表头矩形全不变；
-       滚轮落在左栏/卡片头/分页条/顶栏上都滚列表；操作条不得遮挡分页条。*/
-    const top = (sel) => p.evaluate(s => { const e = document.querySelector(s);
-      return e ? Math.round(e.getBoundingClientRect().top) : null; }, sel);
-    const contentTop = () => p.evaluate(() => Math.round(document.getElementById('content').scrollTop));
-    const wheelAt = async (x, y) => {
-      await p.evaluate(() => { document.getElementById('content').scrollTop = 0;
-        document.scrollingElement.scrollTop = 0; });
-      await wait(150);
-      await p.mouse.move(x, y); await p.mouse.wheel({ deltaY: 400 }); await wait(300);
-      return contentTop();
-    };
-    // + 滚动条"默认隐形 → 悬停显形"必须在**任何 post-load setViewport 之前**量——
-    // 实测 Puppeteer 在 goto 之后再调 setViewport 会把 hover 能力重置回 none，那之后就只剩触屏兜底。
-    report.scrollbarWidth = await p.evaluate(() => getComputedStyle(document.getElementById('content')).scrollbarWidth);
-    report.hoverCapable = await p.evaluate(() => matchMedia('(hover:hover)').matches);
-    report.scrollbarIdle = await p.evaluate(() => getComputedStyle(document.getElementById('content')).scrollbarColor);
-    await p.hover('#content'); await wait(250);
-    report.scrollbarHover = await p.evaluate(() => getComputedStyle(document.getElementById('content')).scrollbarColor);
-    await p.mouse.move(2, 2); await wait(150);
-    await p.setViewport({ width: 1440, height: 420 }); await wait(300);
-    report.docScrollable = await p.evaluate(() => document.scrollingElement.scrollHeight > window.innerHeight + 1);
-    report.contentScrollable = await p.evaluate(() => { const c = document.getElementById('content');
-      return c.scrollHeight > c.clientHeight + 1; });
-    report.sidebarOverflowTall = await p.evaluate(() => { const s = document.getElementById('sidebar');
-      return s.scrollHeight > s.clientHeight + 1; });
-    report.atTop = { card: await top('#panelbox'), head: await top('.phead'), pager: await top('.pager'),
-                     sidebar: await top('#sidebar'), th: await top('#content thead th') };
-    await p.evaluate(() => { const c = document.getElementById('content'); c.scrollTop = c.scrollHeight; }); await wait(250);
-    report.atBottom = { card: await top('#panelbox'), head: await top('.phead'), pager: await top('.pager'),
-                        sidebar: await top('#sidebar'), th: await top('#content thead th'),
-                        firstRow: await top('#content tbody tr') };
-    report.sidebarClipped = await p.evaluate(() => Math.round(document.getElementById('sidebar').getBoundingClientRect().bottom) > window.innerHeight + 1);
-    report.wheelSidebar = await wheelAt(120, 200);      // 落点：筛选栏
-    report.wheelCardHead = await wheelAt(700, 120);     // 落点：卡片头
-    report.wheelPager = await wheelAt(700, 400);        // 落点：分页条
-    report.wheelAppbar = await wheelAt(300, 22);        // 落点：顶栏
-    // 操作条不得二维遮挡分页条（分页条钉底后必须给操作条让位）
-    report.barPagerOverlap = await p.evaluate(() => new Promise(res => {
-      const g = s => { const r = document.querySelector(s).getBoundingClientRect();
-        return { t: r.top, b: r.bottom, l: r.left, r: r.right }; };
-      document.querySelector('#content tbody [data-pick]').click();
-      setTimeout(() => { const pg = g('.pager'), ab = g('#actionbar');
-        res(ab.l < pg.r && ab.r > pg.l && ab.t < pg.b && ab.b > pg.t); }, 400);
-    }));
-    await p.evaluate(() => document.getElementById('clearSel').click()); await wait(200);
-    // 矮窗口兜底：左栏自身可滚，但顶部仍不动、底部不被裁
-    await p.setViewport({ width: 1440, height: 300 }); await wait(300);
-    report.sidebarOverflowShort = await p.evaluate(() => { const s = document.getElementById('sidebar');
-      return s.scrollHeight > s.clientHeight + 1; });
-    const short0 = await top('#sidebar');
-    await p.evaluate(() => { const c = document.getElementById('content'); c.scrollTop = c.scrollHeight;
-      const s = document.getElementById('sidebar'); s.scrollTop = s.scrollHeight; }); await wait(250);
-    report.sidebarTopBeforeShort = short0;
-    report.sidebarTopAtBottomShort = await top('#sidebar');
-    report.sidebarClippedShort = await p.evaluate(() => Math.round(document.getElementById('sidebar').getBoundingClientRect().bottom) > window.innerHeight + 1);
-    // 关掉 JS 时外壳不得把 <noscript> 兜底清单裁死（滚动权要交回文档）
-    const pn = await b.newPage();
-    await pn.setJavaScriptEnabled(false);
-    await pn.setViewport({ width: 1440, height: 400 });
-    await pn.goto(URL, { waitUntil: 'load' });
-    report.nojsShell = await pn.evaluate(() => ({
-      display: getComputedStyle(document.body).display,
-      docScrollable: document.scrollingElement.scrollHeight > window.innerHeight + 1,
-    }));
-  }
-
-  if (SCEN === 'mobile') {
-    /* /、手机两行顶栏（TTL/清单自适应）、列表收敛、详情抽屉、触控命中区，
-       末尾再把同一页切回 1440 宽做桌面回归。*/
-    report.appbarHeight = await p.evaluate(() => Math.round(document.querySelector('.appbar').getBoundingClientRect().height));
-    report.ttlAboveSearch = await p.evaluate(() => {
-      const t=document.getElementById('ttl').getBoundingClientRect();
-      const s=document.querySelector('.search').getBoundingClientRect();
-      return t.bottom <= s.top + 1;      // 两行：TTL 在搜索框上一行
-    });
-    report.mobile = await p.evaluate(() => {
-      const cs=e=>getComputedStyle(e), de=document.documentElement;
-      const cbx=document.querySelector('#content tbody .cbx'), r=cbx.getBoundingClientRect();
-      const hits=(dx,dy)=>{const e=document.elementFromPoint(Math.round(r.left+dx),Math.round(r.top+dy));
-        return !!(e && String(e.className||e.tagName).indexOf('cbx')>=0);};
-      return {overflow:de.scrollWidth-de.clientWidth,
-        themeHidden:cs(document.getElementById('theme')).display==="none",
-        iconShown:cs(document.querySelector('#vList .i')).display!=="none",
-        labelHidden:cs(document.querySelector('#vList .t')).display==="none",
-        sizeColHidden:cs(document.querySelector('th[data-k=size]')).display==="none",
-        pagerHidden:cs(document.querySelector('.pager')).display==="none",
-        cbxHit8:hits(-8,-8), cbxHitBelow:hits(9,26)};
-    });
-    // TTL / 清单必须**自适应内容**：最宽值（不自动关闭 / 1:59:59 / 清单 999）都不得溢出
-    report.wideValues = await p.evaluate(() => {
-      const ttl=document.getElementById('ttl'), bar=document.querySelector('.appbar');
-      const ov=e=>e.scrollWidth-e.clientWidth, out={};
-      ttl.textContent='不自动关闭';
-      out.ttl=ov(ttl); out.appbar=ov(bar);
-      ttl.textContent='1:59:59'; out.ttlLong=ov(ttl);
-      out.doc=document.documentElement.scrollWidth-document.documentElement.clientWidth;
-      return out;
-    });
-    const rowBlank = () => p.evaluate(() => {
-      const tr=[...document.querySelectorAll('#content tbody tr')].find(t=>t.querySelector('.ticon'));
-      const r=tr.getBoundingClientRect();
-      document.elementFromPoint(Math.round(r.right-22), Math.round(r.top+r.height/2))
-        .dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
-    });
-    await rowBlank(); await wait(400);
-    report.sheet = await p.evaluate(() => {
-      const s=document.getElementById('xsheet');
-      return {open:s.classList.contains('open'), name:document.getElementById('xname').textContent,
-        meta:document.getElementById('xmeta').textContent, path:document.getElementById('xpath').textContent,
-        openShown:getComputedStyle(document.getElementById('xopen')).display!=="none",
-        enterShown:getComputedStyle(document.getElementById('xenter')).display!=="none",
-        scrim:document.getElementById('scrim').classList.contains('show'),
-        focus:document.activeElement && document.activeElement.id};
-    });
-    await p.keyboard.press('Escape'); await wait(300);
-    report.sheetClosedByEsc = await p.evaluate(() => !document.getElementById('xsheet').classList.contains('open'));
-    // 抽屉里的「预览」必须与点名称同语义：走灯箱、不离开画廊
-    await rowBlank(); await wait(350);
-    await p.evaluate(() => document.getElementById('xopen').click()); await wait(500);
-    report.sheetPreview = await p.evaluate(() => ({lb:document.querySelector('.mn').classList.contains('pv-mode'),
-      sheet:document.getElementById('xsheet').classList.contains('open')}));
-    await p.keyboard.press('Escape'); await wait(250);
-    await p.evaluate(() => { const a=[...document.querySelectorAll('#content tbody .name a')]
-      .find(x=>x.textContent.endsWith('.txt')); a.click(); });
-    await wait(450);
-    report.nameOpensLb = await p.evaluate(() => ({lb:document.querySelector('.mn').classList.contains('pv-mode'),
-      sheet:document.getElementById('xsheet').classList.contains('open')}));
-    // 触屏兜底：本场景**不**注入 hover 能力（headless 天然 hover:none），
-    // 灯箱文本预览的滚动条必须"常显"——否则触屏用户看不到任何滚动位置提示
-    report.touchFallback = await p.evaluate(() => {
-      const pre=document.querySelector('#pvBody pre.txt');
-      return pre?getComputedStyle(pre).scrollbarColor:null; });
-    await p.keyboard.press('Escape'); await wait(250);
-    await p.evaluate(() => document.querySelector('#content tbody .cbx').click()); await wait(300);
-    report.cbxOk = await p.evaluate(() => ({checked:document.querySelector('#content tbody .cbx').checked,
-      sheet:document.getElementById('xsheet').classList.contains('open')}));
-    // /手机操作条应为三按钮（提交/批量下载/清除；M4 的 upload 在预览态隐藏）、
-    // 长标签收起、且不横向溢出
-    report.actionbarMobile = await p.evaluate(() => {
-      const ab=document.getElementById('actionbar');
-      const lw=document.querySelector('.actionbar .onlyWide');
-      return {shown:ab.classList.contains('show'),
-              buttons:Array.from(ab.querySelectorAll('button')).filter(b=>getComputedStyle(b).display!=='none').length,
-              overflow:ab.scrollWidth-ab.clientWidth,
-              longHidden:lw?getComputedStyle(lw).display==='none':false,
-              hasZip:!!document.getElementById('zipDl')};
-    });
-    await p.evaluate(() => { const tr=document.querySelector('#content tbody tr.drow');
-      const r=tr.getBoundingClientRect();
-      document.elementFromPoint(Math.round(r.right-22), Math.round(r.top+r.height/2))
-        .dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true})); });
-    await wait(400);
-    report.folderSheet = await p.evaluate(() => ({open:document.getElementById('xsheet').classList.contains('open'),
-      enterShown:getComputedStyle(document.getElementById('xenter')).display!=="none",
-      openHidden:getComputedStyle(document.getElementById('xopen')).display==="none",
-      meta:document.getElementById('xmeta').textContent}));
-    await p.keyboard.press('Escape'); await wait(250);
-    // 桌面回归：同一页在 1440 宽下必须还是"一行顶栏 + 文字标签 + 主题按钮 + 大小列"
-    await p.setViewport({ width: 1440, height: 900 }); await wait(350);
-    report.desktop = await p.evaluate(() => {
-      const cs=e=>getComputedStyle(e);
-      return {appbarH:Math.round(document.querySelector('.appbar').getBoundingClientRect().height),
-        themeShown:cs(document.getElementById('theme')).display!=="none",
-        iconHidden:cs(document.querySelector('#vList .i')).display==="none",
-        labelShown:cs(document.querySelector('#vList .t')).display!=="none",
-        sizeColShown:cs(document.querySelector('th[data-k=size]')).display!=="none",
-        sheetDisplay:cs(document.getElementById('xsheet')).display,
-        overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
-    });
-  }
-
-  if (SCEN === 'scale') {
-    // 5000 文件规模的首屏与交互预算。单次测量会被负载抖动放大，
-    // filter/sort/page 各测 3 次取中位数；阈值与规格不变。
-    report.ready = parseInt(await p.evaluate(() => document.documentElement.getAttribute('data-ready') || '-1'), 10);
-    report.rows = await rows();
-    report.count = await txt('#count');
-    const median = a => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)];
-    const filterTimes = [];
-    for (let i = 0; i < 3; i++) {
-      await p.evaluate(() => { const a = document.querySelector('#fType [data-v=""]'); if (a) a.click(); });
-      await wait(50);
-      filterTimes.push(await p.evaluate(() => { const t = performance.now();
-        document.querySelector('#fType [data-v="txt"]').click(); return performance.now() - t; }));
-    }
-    report.filterMs = median(filterTimes);
-    const sortTimes = [];
-    for (let i = 0; i < 3; i++) {
-      sortTimes.push(await p.evaluate(() => { const t = performance.now();
-        document.querySelector('th[data-k="size"]').click(); return performance.now() - t; }));
-    }
-    report.sortMs = median(sortTimes);
-    const pageTimes = [];
-    for (let i = 0; i < 3; i++) {
-      await p.evaluate(() => { const b = document.querySelector('#pager [data-go="1"]'); if (b) b.click(); });
-      await wait(30);
-      pageTimes.push(await p.evaluate(() => { const t = performance.now();
-        const b = document.querySelector('#pager [data-go="2"]'); if (b) b.click(); return performance.now() - t; }));
-    }
-    report.pageMs = median(pageTimes);
-    report.rowsPage2 = await rows();
-  }
-
-  if (SCEN === 'folders') {
-    const st = () => p.evaluate(() => ({
-      dirRows: document.querySelectorAll('#content tbody tr.drow').length,
-      names: Array.from(document.querySelectorAll('#content tbody tr .name a')).map(a => a.textContent),
-      crumb: document.getElementById('crumb').textContent,
-    }));
-    report.initial = await st();
-    await p.evaluate(() => { const a = document.querySelector('#content tbody tr.drow a[data-enter]'); a.click(); });
-    await wait(700);
-    report.inChild = await st();
-    await p.evaluate(() => document.getElementById('crumbUp').click());
-    await wait(400);
-    report.up = await st();
-    report.dirIconCells = await p.$$eval('#content tbody tr.drow td.c-icon svg', a => a.length);
-    report.iconInNameCell = await p.$$eval('#content tbody tr .name .ficon', a => a.length);
-    await setView('grid'); await wait(100);
-    report.gridFolders = await p.$$eval('#content .card.folder', a => a.length);
-    report.badId = await p.evaluate(async () => (await fetch('/' + window.DS_TOKEN + '/ls/d999')).status);
-    report.sidebarDirs = await p.$$eval('#fDir .frow .lb2', a => a.map(x => x.textContent));
-  }
-
-  if (SCEN === 'media') {
-    await setView('grid'); await wait(150);
-    report.gridGlyphs = await p.$$eval('#content .card .thumb .ticon', a => a.length);
-    report.gridMediaPreload = await p.$$eval('#content .card video, #content .card audio', a => a.length);
-    await setView('list'); await wait(50);
-    // 音频：真解码（合成 WAV，Chrome 可解码 PCM）——readyState/duration 是硬证据
-    await p.evaluate(() => { const a = [...document.querySelectorAll('#content tbody .name a')]
-      .find(x => x.textContent.endsWith('.wav')); a.click(); });
-    await p.waitForSelector('#pvBody audio', { timeout: 5000 });
-    await wait(1300);
-    report.audio = await p.evaluate(() => { const a = document.querySelector('#pvBody audio');
-      return { controls: a.controls, preload: a.preload, autoplay: a.autoplay, paused: a.paused,
-               readyState: a.readyState, duration: +(a.duration || 0).toFixed(2) }; });
-    report.rawForMedia = await p.$eval('#lbRaw', e => getComputedStyle(e).display !== 'none');
-    await p.keyboard.press('Escape'); await wait(250);
-    // 视频：点击瞬间读元素与属性（消除竞态），随后这个**故意无效**的 mp4 应触发回退提示
-    report.video = await p.evaluate(() => {
-      const a = [...document.querySelectorAll('#content tbody .name a')].find(x => x.textContent.endsWith('.mp4'));
-      a.click();
-      const v = document.querySelector('#pvBody video');
-      return v ? { tag: v.tagName, controls: v.controls, preload: v.preload,
-                   autoplay: v.autoplay, playsinline: v.hasAttribute('playsinline') } : null; });
-    await wait(1500);
-    report.videoFallback = await p.$eval('#pvBody', e => e.textContent.indexOf('解不了') >= 0);
-  }
-
-  if (SCEN === 'html') {
-    await p.evaluate(() => { const a = [...document.querySelectorAll('#content tbody .name a')]
-      .find(x => x.textContent.endsWith('.html')); a.click(); });
-    await wait(1000);
-    report.iframe = await p.evaluate(() => {
-      const f = document.querySelector('#pvBody iframe');
-      if (!f) return null;
-      let text = null;
-      try { text = f.contentDocument && f.contentDocument.body ? f.contentDocument.body.textContent.trim() : null; }
-      catch (e) { text = 'cross-origin'; }
-      const r = f.getBoundingClientRect();
-      return { src: f.getAttribute('src'), text: text,
-               w: Math.round(r.width), h: Math.round(r.height),
-               vw: window.innerWidth, vh: window.innerHeight };
-    });
-    report.noticeGone = await p.$eval('#pvBody', e => e.textContent.indexOf('不支持行内预览') < 0);
-    // iframe 里是**用户自己的文档**，其根滚动条应由我们的注入样式接管
-    report.iframeSb = await p.evaluate(() => {
-      const f = document.querySelector('#pvBody iframe'); if (!f) return null;
-      try {
-        const d = f.contentDocument, w = f.contentWindow;
-        return { injected: !!d.getElementById('peek-sb'),
-                 width: w.getComputedStyle(d.documentElement).scrollbarWidth,
-                 idle: w.getComputedStyle(d.documentElement).scrollbarColor };
-      } catch (e) { return { error: String(e).slice(0, 60) }; }
-    });
-    if (report.iframeSb && report.iframeSb.injected) {
-      const c = await p.evaluate(() => { const b = document.querySelector('#pvBody iframe').getBoundingClientRect();
-        return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; });
-      await p.mouse.move(c.x, c.y); await wait(250);
-      report.iframeSb.hover = await p.evaluate(() => {
-        const d = document.querySelector('#pvBody iframe').contentDocument;
-        return d.defaultView.getComputedStyle(d.documentElement).scrollbarColor; });
-    }
-    /* 圆角白边回归——把 iframe 文档改成深色页，量四角还有没有被抗锯齿混出的白边。
-       （深色页必有白边是修复前的真实缺陷：实测角部最亮 78/255、9 个像素 >60。）*/
-    report.fringe = await p.evaluate(() => {
-      const f = document.querySelector('#pvBody iframe'), w = document.querySelector('#pvBody .viewwrap');
-      let bd = false;
-      try { bd = !!f.contentDocument.getElementById('peek-bd'); } catch (e) {}
-      try { const d = f.contentDocument;
-        d.documentElement.style.background = '#0f1419'; d.body.style.background = '#0f1419'; } catch (e) {}
-      const r = (w || f).getBoundingClientRect();
-      return { wrapped: !!w, iframeBg: getComputedStyle(f).backgroundColor,
-        wrapBg: w ? getComputedStyle(w).backgroundColor : null,
-        wrapOverflow: w ? getComputedStyle(w).overflow : null,
-        backstop: bd, x: Math.round(r.x), y: Math.round(r.y) };
-    });
-    {
-      const b64 = await p.screenshot({ clip: { x: report.fringe.x, y: report.fringe.y, width: 24, height: 24 },
-        encoding: 'base64' });
-      report.fringe.cornerMax = await p.evaluate(async (b64) => {
-        const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
-        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
-        const x = c.getContext('2d'); x.drawImage(img, 0, 0);
-        const d = x.getImageData(0, 0, img.width, img.height).data;
-        let mx = 0;
-        for (let i = 0; i < d.length; i += 4) { const v = Math.max(d[i], d[i+1], d[i+2]); if (v > mx) mx = v; }
-        return mx;
-      }, b64);
-    }
-  }
-
-  report.errors = errs;
-  await b.close();
-  console.log(JSON.stringify(report));
-})();
-"""
-
-
-def _run_browser_probe(case, scenario, url, timeout=180, extra_env=None):
-    """跑一次浏览器探针并返回 JSON 报告（缺依赖时 skip）。"""
-    node, exe = shutil.which("node"), _chrome_exe()
-    core = "/tmp/node_modules/puppeteer-core"
-    if not (node and exe and os.path.isdir(core)):
-        case.skipTest("缺 node / puppeteer-core / chrome-headless-shell（装在 /tmp）")
-    js = (_PROBE_JS.replace("CORE", json.dumps(core)).replace("EXE", json.dumps(exe))
-          .replace("URLV", json.dumps(url)).replace("SCENV", json.dumps(scenario)))
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js)
-        path = f.name
-    env = dict(os.environ)
-    env.update(extra_env or {})        # 探针需要知道被服务目录才能真写文件
-    if os.path.exists("/tmp/peek-fonts/fonts.conf"):     # 本机无中文字体时的局部 fontconfig
-        env["FONTCONFIG_FILE"] = "/tmp/peek-fonts/fonts.conf"
-    try:
-        proc = subprocess.run([node, path], capture_output=True, text=True, timeout=timeout, env=env)
-    finally:
-        os.unlink(path)
-    case.assertEqual(proc.returncode, 0, "浏览器探针失败: %s" % (proc.stderr or "")[-400:])
-    return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
 
@@ -4504,193 +399,14 @@ const puppeteer = require(CORE);
     return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-_JS_SINGLE_PROBE = r"""
-const puppeteer = require(CORE);
-(async () => {
-  const b = await puppeteer.launch({ executablePath: EXE,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  const p = await b.newPage();
-  const errs = [], failed = [];
-  p.on('pageerror', e => errs.push(String(e).slice(0, 160)));
-  // 完整 Chromium（非 headless-shell）会主动取 /favicon.ico；这不是页面相对引用，
-  // 过滤掉以保持 断言只覆盖页面自身资源。
-  p.on('response', r => {
-    if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) {
-      failed.push(r.status() + ' ' + r.url());
-    }
-  });
-  await p.goto(URLV, { waitUntil: 'networkidle0' });
-  const out = await p.evaluate(() => {
-    const im = document.images[0];
-    return {
-      contentType: document.contentType,
-      hasParserError: !!document.querySelector('parsererror'),
-      svgCount: document.querySelectorAll('svg').length,
-      imgCount: document.images.length,
-      imgNaturalWidth: im ? im.naturalWidth : null,
-      bodyText: (document.body ? (document.body.innerText || '') : '').slice(0, 300)
-    };
-  });
-  out.errors = errs;
-  out.httpFailures = failed;
-  await b.close();
-  console.log(JSON.stringify(out));
-})();
-"""
 
 
-def _run_single_file_probe(case, url, timeout=120):
-    """单文件预览的真机探针：判定"是否错误页 / 图是否真的渲染出来"。
-
-    与 `_run_browser_probe` **刻意分开**：画廊场景那套按 SCENARIO 走一大串 UI 量算，
-    单文件只需三件事——内容类型、XML 解析错误、图片是否真的解码成功（`naturalWidth`）。
-    缺依赖时 skip 而非 fail（同画廊口径）。
-    """
-    node, exe = shutil.which("node"), _chrome_exe()
-    core = "/tmp/node_modules/puppeteer-core"
-    if not (node and exe and os.path.isdir(core)):
-        case.skipTest("缺 node / puppeteer-core / chrome-headless-shell（装在 /tmp）")
-    js = (_JS_SINGLE_PROBE.replace("CORE", json.dumps(core))
-          .replace("EXE", json.dumps(exe)).replace("URLV", json.dumps(url)))
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js)
-        path = f.name
-    env = dict(os.environ)
-    if os.path.exists("/tmp/peek-fonts/fonts.conf"):
-        env["FONTCONFIG_FILE"] = "/tmp/peek-fonts/fonts.conf"
-    try:
-        proc = subprocess.run([node, path], capture_output=True, text=True,
-                              timeout=timeout, env=env)
-    finally:
-        os.unlink(path)
-    case.assertEqual(proc.returncode, 0, "浏览器探针失败: %s" % (proc.stderr or "")[-400:])
-    return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-_JS_WHEEL_PROBE = r"""
-const puppeteer = require(CORE);
-(async () => {
-  const b = await puppeteer.launch({ executablePath: EXE,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  const p = await b.newPage();
-  await p.setViewport({ width: 1280, height: 800 });
-  const errs = [];
-  p.on('pageerror', e => errs.push(String(e).slice(0, 160)));
-  await p.goto(URLV, { waitUntil: 'load' });
-  await p.evaluate(() => {
-    const a = [...document.querySelectorAll('a[data-open]')].find(x => x.textContent === 'long.txt');
-    if (!a) throw new Error('long.txt row missing');
-    a.click();
-  });
-  await p.waitForSelector('.mn.pv-mode');
-  await p.waitForFunction(() => {
-    const e = document.querySelector('#pvBody pre.txt');
-    return e && e.textContent.indexOf('line 499') >= 0;
-  }, { timeout: 10000 });
-  const box = await p.$eval('#pvBody pre.txt', e => {
-    const r = e.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-  });
-  const before = await p.evaluate(() => ({
-    pre: document.querySelector('#pvBody pre.txt').scrollTop,
-    body: document.querySelector('#pvBody').scrollTop,
-    content: document.querySelector('#content').scrollTop
-  }));
-  await p.mouse.move(box.x, box.y);
-  await p.mouse.wheel({ deltaY: 600 });
-  await new Promise(r => setTimeout(r, 400));
-  const after = await p.evaluate(() => ({
-    pre: document.querySelector('#pvBody pre.txt').scrollTop,
-    body: document.querySelector('#pvBody').scrollTop,
-    content: document.querySelector('#content').scrollTop
-  }));
-  console.log(JSON.stringify({ before, after, errors: errs }));
-  await b.close();
-})();
-"""
 
 
-def _run_wheel_probe(case, url, timeout=120):
-    """灯箱文本预览的滚轮必须滚动 pre 自身，而不是被转发给列表。"""
-    node, exe = shutil.which("node"), _chrome_exe()
-    core = "/tmp/node_modules/puppeteer-core"
-    if not (node and exe and os.path.isdir(core)):
-        case.skipTest("缺 node / puppeteer-core / chrome-headless-shell（装在 /tmp）")
-    js = (_JS_WHEEL_PROBE.replace("CORE", json.dumps(core))
-          .replace("EXE", json.dumps(exe)).replace("URLV", json.dumps(url)))
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js)
-        path = f.name
-    env = dict(os.environ)
-    if os.path.exists("/tmp/peek-fonts/fonts.conf"):
-        env["FONTCONFIG_FILE"] = "/tmp/peek-fonts/fonts.conf"
-    try:
-        proc = subprocess.run([node, path], capture_output=True, text=True,
-                              timeout=timeout, env=env)
-    finally:
-        os.unlink(path)
-    case.assertEqual(proc.returncode, 0, "浏览器探针失败: %s" % (proc.stderr or "")[-400:])
-    return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-_JS_MD_PROBE = r"""
-const puppeteer = require(CORE);
-(async () => {
-  const b = await puppeteer.launch({ executablePath: EXE,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  const p = await b.newPage();
-  await p.setViewport({ width: 1280, height: 900 });
-  const errs = [];
-  p.on('pageerror', e => errs.push(String(e).slice(0, 200)));
-  await p.goto(URLV, { waitUntil: 'load' });
-  await p.evaluate(() => {
-    const a = [...document.querySelectorAll('a[data-open]')].find(x => x.textContent === 'doc.md');
-    if (!a) throw new Error('doc.md row missing');
-    a.click();
-  });
-  await p.waitForSelector('.mn.pv-mode');
-  await p.waitForFunction(() => document.querySelector('#pvBody .md'), { timeout: 5000 });
-  const out = await p.evaluate(() => {
-    const md = document.querySelector('#pvBody .md');
-    const q = s => md.querySelector(s);
-    const im = q('img');
-    const sb = e => e ? { width: getComputedStyle(e).scrollbarWidth,
-                          color: getComputedStyle(e).scrollbarColor } : null;
-    return {
-      h1: q('h1') ? q('h1').textContent : null,
-      strong: q('strong') ? q('strong').textContent : null,
-      em: q('em') ? q('em').textContent : null,
-      del: q('del') ? q('del').textContent : null,
-      inlineCode: q('p code') ? q('p code').textContent : null,
-      preCode: q('pre code') ? q('pre code').textContent : null,
-      tableRows: md.querySelectorAll('table tr').length,
-      tasks: md.querySelectorAll('input[type=checkbox]').length,
-      taskChecked: md.querySelector('input[type=checkbox]')
-        ? md.querySelector('input[type=checkbox]').checked : null,
-      nested: md.querySelectorAll('ul ul li').length,
-      imgW: im ? im.naturalWidth : null,
-      imgSrc: im ? im.getAttribute('src') : null,
-      xss: document.documentElement.dataset.xss || null,
-      jsLinks: md.querySelectorAll('a[href^="javascript:"]').length,
-      rawImg: md.querySelector('img[src="x"]') ? 1 : 0,
-      setext: q('h2') ? q('h2').textContent : null,
-      hardBreak: q('p br') ? 1 : 0,
-      fnRef: q('sup.fnref') ? q('sup.fnref').textContent : null,
-      fnBack: q('.md-footnotes .fn-back') ? q('.md-footnotes .fn-back').getAttribute('href') : null,
-      fnStrong: q('.md-footnotes strong') ? q('.md-footnotes strong').textContent : null,
-      fnRawImg: q('.md-footnotes img[src="x"]') ? 1 : 0,
-      refHref: (function(){var a=md.querySelector('a[href="https://example.com/path"]');return a?a.textContent:null;})(),
-      lang: q('pre[data-lang]') ? q('pre[data-lang]').getAttribute('data-lang') : null,
-      tokK: q('pre .tok-k') ? q('pre .tok-k').textContent : null,
-      tokN: q('pre .tok-n') ? q('pre .tok-n').textContent : null,
-      scroll: { md: sb(md), pre: sb(q('pre')), table: sb(q('.md-table')) }
-    };
-  });
-  out.errors = errs;
-  console.log(JSON.stringify(out));
-  await b.close();
-})();
-"""
 
 
 _JS_MD_SVG_SERVICE_PROBE = r"""
@@ -5144,92 +860,8 @@ const puppeteer = require(CORE);
 """
 
 
-def _run_md_probe(case, url, timeout=120):
-    node, exe = shutil.which("node"), _chrome_exe()
-    core = "/tmp/node_modules/puppeteer-core"
-    if not (node and exe and os.path.isdir(core)):
-        case.skipTest("缺 node / puppeteer-core / chrome-headless-shell（装在 /tmp）")
-    js = (_JS_MD_PROBE.replace("CORE", json.dumps(core))
-          .replace("EXE", json.dumps(exe)).replace("URLV", json.dumps(url)))
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js)
-        path = f.name
-    env = dict(os.environ)
-    if os.path.exists("/tmp/peek-fonts/fonts.conf"):
-        env["FONTCONFIG_FILE"] = "/tmp/peek-fonts/fonts.conf"
-    try:
-        proc = subprocess.run([node, path], capture_output=True, text=True,
-                              timeout=timeout, env=env)
-    finally:
-        os.unlink(path)
-    case.assertEqual(proc.returncode, 0, "浏览器探针失败: %s" % (proc.stderr or "")[-400:])
-    return json.loads(proc.stdout.strip().splitlines()[-1])
 
 
-_JS_EXTRAS_PROBE = r"""
-const puppeteer = require(CORE);
-(async () => {
-  const b = await puppeteer.launch({ executablePath: EXE,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  const p = await b.newPage();
-  const errs = [];
-  p.on('pageerror', e => errs.push(String(e)));
-  await p.setViewport({ width: 1440, height: 900 });
-  await p.goto(URLV, { waitUntil: 'networkidle0' });
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  const open = async (name) => {
-    await p.evaluate(n => {
-      const a = [...document.querySelectorAll('a[data-open]')].find(x => x.textContent === n);
-      if (!a) throw new Error(n + ' row missing');
-      a.click();
-    }, name);
-    await p.waitForFunction(() => {
-      const e = document.querySelector('#pvBody pre.txt');
-      return e && e.textContent.length > 20;
-    }, { timeout: 5000 });
-    await wait(250);
-  };
-  const text = () => p.$eval('#pvBody pre.txt', e => e.textContent);
-  const info = () => p.evaluate(() => {
-    const refl = document.getElementById('lbReflow');
-    const win = document.querySelector('.win').getBoundingClientRect();
-    return {
-      reflowHidden: refl.hidden, reflowText: refl.textContent,
-      reflowPressed: refl.getAttribute('aria-pressed'),
-      winW: Math.round(win.width), winH: Math.round(win.height),
-      tb: getComputedStyle(document.querySelector('.tb')).display,
-      sd: getComputedStyle(document.querySelector('.sd')).display,
-      fullClass: document.documentElement.classList.contains('pv-full'),
-      fullPressed: document.getElementById('lbFull').getAttribute('aria-pressed'),
-      resizer: getComputedStyle(document.getElementById('pvResizer')).display
-    };
-  });
-  const out = {};
-  await open('prose.txt');
-  out.prose = await text();
-  out.normal = await info();
-  await p.click('#lbReflow');
-  await wait(200);
-  out.raw = await text();
-  out.toggled = await info();
-  await p.click('#lbReflow');
-  await wait(200);
-  out.again = await text();
-  await p.click('#lbFull');
-  await wait(300);
-  out.full = await info();
-  await p.keyboard.press('Escape');
-  await wait(300);
-  out.afterEsc = await info();
-  await open('code.txt');
-  out.code = await text();
-  await open('cn.txt');
-  out.cn = await text();
-  out.errors = errs;
-  console.log(JSON.stringify(out));
-  await b.close();
-})();
-"""
 
 
 _JS_SHARE_PREVIEW_PROBE = r"""
@@ -5277,132 +909,6 @@ const puppeteer = require(CORE);
 """
 
 
-_JS_DIR_TREE_PROBE = r"""
-const puppeteer = require(CORE);
-(async () => {
-  const b = await puppeteer.launch({ executablePath: EXE,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  const p = await b.newPage();
-  const errs = [];
-  p.on('pageerror', e => errs.push(String(e)));
-  await p.setViewport({ width: 1440, height: 900 });
-  await p.goto(URLV, { waitUntil: 'networkidle0' });
-  await p.waitForSelector('#fDir .frow', { timeout: 5000 });
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  const current = () => p.$$eval('#fDir .frow.on', a => a.length
-    ? (a[0].getAttribute('data-v') || '') : null);
-  const labels = () => p.$$eval('#fDir .frow .lb2 bdi', a => a.map(x => x.textContent));
-  const waitCur = suf => p.waitForFunction(s => {
-    const e = document.querySelector('#fDir .frow.on');
-    return !!e && (e.getAttribute('data-v') || '').endsWith(s);
-  }, { timeout: 5000 }, suf);
-  const rowBy = label => `[...document.querySelectorAll('#fDir .frow')].find(x => {
-    const b = x.querySelector('.lb2 bdi');
-    return b && b.textContent === ${JSON.stringify(label)};
-  })`;
-  const clickRow = label => p.evaluate(l => {
-    const r = [...document.querySelectorAll('#fDir .frow')].find(x => {
-      const b = x.querySelector('.lb2 bdi');
-      return b && b.textContent === l;
-    });
-    if (!r) throw new Error('row ' + l + ' missing');
-    r.click();
-  }, label);
-  const out = {};
-  out.initial = await current();
-  out.initialLabels = await labels();
-  out.rootCaret = await p.evaluate(() => {
-    const car = document.querySelector('#fDir .frow .car[data-root-tree]');
-    if (!car) return null;
-    const row = car.closest('.frow');
-    const label = row.querySelector('.lb2 bdi').textContent;
-    const cls = car.className;
-    car.click();
-    return { label, cls };
-  });
-  await wait(250);
-  out.rootOpen = { cur: await current(), labels: await labels() };
-  out.guides = await p.evaluate(() => {
-    const gs = [...document.querySelectorAll('#fDir .frow .guides')];
-    const rows = gs.map(g => g.closest('.frow'));
-    return { count: gs.length,
-             lines: gs.reduce((n, g) => n + g.querySelectorAll('.gv,.gh').length, 0),
-             depths: rows.map(r => r.getAttribute('data-depth')) };
-  });
-  out.guideOverlap = await p.evaluate(() => {
-    let max = 0;
-    document.querySelectorAll('#fDir .frow[data-depth="1"]').forEach(r => {
-      const gh = r.querySelector('.guides .gh'), car = r.querySelector('.car');
-      if (!gh || !car) return;
-      max = Math.max(max, Math.round(gh.getBoundingClientRect().right - car.getBoundingClientRect().left));
-    });
-    return max;
-  });
-  await clickRow('./a');
-  await waitCur('/a');
-  out.a = { cur: await current(), labels: await labels() };
-  await clickRow('./b');
-  await waitCur('/b');
-  out.b = { cur: await current(), labels: await labels() };
-  await clickRow('./a');
-  await waitCur('/a');
-  out.aAgain = { cur: await current(), labels: await labels() };
-  await clickRow('./a');
-  await wait(250);
-  out.aCollapsed = { cur: await current(), labels: await labels() };
-  await p.evaluate(() => {
-    const r = [...document.querySelectorAll('#fDir .frow')].find(x => {
-      const b = x.querySelector('.lb2 bdi');
-      return b && b.textContent === './a';
-    });
-    const c = r && r.querySelector('.car[data-tree]');
-    if (!c) throw new Error('caret missing');
-    c.click();
-  });
-  await wait(250);
-  out.aCaret = { cur: await current(), labels: await labels() };
-  await clickRow('./empty');
-  await waitCur('/empty');
-  out.empty = {
-    cur: await current(),
-    labels: await labels(),
-    leaf: await p.evaluate(() => {
-      const r = [...document.querySelectorAll('#fDir .frow')].find(x => {
-        const b = x.querySelector('.lb2 bdi');
-        return b && b.textContent === './empty';
-      });
-      const car = r && r.querySelector('.car');
-      return { cls: car ? car.className : null,
-               hasTree: !!(car && car.getAttribute('data-tree')),
-               visibility: car ? getComputedStyle(car).visibility : null };
-    })
-  };
-  await p.evaluate(() => document.querySelector('#fDir .frow').click());
-  await p.waitForFunction(() => {
-    const e = document.querySelector('#fDir .frow.on');
-    return !!e && (e.getAttribute('data-v') || '') === '';
-  }, { timeout: 5000 });
-  out.root = { cur: await current() };
-  const resizer = await p.$('#sdResizer');
-  const rbox = resizer && await resizer.boundingBox();
-  const w0 = await p.$eval('#sidebar', e => Math.round(e.getBoundingClientRect().width));
-  let w1 = w0;
-  if (rbox) {
-    await p.mouse.move(rbox.x + rbox.width / 2, rbox.y + rbox.height / 2);
-    await p.mouse.down();
-    await p.mouse.move(rbox.x + rbox.width / 2 + 40, rbox.y + rbox.height / 2, { steps: 5 });
-    await p.mouse.up();
-    await wait(250);
-    w1 = await p.$eval('#sidebar', e => Math.round(e.getBoundingClientRect().width));
-  }
-  out.resize = { w0, w1,
-    stored: await p.evaluate(() => localStorage.getItem('peek-side-w')),
-    display: await p.evaluate(() => getComputedStyle(document.getElementById('sdResizer')).display) };
-  out.errors = errs;
-  console.log(JSON.stringify(out));
-  await b.close();
-})();
-"""
 
 
 _JS_TASK_PROBE = r"""
@@ -6329,33 +1835,6 @@ const fs = require('fs');
 """
 
 
-_JS_MOBILE_CMD_FONT = r"""
-const puppeteer = require(CORE);
-(async () => {
-  const b = await puppeteer.launch({ executablePath: EXE,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-  const p = await b.newPage();
-  const errs = [];
-  p.on('pageerror', e => errs.push(String(e).slice(0, 200)));
-  async function at(width) {
-    await p.setViewport({ width: width, height: 900, deviceScaleFactor: 1 });
-    await p.goto(URLV, { waitUntil: 'networkidle0' });
-    await p.waitForSelector('#q');
-    const before = await p.evaluate(() =>
-      getComputedStyle(document.getElementById('q')).fontSize);
-    await p.focus('#q');
-    await new Promise(r => setTimeout(r, 50));
-    const after = await p.evaluate(() =>
-      getComputedStyle(document.getElementById('q')).fontSize);
-    return { before: before, after: after };
-  }
-  const mobile = await at(390);
-  const desktop = await at(1280);
-  console.log(JSON.stringify({ mobile: mobile.before, mobileAfterFocus: mobile.after,
-                               desktop: desktop.before, errors: errs }));
-  await b.close();
-})();
-"""
 
 
 _JS_ONLINE_PROBE = r"""
@@ -6480,800 +1959,25 @@ const puppeteer = require(CORE);
 """
 
 
-def _run_probe_js(case, js, timeout=150):
-    """跑一段 puppeteer 探针；缺依赖时 skip 而非 fail。"""
-    node, exe = shutil.which("node"), _chrome_exe()
-    core = "/tmp/node_modules/puppeteer-core"
-    if not (node and exe and os.path.isdir(core)):
-        case.skipTest("缺 node / puppeteer-core / chrome-headless-shell（装在 /tmp）")
-    js = js.replace("CORE", json.dumps(core)).replace("EXE", json.dumps(exe))
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js)
-        path = f.name
-    env = dict(os.environ)
-    if os.path.exists("/tmp/peek-fonts/fonts.conf"):
-        env["FONTCONFIG_FILE"] = "/tmp/peek-fonts/fonts.conf"
-    try:
-        proc = subprocess.run([node, path], capture_output=True, text=True,
-                              timeout=timeout, env=env)
-    finally:
-        os.unlink(path)
-    case.assertEqual(proc.returncode, 0, "浏览器探针失败: %s" % (proc.stderr or "")[-400:])
-    return json.loads(proc.stdout.strip().splitlines()[-1])
-
-
-class TestPreviewExtrasBrowser(PreviewTestBase):
-    """.txt reflow 与预览全屏（真浏览器）。"""
-
-    def test_browser_txt_reflow_and_fullscreen(self):
-        d = os.path.join(self._tmp.name, "extras")
-        os.makedirs(d)
-        prose = (
-            "Sir Walter Elliot, of Kellynch Hall, in Somersetshire, was a man who,\n"
-            "for his own amusement, never took up any book but the Baronetage; there\n"
-            "he found occupation for an idle hour, and consolation in a distressed\n"
-            "one; there his faculties were roused into admiration and respect.\n\n"
-            "This is the second paragraph, also hard wrapped at about seventy columns\n"
-            "so that without reflow the right side of the preview stays empty even in\n"
-            "a wide fullscreen window; the toggle should join these lines.\n"
-        )
-        code = (
-            "def hello(name):\n    return {'ok': True, 'name': name}\n\n"
-            "for i in range(3):\n    print(i, hello('x'))\n"
-        )
-        cn = (
-            "宁荣两府人物众多故事从姑苏阊门十里街仁清巷葫芦庙旁住着的甄士隐说起。\n"
-            "他禀性恬淡不以功名为念每日观花修竹酌酒吟诗倒也算是神仙一流人品。\n"
-        )
-        with open(os.path.join(d, "prose.txt"), "w", encoding="utf-8") as fh:
-            fh.write(prose)
-        with open(os.path.join(d, "code.txt"), "w", encoding="utf-8") as fh:
-            fh.write(code)
-        with open(os.path.join(d, "cn.txt"), "w", encoding="utf-8") as fh:
-            fh.write(cn)
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.addCleanup(ds.shutdown_preview)      # ttl=0 不会自关；显式收尸防残留
-        self.assertTrue(res["success"], res)
-        js = _JS_EXTRAS_PROBE.replace("URLV", json.dumps(res["url"]))
-        r = _run_probe_js(self, js)
-        self.assertEqual(r["errors"], [])
-        # 默认 reflow：两段各 4/3 行被合并，换行数明显减少；切换 raw 后还原
-        self.assertLess(r["prose"].count("\n"), prose.count("\n") - 2, r["prose"])
-        self.assertEqual(r["raw"].strip(), prose.strip())
-        self.assertEqual(r["again"].strip(), r["prose"].strip())
-        self.assertEqual(r["normal"]["reflowPressed"], "true")
-        self.assertEqual(r["toggled"]["reflowPressed"], "false")
-        # 代码块在启发式下保持原样
-        self.assertEqual(r["code"].strip(), code.strip())
-        # 中文硬折行按显示宽度合并，且边界不插空格
-        self.assertIn("甄士隐说起。他禀性", r["cn"])
-        # 全屏：视口铺满、顶栏/侧栏隐藏；Esc 退出
-        self.assertTrue(r["full"]["fullClass"])
-        self.assertEqual(r["full"]["fullPressed"], "true")
-        self.assertEqual(r["full"]["tb"], "none")
-        self.assertEqual(r["full"]["sd"], "none")
-        self.assertEqual((r["full"]["winW"], r["full"]["winH"]), (1440, 900))
-        self.assertEqual(r["full"]["resizer"], "none")       # 全屏隐藏拖拽条
-        self.assertFalse(r["afterEsc"]["fullClass"])
-        self.assertEqual(r["afterEsc"]["tb"], "flex")
-        # 平铺壳默认全视口，不再有“小窗”状态
-        self.assertEqual(r["normal"]["winW"], 1440)
-        self.assertEqual(r["afterEsc"]["winW"], 1440)
-        self.assertNotEqual(r["normal"]["resizer"], "none")
-        self.assertNotEqual(r["afterEsc"]["resizer"], "none")
-
-
-    def test_browser_dir_single_click_tree(self):
-        """DIR 非当前一次进入、当前收起；caret 只展开/收起；叶子暗点。"""
-        d = os.path.join(self._tmp.name, "tree")
-        for sub in ("a/a1", "b/b1", "empty"):
-            os.makedirs(os.path.join(d, sub))
-        with open(os.path.join(d, "root.txt"), "w", encoding="utf-8") as fh:
-            fh.write("root\n")
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.addCleanup(ds.shutdown_preview)
-        self.assertTrue(res["success"], res)
-        js = _JS_DIR_TREE_PROBE.replace("URLV", json.dumps(res["url"]))
-        r = _run_probe_js(self, js)
-        self.assertEqual(r["errors"], [])
-        self.assertEqual(r["initial"], "")
-        self.assertNotIn("./a", r["initialLabels"], "单根默认折叠")
-        self.assertIsNotNone(r["rootCaret"])
-        self.assertEqual(r["rootCaret"]["cls"], "car live")
-        self.assertEqual(r["rootOpen"]["cur"], "")
-        self.assertIn("./a", r["rootOpen"]["labels"])
-        self.assertGreater(r["guides"]["count"], 0, "DIR 行应有 guide 层")
-        self.assertGreater(r["guides"]["lines"], 0, "guide 应画出线")
-        self.assertIn("1", r["guides"]["depths"])
-        self.assertLessEqual(r["guideOverlap"], 1, "横线不得穿过展开符")
-        self.assertNotEqual(r["resize"]["display"], "none", "PC 显示拖拽条")
-        self.assertGreater(r["resize"]["w1"], r["resize"]["w0"], "拖拽应加宽侧栏")
-        self.assertEqual(r["resize"]["stored"], str(r["resize"]["w1"]))
-        self.assertTrue(r["a"]["cur"].endswith("/a"))
-        self.assertIn("./a1", r["a"]["labels"])
-        self.assertTrue(r["b"]["cur"].endswith("/b"))
-        # 关键回归：a 已展开但不是当前；旧行为第一次只收起，不会进入
-        self.assertTrue(r["aAgain"]["cur"].endswith("/a"),
-                        "展开的非当前目录必须一次单击进入: %s" % r["aAgain"])
-        self.assertIn("./a1", r["aAgain"]["labels"])
-        # 当前目录再点 = 收起，不导航
-        self.assertTrue(r["aCollapsed"]["cur"].endswith("/a"))
-        self.assertNotIn("./a1", r["aCollapsed"]["labels"])
-        # caret 只展开/收起，不导航
-        self.assertTrue(r["aCaret"]["cur"].endswith("/a"))
-        self.assertIn("./a1", r["aCaret"]["labels"])
-        # 无子目录的叶子：一次进入；caret 槽显示暗点，不是可点箭头
-        self.assertTrue(r["empty"]["cur"].endswith("/empty"))
-        self.assertEqual(r["empty"]["leaf"]["cls"], "car leaf")
-        self.assertFalse(r["empty"]["leaf"]["hasTree"])
-        self.assertNotEqual(r["empty"]["leaf"]["visibility"], "hidden")
-        # 顶部根行单击回根
-        self.assertEqual(r["root"]["cur"], "")
-
-
-_MD_NODE_SHIM = r"""
-/* 最小 DOM shim —— 只满足模板 Markdown 区块用到的 API。*/
-function _mdShimEl(tag){
-  var o={tagName:tag,nodeType:1,childNodes:[],_attrs:{},style:{},className:"",
-    textContent:"",
-    appendChild:function(n){this.childNodes.push(n);return n;},
-    setAttribute:function(k,v){this._attrs[k]=String(v);},
-    getAttribute:function(k){
-      if(k==="href"&&this.href!==undefined)return this.href;
-      return Object.prototype.hasOwnProperty.call(this._attrs,k)
-        ? this._attrs[k] : null;}};
-  return o;
-}
-var document={
-  createElement:_mdShimEl,
-  createTextNode:function(t){return {nodeType:3,textContent:String(t)};},
-  createDocumentFragment:function(){return _mdShimEl("#fragment");},
-  querySelector:function(){return null;}
-};
-"""
-
-_MD_NODE_DRIVER = r"""
-function _mdWalk(node,visit){
-  if(node.nodeType===3)return;
-  visit(node);
-  (node.childNodes||[]).forEach(function(child){_mdWalk(child,visit);});
-}
-function _mdText(node){
-  if(node.nodeType===3)return node.textContent;
-  var out=String(node.textContent||"");
-  (node.childNodes||[]).forEach(function(child){out+=_mdText(child);});
-  return out;
-}
-function _mdAll(node,tag){
-  var out=[];
-  _mdWalk(node,function(el){if(el.tagName===tag)out.push(el);});
-  return out;
-}
-var report={};
-try{
-  var base="http://127.0.0.1:9/T/raw/r1/";
-  var sample=[
-    "# Title","",
-    "**bold** *em* `code` ~~del~~","",
-    "- [x] done","- item","",
-    "| A | B |","|---|---|","| 1 | 2 |","",
-    "```js","const x = 1;","```","",
-    "![pic](pic.png)","",
-    "[rel](sub/page.html)","",
-    "[ok](https://example.com/a)","",
-    "[bad](javascript:alert(1))","",
-    "<img src=x onerror=alert(1)>"].join("\n");
-  var root=mdRender(sample,base);
-  report.h1=_mdText(_mdAll(root,"h1")[0]);
-  report.strong=_mdText(_mdAll(root,"strong")[0]);
-  report.em=_mdText(_mdAll(root,"em")[0]);
-  report.code=_mdText(_mdAll(root,"code")[0]);
-  report.del=_mdText(_mdAll(root,"del")[0]);
-  report.preLang=_mdAll(root,"pre")[0]._attrs["data-lang"];
-  report.preText=_mdText(_mdAll(root,"pre")[0]);
-  report.tasks=_mdAll(root,"input").length;
-  report.taskChecked=_mdAll(root,"input")[0].checked;
-  report.imgs=_mdAll(root,"img").length;
-  report.imgSrc=_mdAll(root,"img")[0].src;
-  report.tableRows=_mdAll(root,"tr").length;
-  report.hrefs=_mdAll(root,"a").map(function(a){return a.href;});
-  report.text=_mdText(root);
-}catch(e){report.error=String(e&&e.stack||e);}
-try{
-  var t0=Date.now();
-  var r1=mdRender("[".repeat(20000),"");
-  report.bracketMs=Date.now()-t0;
-  report.bracketLen=_mdText(r1).length;
-}catch(e){report.bracketError=String(e&&e.stack||e);}
-try{
-  var t1=Date.now();
-  var r2=mdRender("a"+"`".repeat(20000),"");
-  report.backtickMs=Date.now()-t1;
-  report.backtickLen=_mdText(r2).length;
-}catch(e){report.backtickError=String(e&&e.stack||e);}
-console.log(JSON.stringify(report));
-"""
-
-
-class TestMarkdownWorkBudgetNode(unittest.TestCase):
-    """Markdown 解析工作量预算/索引——用真 node 执行模板里的新代码。
-
-    真浏览器用例（`TestMarkdownRenderBrowser`）依赖 `/tmp` 的 puppeteer，本机常缺失；
-    这里从 `shell.html` 抽出 Markdown 区块，在 node + 最小 DOM shim 里**真实执行**
-    `mdRender`：既验病态输入不再 O(n²)（缺陷态 2 万个未闭合 `[`/反引号实测 4.3s/4.5s，
-    新实现 16ms/19ms），也验正常输出与 安全/结构语义不变。
-    """
-
-    @staticmethod
-    def _template_source():
-        root = os.path.dirname(os.path.abspath(ds.__file__))
-        path = os.path.join(root, "src", "peekserver", "templates", "shell.html")
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as fh:
-                return fh.read()
-        return getattr(ds, "_INDEX_TEMPLATE", "")
-
-    def _markdown_block(self):
-        source = self._template_source()
-        start = source.find("/* ---------- Markdown")
-        end = source.find("/* ---------- 灯箱")
-        self.assertGreaterEqual(start, 0, "模板缺少 Markdown 区块起始标记")
-        self.assertGreater(end, start, "模板缺少 Markdown 区块结束标记")
-        return source[start:end]
-
-    @unittest.skipUnless(shutil.which("node"), "no node")
-    def test_markdown_budget_and_normal_output(self):
-        """2 万未闭合 `[`/反引号 <1s；正常样例输出/安全语义不变。"""
-        block = self._markdown_block()
-        # 抽出的必须是新实现（预算/索引缺失说明模板或构建产物没同步，不能静默略过）
-        for needle in ("_MD_BUDGET", "_mdBracketIndex", "_mdBacktickIndex", "mdOver"):
-            self.assertIn(needle, block)
-        with tempfile.TemporaryDirectory() as tmp:
-            script = os.path.join(tmp, "md_probe.js")
-            with open(script, "w", encoding="utf-8") as fh:
-                fh.write(_MD_NODE_SHIM + block + _MD_NODE_DRIVER)
-            proc = subprocess.run([shutil.which("node"), script],
-                                  capture_output=True, text=True, timeout=90)
-        self.assertEqual(proc.returncode, 0, proc.stderr[-3000:])
-        report = json.loads(proc.stdout.strip().splitlines()[-1])
-        self.assertNotIn("error", report)
-        # 正常样例：结构与文本
-        self.assertEqual(report["h1"], "Title")
-        self.assertEqual(report["strong"], "bold")
-        self.assertEqual(report["em"], "em")
-        self.assertEqual(report["code"], "code")
-        self.assertEqual(report["del"], "del")
-        self.assertEqual(report["preLang"], "js")
-        self.assertIn("const x = 1;", report["preText"])
-        self.assertEqual(report["tasks"], 1)
-        self.assertTrue(report["taskChecked"])
-        self.assertEqual(report["tableRows"], 2)
-        # 相对图片按 base 解析；原始 HTML 只当文本（不产生额外 img 节点）
-        self.assertEqual(report["imgs"], 1)
-        self.assertEqual(report["imgSrc"], "http://127.0.0.1:9/T/raw/r1/pic.png")
-        self.assertIn("onerror", report["text"])
-        # URL 白名单：相对链接解析、https 保留、javascript: 丢弃（标签文本保留）
-        self.assertEqual(sorted(report["hrefs"]), [
-            "http://127.0.0.1:9/T/raw/r1/sub/page.html",
-            "https://example.com/a"])
-        self.assertNotIn("javascript:", " ".join(report["hrefs"]))
-        self.assertIn("bad", report["text"])
-        # 病态输入：必须快速返回且不丢字符（缺陷态旧实现 4s+ 已证实）
-        self.assertNotIn("bracketError", report)
-        self.assertLess(report["bracketMs"], 1000, report)
-        self.assertEqual(report["bracketLen"], 20000)
-        self.assertNotIn("backtickError", report)
-        self.assertLess(report["backtickMs"], 1000, report)
-        self.assertEqual(report["backtickLen"], 20001)
-
-
-class TestMarkdownRenderBrowser(PreviewTestBase):
-    """CommonMark 子集渲染 + XSS 边界（真浏览器）。"""
-
-    def test_browser_markdown_render_and_xss(self):
-        d = os.path.join(self._tmp.name, "md")
-        os.makedirs(d)
-        with open(os.path.join(d, "pic.png"), "wb") as fh:
-            fh.write(_real_png_bytes())
-        with open(os.path.join(d, "doc.md"), "w", encoding="utf-8") as fh:
-            fh.write(
-                "# Title\n\n"
-                "**bold** *em* `code` ~~del~~\n\n"
-                "- [x] done\n- item\n  - nested\n\n"
-                "1. one\n2. two\n\n"
-                "> quote\n\n"
-                "| A | B |\n|---|---|\n| 1 | 2 |\n\n"
-                "```js\nconst x = 1;\n```\n\n"
-                "![pic](pic.png)\n\n"
-                "Setext Two\n----------\n\n"
-                "Foot[^f1] hard  \nline.\n\n"
-                "[ref link][r1]\n\n"
-                "<img src=x onerror=\"document.documentElement.dataset.xss='img'\">\n\n"
-                "[bad](javascript:document.documentElement.dataset.xss='link')\n\n"
-                "[bad2][r2]\n\n"
-                "[^f1]: note **bold** <img src=x onerror=\"document.documentElement.dataset.xss='fn'\">\n\n"
-                "[r1]: https://example.com/path \"T\"\n\n"
-                "[r2]: javascript:document.documentElement.dataset.xss='ref'\n"
-            )
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        r = _run_md_probe(self, res["url"])
-        self.assertEqual(r["errors"], [])
-        self.assertEqual(r["h1"], "Title")
-        self.assertEqual(r["strong"], "bold")
-        self.assertEqual(r["em"], "em")
-        self.assertEqual(r["del"], "del")
-        self.assertEqual(r["inlineCode"], "code")
-        self.assertIn("const x = 1;", r["preCode"])
-        self.assertEqual(r["tableRows"], 2)
-        self.assertEqual(r["tasks"], 1)
-        self.assertTrue(r["taskChecked"])
-        self.assertEqual(r["nested"], 1)
-        self.assertGreater(r["imgW"], 0, "相对图片必须按 rb 解析并真的解码")
-        self.assertIsNone(r["xss"], "原始 HTML / javascript: 不得执行")
-        self.assertEqual(r["jsLinks"], 0)
-        self.assertEqual(r["rawImg"], 0)
-        self.assertEqual(r["fnRawImg"], 0)
-        self.assertEqual(r["setext"], "Setext Two")
-        self.assertEqual(r["hardBreak"], 1)
-        self.assertEqual(r["fnRef"], "[1]")
-        self.assertEqual(r["fnBack"], "#fnref-1")
-        self.assertEqual(r["fnStrong"], "bold")
-        self.assertEqual(r["refHref"], "ref link")
-        self.assertEqual(r["lang"], "js")
-        self.assertEqual(r["tokK"], "const")
-        self.assertEqual(r["tokN"], "1")
-        for key in ("md", "pre", "table"):
-            self.assertEqual(r["scroll"][key]["width"], "thin",
-                             "%s 应使用同一套细滚动条" % key)
-            self.assertTrue("0, 0, 0, 0" in r["scroll"][key]["color"]
-                            or "transparent" in r["scroll"][key]["color"],
-                            "%s 滚动条默认应隐形: %s"
-                            % (key, r["scroll"][key]["color"]))
-
-
-class TestPreviewPageBrowser(PreviewTestBase):
-    """ /：真实浏览器行为（几何、交互、响应式）。
-
-    依赖装在 `/tmp`（`puppeteer-core` + `chrome-headless-shell`， §2「布局回归用真机
-    量算」）；缺依赖时 **skip 而非 fail**（保住零依赖环境的 CI 三件套）。
-    """
-
-    SCENARIOS = {}
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.SCENARIOS = {}
-
-    def _probe(self, scenario):
-        if scenario in TestPreviewPageBrowser.SCENARIOS:
-            return TestPreviewPageBrowser.SCENARIOS[scenario]
-        if scenario == "shell":                        # 外壳滚动模型需要长列表
-            d = os.path.join(self._tmp.name, "shell")
-            os.makedirs(d, exist_ok=True)
-            for i in range(40):
-                self._write(os.path.join("shell", "f%02d.txt" % i), b"x")
-            res = ds.serve_preview_files([d], ttl_minutes=0)
-            self.assertTrue(res["success"], res)
-            report = _run_browser_probe(self, scenario, res["url"], extra_env=_HOVER_CAPABLE)
-            TestPreviewPageBrowser.SCENARIOS[scenario] = report
-            return report
-        if scenario == "mobile":                       # 手机场景需要 文件 + 目录
-            d = os.path.join(self._tmp.name, "mob")
-            os.makedirs(os.path.join(d, "子目录"), exist_ok=True)
-            for i in range(3):
-                self._write(os.path.join("mob", "f%d.txt" % i), b"x")
-            self._write(os.path.join("mob", "子目录", "内.txt"), b"y")
-            res = ds.serve_preview_files([d], ttl_minutes=0)
-            self.assertTrue(res["success"], res)
-            report = _run_browser_probe(self, scenario, res["url"])
-            TestPreviewPageBrowser.SCENARIOS[scenario] = report
-            return report
-        if scenario == "zip":                          # 批量下载要文本 + 二进制
-            d = os.path.join(self._tmp.name, "zip")
-            os.makedirs(d, exist_ok=True)
-            self._write(os.path.join("zip", "note.md"), "hello peek ".encode() * 2000)
-            self._write(os.path.join("zip", "blob.bin"), bytes(range(256)) * 200)
-            res = ds.serve_preview_files([d], ttl_minutes=0)
-            self.assertTrue(res["success"], res)
-            dl = os.path.join(self._tmp.name, "downloads")
-            os.makedirs(dl, exist_ok=True)
-            report = _run_browser_probe(self, scenario, res["url"],
-                                        extra_env={"PEEK_PROBE_DL": dl})
-            TestPreviewPageBrowser.SCENARIOS[scenario] = report
-            return report
-        d = os.path.join(self._tmp.name, "mix")
-        os.makedirs(d, exist_ok=True)
-        self._write(os.path.join("mix", "big.png"), b"\x89PNG\r\n\x1a\n" + b"x" * 400)
-        self._write(os.path.join("mix", "mid.png"), b"\x89PNG\r\n\x1a\n" + b"x" * 200)
-        self._write(os.path.join("mix", "note.txt"), b"hi")
-        self._write(os.path.join("mix", "small.txt"), b"hello")
-        self._write(os.path.join("mix", "page.html"), b"<html><body>hi</body></html>")
-        self._write(os.path.join("mix", "pack.zip"), b"PK\x03\x04")
-        if scenario == "media":                        # 真 WAV（可解码）+ 无效 mp4（验回退）
-            self._write(os.path.join("mix", "提示音.wav"), _wav_bytes())
-            self._write(os.path.join("mix", "假视频.mp4"), b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 400)
-        if scenario == "folders":                      # 目录导航需要一层子目录
-            os.makedirs(os.path.join(d, "子"), exist_ok=True)
-            self._write(os.path.join("mix", "子", "子文件.txt"), b"child")
-        if scenario == "icons":                        # 七个类型桶都要有代表
-            os.makedirs(os.path.join(d, "图集"), exist_ok=True)
-            self._write(os.path.join("mix", "未识别.bin"), b"\x00\x01\x02" + b"x" * 30)
-            self._write(os.path.join("mix", "影片.mp4"), b"\x00\x00\x00\x18ftypmp42")
-            self._write(os.path.join("mix", "声音.mp3"), b"ID3")
-            self._write(os.path.join("mix", "镜像.iso"), b"\x00" + b"CD001")
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        report = _run_browser_probe(self, scenario, res["url"],
-                                    extra_env=(_HOVER_CAPABLE if scenario == "html" else None))
-        TestPreviewPageBrowser.SCENARIOS[scenario] = report
-        return report
-
-    def test_browser_render_filter_sort_and_empty(self):
-        """/11/12/20/21/22/24/25：单一管线——渲染、计数、类型筛选+chips、
-        搜索防抖、清除、表头排序、视图切换、空态隐藏分页。"""
-        r = self._probe("render")
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        self.assertEqual(r["initial"]["rows"], 6)
-        self.assertEqual(r["initial"]["count"], "total 6 · dirs 0 · shown 6")
-        self.assertTrue(r["initial"]["pagerShown"])
-        self.assertEqual(r["byType"]["rows"], 2)                    # 2 张图
-        self.assertTrue(any("image" in c for c in r["byType"]["chips"]),
-                        "已激活筛选应显示为 chip: %s" % r["byType"]["chips"])
-        self.assertTrue(r["clearDefault"], "无筛选时 filters 的 clear 应隐藏")
-        self.assertTrue(r["clearAfterType"], "只有类型筛选时 clear 也隐藏")
-        self.assertFalse(r["clearAfterSearch"], "搜索词非空时 clear 应出现")
-        self.assertEqual(r["byType"]["count"], "total 6 · dirs 0 · shown 2")  # 唯一计数真值
-        self.assertEqual(r["bySearch"]["rows"], 2)                  # 类型+搜索 AND
-        self.assertEqual(r["afterClear"]["rows"], 2)                # 只清搜索，类型仍生效
-        self.assertTrue(any("image" in c for c in r["afterClear"]["chips"]),
-                        "清搜索词不应移除类型 chip")
-        # 空 TYPE 行隐藏；只剩当前目录实际存在的类型
-        self.assertEqual(r["sidebarLabels"], ["all", "image", "text", "html", "other"])
-        self.assertEqual(r["sidebarCounts"], ["6", "2", "2", "1", "1"])
-        self.assertEqual(r["bySearch"]["sidebarLabels"], r["sidebarLabels"],
-                         "搜索不应让已有 TYPE 行消失")
-        self.assertEqual(r["bySearch"]["sidebarCounts"][1], "2")   # image
-        self.assertEqual(r["bySearch"]["sidebarCounts"][2], "0")   # text 计数可随搜索变 0
-        self.assertEqual(r["cbx"], {"appearance": "none", "w": "14px", "radius": "0px"})  # 方角
-        self.assertEqual(r["iconCells"], 6)          # 每个文件都有前导类型图标
-        self.assertEqual(r["nameAligned"], 1)        # 所有名称左边缘一致
-        self.assertTrue(r["hrefStable"], "客户端操作不得触发页面导航")
-        self.assertEqual(r["lbFilteredIdx"], "1 / 2", "灯箱导航集合应为过滤结果")
-        self.assertEqual(r["bySize"]["first"], "big.png")           # 大小列首点 → 降序
-        self.assertEqual(r["bySize"]["dir"], "desc")
-        self.assertEqual(r["grid"]["cards"], 6)                     # 网格与列表同一集合
-        self.assertTrue(r["empty"]["hasEmpty"])
-        self.assertTrue(r["empty"]["pagerShown"])                   # footer 常驻（0 items）
-        # 清除后仍在网格视图（空态点"清除筛选"不应改变视图）
-        self.assertEqual(r["afterEmptyClear"]["cards"], 6)
-
-    def test_browser_paths_button_follows_selection(self):
-        """marks 退役后，选中项出现 `paths`（复制绝对路径）入口。"""
-        r = self._probe("render")
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        self.assertTrue(r["paths"]["exists"], "应存在 #pathsBtn")
-        self.assertTrue(r["paths"]["hiddenAtStart"], "0 选中时应隐藏")
-        self.assertTrue(r["paths"]["visibleAfterPick"], "选中后应出现")
-
-    def test_browser_list_checkbox_aligned_with_type_icon(self):
-        """ / 列表勾选框与类型图标同一条垂直中心线（偏差 ≤1px）。
-
-        缺陷态：`.cbx` 是 inline-block、默认 `vertical-align:baseline`；表格单元格把它
-        放在基线上，基线下方还有字体下沿空间，实测中心线高出类型图标 **2.83px**。
-        修复：`#content table.filelist .cbx{vertical-align:middle}`。本用例在旧行为上
-        应 FAIL（−2.83px），修复后为 0.00px。"""
-        r = self._probe("render")
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        geom = r["pickGeom"]
-        self.assertLessEqual(abs(geom["diff"]), 1.0,
-                             "勾选框与类型图标中心线偏差过大（应 ≤1px）: %s" % geom)
-        # 标题栏全选框与行勾选框同一条垂直中心线（旧版差 +4px）
-        self.assertLessEqual(abs(geom["xdiff"]), 1.0,
-                             "全选框与行勾选框中心线偏差过大（应 ≤1px）: %s" % geom)
-
-    def test_browser_topbar_icons_flat_and_tight(self):
-        """顶栏 refresh/theme 去框扁平；按钮间距 4px、字形边缘 12px；theme 为线稿对比圆。
-
-        缺陷态（0.6.4）：两个 24px 按钮各带边框/底色、flex gap 12px → 字形边缘 20px；
-        theme 是唯一实心半圆。修复后按钮间距 4px（32px 命中区恰好相接不重叠）。
-        顶栏整行文字由同一条规则上移 1.5px（测试用 token 置 0/恢复对照）。"""
-        r = self._probe("render")
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        icons = r["topbarIcons"]
-        for g in icons["gaps"]:
-            self.assertLessEqual(abs(g - 4), 1.0, "图标按钮间距应为 4px: %s" % icons)
-        for g in icons["glyphGaps"]:
-            self.assertLessEqual(abs(g - 12), 1.0, "图标字形边缘间距应为 12px: %s" % icons)
-        self.assertEqual(icons["border"], "rgba(0, 0, 0, 0)", "图标按钮不得有边框: %s" % icons)
-        self.assertEqual(icons["background"], "rgba(0, 0, 0, 0)", "图标按钮不得有底色: %s" % icons)
-        self.assertEqual(icons["themePath"], "M12 4v16", "theme 应为线稿对比圆: %s" % icons)
-        text = r["topbarText"]
-        for key in ("brand", "path", "ttl"):
-            self.assertIsNotNone(text[key], "顶栏 %s 文字应可量测: %s" % (key, text))
-            self.assertLessEqual(abs(text[key] + 1.5), 0.75,
-                                 "顶栏 %s 文字应由整行规则上移 1.5px: %s"
-                                 % (key, text))
-
-
-    def test_browser_batch_zip_download(self):
-        """真勾选 → 真点「批量下载」→ 真发 POST /zip → 归档落到磁盘（PK 魔数）。
-
-        条目名/压缩方式/白名单由 `TestBatchZipDownload` 的契约用例把关；真机只验**客户端接线
-        与浏览器落盘**——刻意走隐藏表单导航（fetch→blob() 会把整个归档读进内存）。"""
-        r = self._probe("zip")
-        self.assertEqual(r.get("errors"), [], "页面不得有 JS 错误")
-        self.assertTrue(r["sel"]["bar"])
-        self.assertEqual(r["sel"]["n"], "[2]")
-        self.assertEqual(r["zip"]["keys"], 2, "隐藏表单应带上两个勾选 key")
-        self.assertIn("/zip", r["zip"]["url"])
-        self.assertIn("/zip", r["zip"]["action"])
-        self.assertIn("正在打包", r["zip"]["toast"])
-        self.assertTrue(r.get("zipFile"), "浏览器应把归档落盘（zipFile=%r, cdpError=%r）"
-                        % (r.get("zipFile"), r.get("cdpError")))
-        self.assertTrue(r["zipFile"]["isPK"], "落盘文件应以 zip 的 PK 魔数开头")
-        self.assertGreater(r["zipFile"]["size"], 100)
-
-    def test_browser_folder_navigation(self):
-        """目录是一等条目、点进按需拉取、面包屑可返回、网格同样能进。
-
-        安全性：软链外逃不发布、未发布的目录 id 一律 404——该 404 会记一条 console error，
-        故本用例**不断言**"无 JS 错误"（那条错误正是我们故意触发的）。
-        """
-        r = self._probe("folders")
-        self.assertEqual(r["initial"]["dirRows"], 1)                # 顶层有一个目录条目
-        self.assertEqual(r["initial"]["names"][0], "子")             # 目录恒排在文件前
-        self.assertNotIn("子文件.txt", r["initial"]["names"])        # 懒展开：进入前不载入
-        self.assertIn("mix", r["initial"]["crumb"])                  # 顶层显示服务根名
-        self.assertEqual(r["inChild"]["dirRows"], 0)
-        self.assertEqual(r["inChild"]["names"], ["子文件.txt"])       # 进入后才载入该层
-        self.assertIn("子", r["inChild"]["crumb"])                   # 面包屑反映位置
-        self.assertEqual(r["up"]["dirRows"], 1)                     # ↑ 回到顶层
-        self.assertEqual(r["gridFolders"], 1)                       # 网格里也是文件夹卡片
-        self.assertEqual(r["badId"], 404)                           # 未发布的 id
-        self.assertTrue(any("子" in x for x in r["sidebarDirs"]))                        # 侧栏目录树含已发现目录
-        self.assertEqual(r["dirIconCells"], 1)                      # 目录图标在独立列
-        self.assertEqual(r["iconInNameCell"], 0)                    # 图标不再塞进名称列
-
-    def test_browser_html_preview_renders_in_iframe(self):
-        """多文件模式下点 HTML 的「预览」应**直接渲染**（iframe），而不是提示"不支持"。
-
-        此前灯箱没有 html 分支，用户只能自己找「新窗口打开」；且注入索引里的
-        链接是 `f/<键>` 而非 `raw/<原名>`，页内相对引用会 404。"""
-        r = self._probe("html")
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        self.assertIsNotNone(r["iframe"], "应创建 iframe 渲染 HTML")
-        self.assertIn("/raw/", r["iframe"]["src"])            # raw/ 命名空间（相对引用前提）
-        self.assertIn("hi", (r["iframe"]["text"] or ""))      # **真的把文档渲染进去了**
-        # iframe 默认只有 ~300×150：必须显式给尺寸，否则页面缩成中间一小块（真机截图发现）
-        self.assertGreater(r["iframe"]["w"], 320)  # 预览在 410px pane 内
-        self.assertGreater(r["iframe"]["h"], r["iframe"]["vh"] * 0.5)
-        self.assertTrue(r["noticeGone"])                      # 不再出现"不支持行内预览"
-        # iframe 内的**用户文档**根滚动条也要套用我们那套（thin + 默认隐形 + 悬停显形）
-        self.assertIsNotNone(r["iframeSb"], "应能读到 iframe 文档（同源）")
-        self.assertTrue(r["iframeSb"].get("injected"), "预览形态应注入滚动条样式")
-        self.assertEqual(r["iframeSb"].get("width"), "thin", "iframe 根滚动条应为细样式")
-        self.assertTrue(str(r["iframeSb"].get("idle", "")).startswith("rgba(0, 0, 0, 0)"),
-                        "桌面（hover:hover）默认应隐形")
-        self.assertFalse(str(r["iframeSb"].get("hover", "")).startswith("rgba(0, 0, 0, 0)"),
-                         "鼠标移入 iframe 后应显形")
-        # 网页预览的圆角不得有被抗锯齿混出的白边（用户报"像扣图没抠干净"）
-        self.assertTrue(r["fringe"]["wrapped"], "iframe 应包在圆角容器里")
-        self.assertEqual(r["fringe"]["iframeBg"], "rgba(0, 0, 0, 0)", "iframe 自身不得带白底")
-        self.assertEqual(r["fringe"]["wrapBg"], "rgba(0, 0, 0, 0)",
-                         "圆角容器也不得带白底（任何被圆角裁的白层都会混出亮边）")
-        self.assertEqual(r["fringe"]["wrapOverflow"], "hidden", "圆角由容器可靠裁剪")
-        self.assertTrue(r["fringe"]["backstop"],
-                        "页面自己没写背景时应注入内部白底")
-        self.assertLessEqual(r["fringe"]["cornerMax"], 60,
-                             "深色页圆角不得出现白边（修复前实测最亮 78）")
-
-    def test_browser_media_playback_and_fallback(self):
-        """媒体走**浏览器原生控件 + 客户端解码**。
-
-        - 合成 PCM WAV → 真解码（`readyState>=1`、`duration>0`），证明"能播"不是嘴上说说；
-        - 无效 mp4 → 先拿到 `<video controls preload=metadata>`（且**无 autoplay**、有 playsinline），
-          随后解码失败必须出现**可操作**回退提示（该场景会有媒体错误日志，故不断言"无 JS 错误"）；
-        - 网格对媒体只给字形，**不预载**（否则一页几十个视频会同时拉流）。
-        """
-        r = self._probe("media")
-        self.assertEqual(r["gridGlyphs"], 2)              # 视频 + 音频各一个字形
-        self.assertEqual(r["gridMediaPreload"], 0)        # 列表页不预载媒体
-        self.assertEqual(r["audio"]["controls"], True)
-        self.assertEqual(r["audio"]["preload"], "metadata")
-        self.assertFalse(r["audio"]["autoplay"])          # 不自动播放
-        self.assertTrue(r["audio"]["paused"])
-        self.assertGreaterEqual(r["audio"]["readyState"], 1)   # 真的解码出了元数据
-        self.assertGreater(r["audio"]["duration"], 0.1)        # 真的读出了时长
-        self.assertTrue(r["rawForMedia"])                 # 解码失败时的逃生口
-        self.assertIsNotNone(r["video"], "应创建 <video> 元素")
-        self.assertEqual(r["video"]["tag"], "VIDEO")
-        self.assertTrue(r["video"]["controls"])
-        self.assertEqual(r["video"]["preload"], "metadata")
-        self.assertFalse(r["video"]["autoplay"])
-        self.assertTrue(r["video"]["playsinline"])
-        self.assertTrue(r["videoFallback"], "无法解码时必须给可操作回退提示")
-
-    def test_browser_refresh_rescans_disk(self):
-        """（用户实机缺陷）：点「刷新」要能刷出**新增**文件。
-
-        真浏览器 + 真写盘：`before` → 写入一个新文件 → 点 #refresh → 断言新文件出现在
-        列表、原有行一条不丢、`location.href` 未变（不是整页 reload）；再删掉该文件重复
-        一次，断言它会消失（客户端按服务端返回值收敛索引，而不是只做并集）。
-        """
-        d = os.path.join(self._tmp.name, "rscan")
-        os.makedirs(d)
-        for n in ("alpha.txt", "beta.txt"):
-            self._write(os.path.join("rscan", n), n.encode())
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        r = _run_browser_probe(self, "refresh", res["url"], extra_env={"PEEK_PROBE_DIR": d})
-        self.assertEqual(sorted(r["before"]), ["alpha.txt", "beta.txt"])
-        self.assertIn("later-added.txt", r["after"], r)
-        for n in ("alpha.txt", "beta.txt"):            # 原有行不得丢
-            self.assertIn(n, r["after"], r)
-        self.assertTrue(r["hrefStable"], "刷新不得整页导航（旧实现是 location.reload）")
-        self.assertIn("新增", r["toast"])
-        self.assertEqual(sorted(r["afterDelete"]), ["alpha.txt", "beta.txt"], r)
 
 
 
-    def test_type_icon_glyphs_have_similar_visual_weight(self):
-        """：各类型桶的图标**视觉重量要一致**（用户实机反馈"文档类偏小"）。
-
-        实测根因：同为 16px 方框与 1.7 描边，folder/img/video 的字形占 x3..21（宽 18），
-        而 txt/html/other 只占 **x6..18（宽 12）**——同一方框里窄三分之一。
-
-        这里按 24 视图单位做**比例断言**（不写死像素→缩放/主题/配色改动都不受影响）。
-        刻意**在真浏览器里量**（`getBBox` 并集）：Python 侧解析 SVG 路径要处理圆弧/相对
-        坐标，本用例第一版就栽在 `a2 2 0 0 1 2-2` 上，不值得为断言再造半个解析器。
-        """
-        r = self._probe("icons")
-        exts = {x["k"]: (x["w"], x["h"]) for x in r["icons"]}
-        for bucket in ("folder", "txt", "html", "other", "img", "video", "audio", "disk"):
-            self.assertIn(bucket, exts, "应覆盖 %s 桶" % bucket)
-        for k, (w, h) in exts.items():
-            self.assertGreaterEqual(min(w, h), 14, "%s 字形太小：%s" % (k, (w, h)))
-            self.assertLessEqual(max(w, h), 20, "%s 字形过大：%s" % (k, (w, h)))
-        ref = min(exts["folder"][0], exts["img"][0])     # 参照：宽 18
-        for k in ("txt", "html", "other"):
-            self.assertLessEqual(abs(exts[k][0] - ref), 2,
-                                 "%s 宽 %s 与参照 %s 差太多（「文档偏小」回归）" % (k, exts[k][0], ref))
-
-    def test_browser_mobile_command_input_font(self):
-        """390px 命令栏输入框 16px（iOS 聚焦不放大），1280px 仍 13px。"""
-        d = os.path.join(self._tmp.name, "cmdzoom")
-        os.makedirs(d)
-        self._write(os.path.join("cmdzoom", "a.txt"), b"x")
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        js = _JS_MOBILE_CMD_FONT.replace("URLV", json.dumps(res["url"]))
-        r = _run_probe_js(self, js)
-        self.assertEqual(r["errors"], [])
-        self.assertEqual(r["mobile"], "16px")
-        self.assertEqual(r["mobileAfterFocus"], "16px")
-        self.assertEqual(r["desktop"], "13px")
-
-    def test_browser_account_menu(self):
-        """右上角 X 退役；点品牌开菜单，Esc 关闭并回焦；
-        关闭服务经菜单内两步确认（含 TTL 入口），cancel 复位且默认焦点 cancel。"""
-        r = self._probe("account")
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        self.assertTrue(r["menuBefore"])
-        self.assertIn("账户", r["brandTitle"])
-        self.assertTrue(r["menuOpen"])
-        self.assertEqual(r["expanded"], "true")
-        self.assertEqual(r["label"], "close preview")
-        self.assertEqual(r["focus"], "acctAction")
-        self.assertTrue(r["menuClosed"])
-        self.assertEqual(r["expandedClosed"], "false")
-        self.assertEqual(r["focusBack"], "acctBtn")
-        # TTL 关闭服务 → 账户菜单两步（不再弹 closeOv），默认焦点 cancel
-        self.assertTrue(r["ttlAsk"]["menuOpen"])
-        self.assertFalse(r["ttlAsk"]["confirmHidden"])
-        self.assertFalse(r["ttlAsk"]["cancelHidden"])
-        self.assertTrue(r["ttlAsk"]["actionHidden"])
-        self.assertEqual(r["ttlAsk"]["confirmText"], "confirm close")
-        self.assertEqual(r["ttlAsk"]["focus"], "acctCancel")
-        self.assertTrue(r["ttlReset"]["confirmHidden"])
-        self.assertTrue(r["ttlReset"]["cancelHidden"])
-        self.assertFalse(r["ttlReset"]["actionHidden"])
-        self.assertEqual(r["ttlReset"]["actionText"], "close preview")
-        self.assertEqual(r["ttlReset"]["focus"], "acctAction")
-        # 动作项同样两步；cancel 复位到动作项
-        self.assertTrue(r["acctArm"]["menuOpen"])
-        self.assertFalse(r["acctArm"]["confirmHidden"])
-        self.assertFalse(r["acctArm"]["cancelHidden"])
-        self.assertTrue(r["acctArm"]["actionHidden"])
-        self.assertEqual(r["acctArm"]["confirmText"], "confirm close")
-        self.assertEqual(r["acctArm"]["focus"], "acctCancel")
-        self.assertTrue(r["acctReset"]["confirmHidden"])
-        self.assertTrue(r["acctReset"]["cancelHidden"])
-        self.assertFalse(r["acctReset"]["actionHidden"])
-        self.assertEqual(r["acctReset"]["actionText"], "close preview")
 
 
-class TestSingleFileRenderBrowser(PreviewTestBase):
-    """：单文件预览的**真机渲染契约**（缺依赖 skip 而非 fail）。
-
-    单文件模式此前只有子串断言：SVG 的覆盖层注在 `</svg>` 之后、整个文档变成 XML 错误
-    页，用例却因为只查 `id="peekTtl"` 在场而一直绿。这里钉"用户真正看到的东西"。
-    """
-
-    def test_browser_single_svg_renders_without_parser_error(self):
-        """单 SVG 必须是可渲染的 HTML 壳，而不是 XML 错误页。"""
-        f = self._write("s.svg", b"<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>"
-                                 b"<rect width='20' height='20' fill='red'/></svg>")
-        res = ds.serve_preview_files([f], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        r = _run_single_file_probe(self, res["url"])
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        self.assertFalse(r["hasParserError"], "SVG 不得变成 XML 错误页")
-        self.assertEqual(r["contentType"], "text/html")
-        self.assertGreaterEqual(r["svgCount"], 1, "原 SVG 必须真的渲染出来")
-        self.assertNotIn("__PEEK_SINGLE_BODY__", r["bodyText"])
-
-    def test_browser_single_html_relative_image_loads(self):
-        """单 HTML 的 `src="a.png"` 必须真的解码成功（不是静默 404）。"""
-        self._write("a.png", _real_png_bytes())
-        f = self._write("p.html", b"<html><body><h1>pic</h1><img src='a.png'></body></html>")
-        res = ds.serve_preview_files([f], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        r = _run_single_file_probe(self, res["url"])
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        self.assertEqual(r["httpFailures"], [], "页内相对引用不得 404")
-        self.assertGreater(r["imgNaturalWidth"], 0, "相对引用的图片必须真的解码成功")
-        self.assertNotIn("__PEEK_SINGLE_BODY__", r["bodyText"])
 
 
-class TestPreviewScrollBrowser(PreviewTestBase):
-    """灯箱文本预览的滚轮回归（真浏览器，缺依赖 skip）。"""
-
-    def test_browser_wheel_scrolls_text_lightbox(self):
-        d = os.path.join(self._tmp.name, "scroll")
-        os.makedirs(d)
-        with open(os.path.join(d, "long.txt"), "w", encoding="utf-8") as fh:
-            fh.write("".join("line %d\n" % i for i in range(500)))
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        r = _run_wheel_probe(self, res["url"])
-        self.assertEqual(r["errors"], [])
-        self.assertGreater(r["after"]["pre"], 0,
-                           "滚轮必须滚动灯箱文本，而不是被转发给列表")
 
 
-class TestPreviewPageScale(PreviewTestBase):
-    """5000 文件规模的首屏与交互预算。
-
-    本机（树莓派 / SD 卡）实测：首屏可交互 **794ms**、类型筛选 **36ms**、排序 **28ms**、
-    翻页 **22ms**（本用例的断言留了约 2× 余量以免在负载波动时抖动；规格目标仍是
-    `<1s / <50ms`，实测值记在#22）。优化前这三项分别是
-    895 / 139 / 135 / 138ms，瓶颈是每次重排都重建 zh collator。
-    """
-
-    def test_5000_files_first_paint_and_interaction_budget(self):
-        d = os.path.join(self._tmp.name, "many")
-        os.makedirs(d, exist_ok=True)
-        for i in range(5000):
-            with open(os.path.join(d, "f%05d.txt" % i), "w"):
-                pass
-        res = ds.serve_preview_files([d], ttl_minutes=0)
-        self.assertTrue(res["success"], res)
-        r = _run_browser_probe(self, "scale", res["url"])
-        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
-        self.assertEqual(r["rows"], 100)                          # 每页 100（默认）
-        self.assertEqual(r["count"], "total 5000 · dirs 0 · shown 5000")   # 唯一计数真值
-        self.assertLessEqual(r["ready"], 1200, "首屏可交互（规格 <1000ms）")
-        self.assertLessEqual(r["filterMs"], 80, "类型筛选（规格 <50ms）")
-        self.assertLessEqual(r["sortMs"], 80, "排序（规格 <50ms）")
-        self.assertLessEqual(r["pageMs"], 80, "翻页（规格 <50ms）")
-        self.assertEqual(r["rowsPage2"], 100)                     # 翻到第 2 页仍有 100 行
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+
+
+
+
+
+
+
+
 
 
 class TestServiceConfig(unittest.TestCase):
@@ -7762,127 +2466,8 @@ class TestStateConcurrency(unittest.TestCase):
         self.assertEqual(len(set(keys)), 120, "并发登记出现重复 key")
 
 
-@unittest.skipUnless(os.name == "posix", "服务模式依赖 POSIX 文件锁/权限")
-class TestServiceRun(unittest.TestCase):
+class TestServiceRun(ServiceRunTestCase):
     """M2a：run 服务骨架（根校验 / healthz / 单实例锁 / SIGTERM）。"""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root1 = os.path.join(self._tmp.name, "files")
-        self.root2 = os.path.join(self._tmp.name, "media")
-        os.makedirs(self.root1)
-        os.makedirs(self.root2)
-        self.data = os.path.join(self._tmp.name, "data")
-        self._env = mock.patch.dict(os.environ, {
-            "PEEKSERVER_CONFIG": "",
-            "XDG_CONFIG_HOME": os.path.join(self._tmp.name, "config"),
-            "XDG_DATA_HOME": os.path.join(self._tmp.name, "share"),
-        })
-        self._env.start()
-        self.addCleanup(self._env.stop)
-
-    @staticmethod
-    def _free_port():
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            sock.bind(("127.0.0.1", 0))
-            return sock.getsockname()[1]
-        finally:
-            sock.close()
-
-    def _terminate(self, proc):
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        for stream in (proc.stdout, proc.stderr):
-            if stream is not None:
-                stream.close()
-
-    def _start(self, *extra, data=None, allow=True):
-        port = self._free_port()
-        data_dir = data or self.data
-        ds.auth_set_password(data_dir, "admin", "test-password")
-        argv = [sys.executable, "peekserver.py", "run"]
-        if allow:
-            argv += ["--allow", self.root1, "--allow", self.root2]
-        argv += ["--host", "127.0.0.1", "--port", str(port),
-                 "--data-dir", data_dir]
-        argv.extend(extra)
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True)
-        self.addCleanup(self._terminate, proc)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                out, err = proc.communicate()
-                self.fail("run 提前退出：stdout=%r stderr=%r" % (out, err))
-            try:
-                with urllib.request.urlopen(
-                        "http://127.0.0.1:%d/healthz" % port, timeout=1) as resp:
-                    if resp.status == 200:
-                        return proc, port
-            except (urllib.error.URLError, ConnectionError, OSError):
-                time.sleep(0.05)
-        self.fail("run 未在 10s 内就绪")
-
-    @staticmethod
-    def _opener():
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        opener.jar = jar
-        return opener
-
-    @staticmethod
-    def _opener_no_redirect():
-        """带 cookie 但不跟随 303 的 opener（断言 PRG 的状态码 / Location / 头）。"""
-        jar = http.cookiejar.CookieJar()
-        return urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
-
-    def _login(self, port, password="test-password", username="admin"):
-        base = "http://127.0.0.1:%d" % port
-        opener = self._opener()
-        with opener.open(base + "/login", timeout=3) as resp:
-            page = resp.read().decode("utf-8")
-        csrf = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
-        data = urllib.parse.urlencode({
-            "csrf": csrf, "username": username, "password": password, "next": "/",
-        }).encode("utf-8")
-        req = urllib.request.Request(base + "/login", data=data, method="POST")
-        with opener.open(req, timeout=3) as resp:
-            self.assertEqual(resp.status, 200)
-            self.assertIn("window.DS_SERVICE=1", resp.read().decode("utf-8"))
-        return opener
-
-    def _csrf(self, opener, base):
-        with opener.open(base + "/", timeout=3) as resp:
-            page = resp.read().decode("utf-8")
-        match = re.search(r"window\.DS_CSRF='([^']*)'", page)
-        self.assertIsNotNone(match)
-        return match.group(1)
-
-    def _write_plugin(self, name="chat-demo", manifest=None, entry=True, root=None):
-        folder = os.path.join(root or os.path.join(self.data, "plugins"), name)
-        assets = os.path.join(folder, "assets")
-        os.makedirs(assets)
-        if entry:
-            with open(os.path.join(assets, "index.html"), "w", encoding="utf-8") as fh:
-                fh.write("<html><body>demo</body></html>")
-        base = {"api": 1, "id": name, "title": "DeepSeek", "version": "0.1.2",
-                "type": "static", "group": "plugins", "order": 10, "origin": "path",
-                "entry": "index.html", "assets": "assets", "data": "data",
-                "capabilities": ["net"], "network": ["https://api.deepseek.com"],
-                "license": "MIT"}
-        if manifest:
-            base.update(manifest)
-        with open(os.path.join(folder, "plugin.json"), "w", encoding="utf-8") as fh:
-            json.dump(base, fh)
-        return folder
 
     def test_plugin_manifest_validation(self):
         """v1 静态清单加载；v0.1 url/service/subdomain 只告警跳过。"""
@@ -7909,6 +2494,7 @@ class TestServiceRun(unittest.TestCase):
         self.assertIn("frame-src 'self';", csp)
         self.assertNotIn("script-src 'self'", csp)
 
+
     def test_plugin_path_token(self):
         """path launch token 绑定 plugin id、可验签、篡改失效。"""
         secret = b"x" * 32
@@ -7918,6 +2504,7 @@ class TestServiceRun(unittest.TestCase):
         self.assertFalse(ds._plugin_path_verify(secret, "chat-demo", token[:-1] + "x"))
         self.assertFalse(ds._plugin_path_verify(secret, "chat-demo", ""))
         self.assertFalse(ds._plugin_path_verify(b"y" * 32, "chat-demo", token))
+
 
     def test_plugins_dir_config(self):
         """plugins.dir env > config > 默认 data_dir/plugins；相对配置目录。"""
@@ -7947,6 +2534,7 @@ class TestServiceRun(unittest.TestCase):
                 os.environ.pop("PEEKSERVER_PLUGINS_DIR", None)
             else:
                 os.environ["PEEKSERVER_PLUGINS_DIR"] = old
+
 
     def test_plugin_page_and_csp(self):
         """path 插件进入侧栏、launch token URL、frame-src self、直开 token。"""
@@ -8035,6 +2623,7 @@ class TestServiceRun(unittest.TestCase):
         self.assertTrue(proxied.get("ok"))
         self.assertNotIn("version", proxied)
 
+
     def test_share_history_clear_rejects_invalid_ord(self):
         """ord 非法/负数必须 400，不能退化成“清空整条分享的 revision”。"""
         with open(os.path.join(self.root1, "hist.txt"), "w", encoding="utf-8") as fh:
@@ -8069,6 +2658,7 @@ class TestServiceRun(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(left, 1)
+
 
     def test_ls_and_file_route_reject_symlink_swap(self):
         """缓存目录/文件被换成根外软链后，/ls 与 /f 都不能越界读取。"""
@@ -8113,47 +2703,6 @@ class TestServiceRun(unittest.TestCase):
             names = [it["n"] for it in payload.get("files", [])]
             self.assertNotIn("secret.txt", names, "目录导航越界登记了根外文件")
 
-
-    def _plugin_storage(self, opener, base, csrf, pid, payload, headers=None):
-        hdrs = {"Content-Type": "application/json", "X-CSRF-Token": csrf}
-        hdrs.update(headers or {})
-        req = urllib.request.Request(
-            base + "/api/plugins/" + pid + "/storage",
-            data=json.dumps(payload).encode("utf-8"), method="POST", headers=hdrs)
-        try:
-            with opener.open(req, timeout=8) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", "replace")
-            try:
-                return exc.code, json.loads(body)
-            except ValueError:
-                return exc.code, {"raw": body}
-
-    def _plugin_post(self, opener, base, path, csrf, payload=None, data=None,
-                     headers=None):
-        """插件 API 的通用 POST（JSON 或原始块），返回 (status, json)。"""
-        hdrs = {"X-CSRF-Token": csrf}
-        body = b""
-        if payload is not None:
-            body = json.dumps(payload).encode("utf-8")
-            hdrs["Content-Type"] = "application/json"
-        elif data is not None:
-            body = data
-            hdrs["Content-Type"] = "application/octet-stream"
-        hdrs.update(headers or {})
-        req = urllib.request.Request(base + path, data=body, method="POST",
-                                     headers=hdrs)
-        try:
-            with opener.open(req, timeout=20) as resp:
-                raw = resp.read().decode("utf-8")
-                return resp.status, (json.loads(raw) if raw else {})
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", "replace")
-            try:
-                return exc.code, json.loads(raw)
-            except ValueError:
-                return exc.code, {"raw": raw}
 
     def test_plugin_storage_roundtrip_and_restart(self):
         """put/get/getAll/delete/clear/batch；重启后仍在；插件数据独立。"""
@@ -8225,6 +2774,7 @@ class TestServiceRun(unittest.TestCase):
             {"op": "get", "store": "settings", "key": "k1"})
         self.assertEqual(body.get("value"), val)
 
+
     def test_plugin_storage_requires_login_csrf_origin(self):
         """API 必须 session + CSRF + Origin，不能成为匿名写入口。"""
         self._write_plugin()
@@ -8246,6 +2796,7 @@ class TestServiceRun(unittest.TestCase):
             {"op": "put", "store": "s", "key": "k", "value": 1},
             headers={"Origin": "http://evil.example"})
         self.assertEqual(status, 403)
+
 
     def test_plugin_storage_quota_and_batch_atomic(self):
         """总配额/单条/批次超限 413，整批回滚。"""
@@ -8301,6 +2852,7 @@ class TestServiceRun(unittest.TestCase):
         self.assertEqual(status, 413, body)
         self.assertEqual(body.get("code"), "too_large")
 
+
     def test_plugin_getall_pagination(self):
         """getAll limit/cursor 分页；bridge 用它避免整店一次序列化。"""
         self._write_plugin()
@@ -8326,6 +2878,7 @@ class TestServiceRun(unittest.TestCase):
         self.assertEqual(body["values"], [3])
         self.assertEqual(body["next"], "")
 
+
     def test_plugin_quota_counts_key_bytes(self):
         """配额按 key+value 计；512B key 不再免费。"""
         with tempfile.TemporaryDirectory() as tmp:
@@ -8343,6 +2896,7 @@ class TestServiceRun(unittest.TestCase):
                 self.assertEqual(ctx.exception.code, "quota")
             finally:
                 conn.close()
+
 
     def test_plugin_quota_is_serialized(self):
         """used 在 BEGIN IMMEDIATE 之后读，两个并发 put 不能同时越过配额。"""
@@ -8367,6 +2921,7 @@ class TestServiceRun(unittest.TestCase):
             self.assertIn("ok", results)
             self.assertIn(413, results)
 
+
     def test_plugin_blob_upload_download_and_quota(self):
         """独立 blob 端点支持 >16 MiB；引用值可读回；配额计入 blob。"""
         self._write_plugin()
@@ -8385,6 +2940,7 @@ class TestServiceRun(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             opener.open(req, timeout=30)
         self.assertEqual(ctx.exception.code, 413)
+
 
     def test_plugin_blob_roundtrip(self):
         """>16 MiB blob 可流式上传/读回，kv 只存引用。"""
@@ -8420,6 +2976,7 @@ class TestServiceRun(unittest.TestCase):
             self.assertEqual(resp.headers.get("Content-Type"),
                              "application/octet-stream")
 
+
     def test_plugin_blob_gc_drops_unreferenced(self):
         """kv 删除引用后，超过宽限期的 blob 由 GC 删除并释放配额。"""
         self._write_plugin()
@@ -8454,14 +3011,6 @@ class TestServiceRun(unittest.TestCase):
                         timeout=5)
         self.assertEqual(ctx.exception.code, 404)
 
-    @staticmethod
-    def _plugin_gc_seed(conn, blob_dir, blob_id, created_at):
-        """GC 用例的 blob 行 + 文件（不提交事务，由调用方 commit）。"""
-        conn.execute(
-            "INSERT INTO blobs(id,size,type,created_at) VALUES(?,?,?,?)",
-            (blob_id, 4, "application/octet-stream", created_at))
-        with open(os.path.join(blob_dir, blob_id), "wb") as fh:
-            fh.write(b"data")
 
     def test_plugin_blob_gc_fast_path_skips_kv_scan(self):
         """0 blob / 全部未过宽限期时不解析 kv（旧行为每次全表读）。
@@ -8484,6 +3033,7 @@ class TestServiceRun(unittest.TestCase):
                     ds._plugin_blob_gc(conn, plugin)          # 有 blob 但未过宽限期
             finally:
                 conn.close()
+
 
     def test_plugin_blob_gc_reference_snapshot_inside_transaction(self):
         """引用快照在 `BEGIN IMMEDIATE` 内，且只删无引用/过期的 blob。
@@ -8525,6 +3075,7 @@ class TestServiceRun(unittest.TestCase):
             finally:
                 conn.close()
 
+
     def test_plugin_blob_gc_snapshot_read_error_keeps_blobs(self):
         """引用快照读失败必须回滚，不能把“读不到”当空引用集删 blob。
 
@@ -8550,6 +3101,7 @@ class TestServiceRun(unittest.TestCase):
                 self.assertTrue(os.path.exists(os.path.join(blob_dir, blob_id)))
             finally:
                 conn.close()
+
 
     def test_plugin_blob_session_resume_and_complete(self):
         """分片会话按 Content-Range 续传；完成后转正式 blob 且可读回。"""
@@ -8602,6 +3154,7 @@ class TestServiceRun(unittest.TestCase):
         finally:
             conn.close()
 
+
     def test_plugin_blob_session_validation_and_auth(self):
         """分片同样要登录 + CSRF；缺/错 Content-Range 显式 400。"""
         self._write_plugin()
@@ -8635,6 +3188,7 @@ class TestServiceRun(unittest.TestCase):
             opener, base, path + "/complete", csrf, payload={})
         self.assertEqual((status, body.get("code")), (409, "incomplete"))
 
+
     def test_plugin_blob_session_reserves_quota(self):
         """在途会话按 size 预留配额，普通写入不能吃掉预留空间。"""
         self._write_plugin()
@@ -8663,6 +3217,7 @@ class TestServiceRun(unittest.TestCase):
             {"op": "put", "store": "s", "key": "k",
              "value": "x" * (900 * 1024)})
         self.assertEqual(status, 200, body)
+
 
     def test_plugin_blob_session_cancel_and_sweep(self):
         """取消立即删块；超龄会话由 sweeper 清理并释放预留。"""
@@ -8729,6 +3284,7 @@ class TestServiceRun(unittest.TestCase):
             {"size": chunk})
         self.assertEqual(status, 200, body)
 
+
     def test_plugin_launch_endpoint_and_nonce(self):
         """launch 刷新 + HTML 注入 nonce 握手脚本 + 去掉 microphone。"""
         self._write_plugin()
@@ -8748,6 +3304,7 @@ class TestServiceRun(unittest.TestCase):
         self.assertIn("script-src 'self' 'nonce-", csp)
         page = self._page(opener, base)
         self.assertNotIn('allow="microphone"', page)
+
 
     def test_plugin_storage_bridge_roundtrip(self):
         """iframe 通过父页 bridge 写 Blob/对象，再从服务端读回 Blob。"""
@@ -8801,6 +3358,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');""")
         self.assertEqual(blob["__peek_blob_ref__"].get("size"), 10, stored)
         self.assertTrue(blob["__peek_blob_ref__"].get("id"), stored)
 
+
     def test_plugin_blob_chunked_bridge_roundtrip(self):
         """>块大小的 Blob 经 bridge 分片上传，读回字节数一致。"""
         size = 3 * 1024 * 1024
@@ -8850,6 +3408,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         ref = report["stored"]["value"]["blob"]
         self.assertEqual(ref["__peek_blob_ref__"]["size"], size, report)
 
+
     def test_plugin_legacy_import_from_a1_indexeddb(self):
         """打开插件时发现 A1 旧数据，pane 内横幅提示并导入 A2，旧库保留。"""
         self._write_plugin()
@@ -8874,6 +3433,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                          + ref["__peek_blob_ref__"]["id"], timeout=10) as resp:
             self.assertEqual(resp.read(), b"legacy-blob")
 
+
     def test_plugin_storage_rejects_bad_input(self):
         """未知 op/store/key/插件 400/404，不落盘。"""
         self._write_plugin()
@@ -8895,6 +3455,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             {"op": "get", "store": "s", "key": "k"})
         self.assertEqual(status, 404)
 
+
     def test_run_warns_removed_roots(self):
         """根被移除后，下次启动提示其 .trash 不再被扫描。"""
         proc1, _port1 = self._start()
@@ -8910,6 +3471,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("已移除的根", err2)
         self.assertIn(os.path.realpath(self.root2), err2)
         self.assertIn("trash list --root-path", err2)
+
 
     def test_health_and_index(self):
         _proc, port = self._start()
@@ -8945,6 +3507,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             opener.open(base + "/nope", timeout=3)
         self.assertEqual(ctx.exception.code, 404)
 
+
     def test_authenticated_pages_and_json_disable_caching(self):
         _proc, port = self._start()
         opener = self._login(port)
@@ -8952,6 +3515,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         for path in ("/", "/shares", "/trash", "/hosting"):
             with opener.open(base + path, timeout=3) as resp:
                 self.assertEqual(resp.headers.get("Cache-Control"), "no-store", path)
+
 
     def test_share_action_rejects_opaque_origin(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -8972,6 +3536,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             base + share["path"] + "/revoke", data=b"", method="POST")
         with self._opener().open(no_origin, timeout=3) as resp:
             self.assertEqual(resp.status, 200)
+
 
     def test_share_closed_page_static_command_line(self):
         os.makedirs(os.path.join(self.root1, "inbox"))
@@ -9017,6 +3582,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("$ receive:", page)
         self.assertIn(">ended<", page)
 
+
     def test_password_change_invalidates_existing_session(self):
         _proc, port = self._start()
         opener = self._login(port)
@@ -9025,6 +3591,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertGreaterEqual(info["revoked"], 1)
         with opener.open(base + "/", timeout=3) as resp:
             self.assertIn("/login", resp.geturl())
+
 
     def test_run_uses_config_file_roots(self):
         """只给 --config、不给 --allow，也能用配置里的 roots 启动。"""
@@ -9044,6 +3611,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("<b>cfg-home</b>", page)
         self.assertIn("<title>PeekServer · cfg-home</title>", page)
 
+
     def test_service_name_in_header_and_title(self):
         """--name 覆盖顶栏；浏览器标题带实例名；根名仍在 title 悬停里。"""
         _proc, port = self._start("--name", "home")
@@ -9052,6 +3620,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("<b>home</b>", page)
         self.assertIn("<title>PeekServer · home</title>", page)
         self.assertRegex(page, r'class="path" title="[^"]+"><b>home</b>')
+
 
     def test_browser_markdown_task_toggle_writes_file(self):
         """预览里点任务框立即写盘、再点取消；长文保存后不跳回顶部。"""
@@ -9081,6 +3650,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             text = fh.read()
         self.assertIn("- [ ] first", text)
         self.assertIn("- [x] done", text)
+
 
     def test_browser_rename_blur_cancels_command(self):
         """rename 命令在预览/进目录时失焦取消，不留下旧目标。"""
@@ -9113,6 +3683,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(r["afterDir"]["placeholder"], "filter files…")
         self.assertTrue(os.path.exists(os.path.join(self.root1, "one.txt")))
         self.assertTrue(os.path.exists(os.path.join(self.root1, "two.txt")))
+
 
     def test_browser_preview_resizer(self):
         """预览 pane 默认 38vw、可拖 360–760、记忆、双击复位、手机隐藏。"""
@@ -9200,6 +3771,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(r["mob"]["resizer"], "none")
         self.assertEqual(r["mob"]["list"], "none")
 
+
     def test_browser_preview_name_click_rename(self):
         """预览头文件名虚线 + 单击走顶部命令行；全屏不响应。"""
         with open(os.path.join(self.root1, "one.txt"), "w", encoding="utf-8") as fh:
@@ -9238,29 +3810,6 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(os.path.exists(os.path.join(self.root1, "renamed.txt")))
         self.assertTrue(os.path.exists(os.path.join(self.root1, "two.txt")))
 
-    @staticmethod
-    def _zip_form_body(csrf, keys=(), dirs=(), pid=""):
-        fields = [("csrf", csrf)]
-        fields += [("k", key) for key in keys]
-        fields += [("d", did) for did in dirs]
-        if pid:
-            fields.append(("pid", pid))
-        return urllib.parse.urlencode(fields).encode("utf-8")
-
-    def _zip_form(self, opener, base, csrf, keys=(), dirs=(), pid=""):
-        req = urllib.request.Request(
-            base + "/zip", data=self._zip_form_body(csrf, keys, dirs, pid), method="POST",
-            headers={"Content-Type": "application/x-www-form-urlencoded"})
-        return opener.open(req, timeout=15)
-
-    def _zip_plan(self, opener, base, csrf, keys=(), dirs=()):
-        req = urllib.request.Request(
-            base + "/zip?plan=1",
-            data=json.dumps({"files": list(keys), "dirs": list(dirs)}).encode("utf-8"),
-            method="POST",
-            headers={"Content-Type": "application/json", "X-CSRF-Token": csrf})
-        with opener.open(req, timeout=15) as resp:
-            return json.loads(resp.read().decode("utf-8"))
 
     def test_zip_folder_recurses_and_skips(self):
         """目录递归；跳过隐藏项、软链、.trash；node_modules 正常包含。"""
@@ -9296,6 +3845,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertFalse(any(".hidden" in n or ".secret" in n or ".trash" in n for n in names))
         self.assertNotIn("folder/link.txt", names)
 
+
     def test_zip_empty_folder_and_plan(self):
         """空目录在 plan 里 files=0/dirs=1，实际 zip 写入 `empty/` 条目。"""
         empty = os.path.join(self.root1, "empty")
@@ -9324,6 +3874,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self._zip_form(opener, base, csrf, pid="nope")
         self.assertEqual(ctx.exception.code, 410)
 
+
     def test_zip_plan_requires_csrf(self):
         """plan 也是写门禁后的接口，缺 CSRF 必须 403。"""
         _proc, port = self._start()
@@ -9336,6 +3887,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             opener.open(req, timeout=5)
         self.assertEqual(ctx.exception.code, 403)
 
+
     def test_folder_zip_ui_contract(self):
         """页面有打包状态条，选中目录也会显示 download。"""
         _proc, port = self._start()
@@ -9346,6 +3898,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("ZIP.busy", page)
         self.assertIn("nf>=2||nd>0", page)
         self.assertIn("/zip?plan=1", page)
+
 
     def test_preview_route_html_svg_and_assets(self):
         """/pv 以 inline + sandbox CSP 提供 HTML/SVG，相对资产可解析。"""
@@ -9381,6 +3934,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertEqual(resp.headers.get("Content-Type"), "image/svg+xml")
             self.assertIn("sandbox allow-scripts",
                           resp.headers.get("Content-Security-Policy", ""))
+
 
     def test_preview_online_tokens_and_csp(self):
         """pv/pvn 双签名 token；联网版放开子资源与 connect-src，改 net 位即 404。"""
@@ -9422,6 +3976,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             anon.open(base + bad, timeout=3)
         self.assertEqual(ctx.exception.code, 404)
 
+
     def test_preview_tool_css(self):
         """__peek.css 提供 tokens + 系统深色，且对 opaque-origin iframe 可加载。"""
         with open(os.path.join(self.root1, "tool.html"), "w", encoding="utf-8") as fh:
@@ -9446,6 +4001,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("--font-cjk", css)                       # self.assertIn('"PingFang SC"', css)
         self.assertIn('"Microsoft YaHei UI"', css)
         self.assertNotIn("Fusion Pixel", css)
+
 
     def test_preview_route_signed_token_and_whitelist(self):
         """/pv 用短 TTL 签名 token（iframe 无 cookie）；未知/穿越/软链 404。"""
@@ -9475,6 +4031,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                 anon.open(base + path, timeout=3)
             self.assertEqual(ctx.exception.code, 404, path)
 
+
     def test_multi_root_root_tree_contract(self):
         """多根时根作为 DIR 树节点；/ls/<root_id> 可进入；顶层写操作收口。"""
         _proc, port = self._start()
@@ -9490,6 +4047,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("function syncRootRec", page)
         self.assertIn("select a root in DIR", page)
         self.assertIn("syncRootRec(r)", page)
+
 
     def test_ls_keys_are_unique_across_roots(self):
         """不同根下的同名文件不得拿到同一个白名单 key。"""
@@ -9516,6 +4074,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(len(keys), 3)
         self.assertEqual(len(set(keys)), 3, keys)
 
+
     def test_html_preview_ui_contract(self):
         """灯箱默认沙箱渲染；< > 编辑时禁用不隐藏；无新图标。"""
         with open(os.path.join(self.root1, "page.html"), "w", encoding="utf-8") as fh:
@@ -9531,6 +4090,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("_lbPvUrl", page)
         self.assertIn('_pvFreeze(true)', page)
         self.assertNotIn('$("lbPrev").hidden=true', page)
+
 
     def test_marks_routes_are_gone(self):
         """服务模式同样不再提供 marks 三条路由（带 CSRF 走完写入门禁后应 404）。"""
@@ -9551,6 +4111,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 opener.open(req, timeout=3)
             self.assertEqual(ctx.exception.code, 404)
+
 
     def test_hidden_files_toggle(self):
         """默认不发布隐藏项；开启后列表/下载/懒展开可用，关闭后 URL 404。"""
@@ -9622,6 +4183,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             opener.open(req, timeout=3)
         self.assertEqual(ctx.exception.code, 403)
 
+
     def test_disk_images_are_download_only(self):
         """iso/img 归 disk、走 /dl/ 且带 dl:1；SVG 归 img 但仍强制下载。"""
         with open(os.path.join(self.root1, "光盘.iso"), "wb") as f:
@@ -9648,6 +4210,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                 self.assertIn("attachment", resp.headers.get("Content-Disposition", ""))
                 self.assertEqual(resp.read(), svg if name.endswith(".svg") else
                                  open(os.path.join(self.root1, name), "rb").read())
+
 
     def test_read_only_browse_and_download(self):
         with open(os.path.join(self.root1, "hello.txt"), "w", encoding="utf-8") as f:
@@ -9688,6 +4251,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             payload = json.loads(resp.read().decode("utf-8"))
         self.assertEqual([item["n"] for item in payload["files"]], ["child.txt"])
         self.assertEqual(payload["files"][0].get("rn"), 1)   # /ls 同口径
+
 
     def test_login_page_and_session(self):
         _proc, port = self._start()
@@ -9738,6 +4302,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("window.DS_CSRF='", page)
         self.assertIn("window.DS_USER='admin'", page)
 
+
     def test_login_ignores_username_and_locks_after_failures(self):
         """密码-only（忽略表单用户名）；5 次失败锁定，CLI 解锁后可再登录。"""
         _proc, port = self._start()
@@ -9781,6 +4346,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertIn("尝试次数过多", resp.read().decode("utf-8"))
         ds.auth_unlock(self.data, "admin")
         self._login(port)
+
 
     def test_login_concurrent_failures_are_atomic(self):
         """同 IP 并发错误口令只允许 max_failures 次进入验密并锁定。
@@ -9882,6 +4448,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         ds.auth_unlock(self.data, "admin")
         self._login(port)
 
+
     def test_login_single_ip_does_not_advance_global(self):
         """单 IP 连续失败只锁该 IP，不推进全局计数（堵匿名锁管理员）。"""
         _proc, port = self._start()
@@ -9914,6 +4481,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(ds._auth_ip_lock_left(self.data, "admin", ip_key), 0)
         self._login(port)
 
+
     def test_login_distinct_ips_trigger_global_lock(self):
         """全局计数按来源 IP 首次失败推进；5 个来源各 1 次触发 15m 全局锁。"""
         cfg = os.path.join(self._tmp.name, "trusted.json")
@@ -9940,6 +4508,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(codes, [303, 303, 303, 303, 303])
         self.assertGreater(ds._auth_lock_status(self.data, "admin"), 0)
 
+
     def test_login_lock_audit_is_throttled(self):
         """锁定期连续 POST 只写一条 login_locked 审计，避免被匿名刷日志。"""
         _proc, port = self._start()
@@ -9961,6 +4530,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with open(ds._peekserver_audit_path(self.data), encoding="utf-8") as fh:
             events = [json.loads(line)["event"] for line in fh if line.strip()]
         self.assertEqual(events.count("login_locked"), 1)
+
 
     def test_page_csp_nonce_and_frame_guard(self):
         """登录页/主壳带 per-response nonce CSP + XFO DENY。"""
@@ -9995,6 +4565,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("nonce-%s" % m.group(1), csp)
         self.assertNotIn("__CSP_NONCE__", page)
 
+
     def test_healthz_public_hides_version(self):
         """公网来源只回 ok；回环保留 version；Server 不暴露 Python 版本。"""
         cfg = os.path.join(self._tmp.name, "healthz.json")
@@ -10013,6 +4584,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertEqual(payload, {"ok": True})
             self.assertEqual(resp.headers.get("Server"), "peekserver")
 
+
     def test_unauthenticated_redirects_to_login(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10021,6 +4593,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             no_redirect.open(base + "/", timeout=3)
         self.assertEqual(ctx.exception.code, 303)
         self.assertEqual(ctx.exception.headers.get("Location"), "/login?next=/")
+
 
     def test_wrong_password_is_rejected(self):
         """失败走 303（PRG）+ 一次性 flash；GET 落实 ?next=。"""
@@ -10047,6 +4620,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn('name="next" value="/trash"', page)
         self.assertNotIn("window.DS_SERVICE=1", page)
 
+
     def test_login_error_hint_is_one_shot(self):
         """错误提示由一次性 cookie 送到 GET；刷新（再 GET）即恢复默认。"""
         _proc, port = self._start()
@@ -10068,6 +4642,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             page = resp.read().decode("utf-8")
         self.assertNotIn("密码错误", page)
         self.assertIn("登录后访问允许根目录", page)
+
 
     def test_login_stale_csrf_is_retryable(self):
         """CSRF 过期 → 303 回登录页，重发 token 并把提示带到 GET。"""
@@ -10095,6 +4670,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             page = resp.read().decode("utf-8")
         self.assertIn("登录页已过期或浏览器未保存 Cookie", page)
 
+
     def test_login_null_origin_is_accepted(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10111,6 +4687,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with opener.open(req, timeout=3) as resp:
             self.assertEqual(resp.status, 200)
             self.assertIn("window.DS_SERVICE=1", resp.read().decode("utf-8"))
+
 
     def test_service_hides_protected_data_dir(self):
         """服务自身数据目录即使 show_hidden 也不发布/不写。"""
@@ -10134,6 +4711,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             ds._upload_target_dir(st, "dx")
         self.assertEqual(ctx2.exception.status, 403)
 
+
     def test_service_page_hides_protected_data_dir_after_show_hidden(self):
         """登录后开 show_hidden 也看不到服务自身目录（页面级）。"""
         inside = os.path.join(self.root1, "svcdata")
@@ -10148,6 +4726,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         page = self._page(opener, base)
         self.assertNotIn("svcdata", page)
         self.assertNotIn("peekserver.sqlite3", page)
+
 
     def test_bounded_http_server_rejects_over_limit(self):
         """连接槽满时直接 503，不再无限起线程（匿名慢连接）。"""
@@ -10173,6 +4752,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             extra.close()
         self.assertIn(b"503 Service Unavailable", data)
 
+
     def test_body_reader_rejects_nonpositive_and_oversize(self):
         """读原始 body 的入口拒绝负/零/超限，避免 read(-1) 无上限累积。"""
         for raw, status in (("-1", 400), ("0", 400), ("999999", 413)):
@@ -10186,6 +4766,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         handler.headers = {"Content-Length": "3"}
         handler.rfile = io.BytesIO(b"abc")
         self.assertEqual(handler._read_body(1024), b"abc")
+
 
     def test_login_negative_content_length_is_rejected(self):
         """缺陷态会读满 64 字节并回 303；修复后必须在读 body 前回 400。"""
@@ -10207,6 +4788,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         status_line = data.split(b"\r\n", 1)[0]
         self.assertIn(b" 400 ", status_line, data[:120])
 
+
     def test_logout_requires_csrf_and_clears_session(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10227,6 +4809,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             opener2.open(base + "/", timeout=3)
         self.assertEqual(ctx.exception.code, 303)
 
+
     def test_password_hash_and_verify(self):
         ds.auth_set_password(self.data, "admin", "test-password")
         self.assertIsNotNone(ds._auth_verify_user(self.data, "admin", "test-password"))
@@ -10240,6 +4823,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(stored.startswith("scrypt$"))
         self.assertNotIn("test-password", stored)
 
+
     def test_config_paths_and_relative_roots(self):
         expected_data = os.path.join(self._tmp.name, "share", "peekserver")
         self.assertEqual(ds._peekserver_data_dir(None), expected_data)
@@ -10252,9 +4836,11 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(roots[0]["path"], self.root1)
         self.assertEqual(roots[0]["name"], "cfg")
 
+
     def test_config_missing_explicit_raises(self):
         with self.assertRaises(ValueError):
             ds._load_service_config(os.path.join(self._tmp.name, "nope.json"))
+
 
     def test_run_with_config_roots(self):
         cfg_file = os.path.join(self._tmp.name, "config.json")
@@ -10287,6 +4873,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with opener.open("http://127.0.0.1:%d/" % port, timeout=3) as resp:
             page = resp.read().decode("utf-8")
         self.assertIn('"cfg"', page)
+
 
     def test_session_expiry_and_lockout(self):
         ds.auth_set_password(self.data, "admin", "test-password")
@@ -10322,6 +4909,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         ds.auth_unlock(self.data, "admin")
         self.assertEqual(ds._auth_lock_status(self.data, "admin"), 0)
 
+
     def test_run_requires_admin(self):
         result = subprocess.run(
             [sys.executable, "peekserver.py", "run", "--allow", self.root1,
@@ -10330,11 +4918,13 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(result.returncode, 1)
         self.assertIn("未初始化管理员", result.stderr + result.stdout)
 
+
     def test_sigterm_exits_cleanly(self):
         proc, _port = self._start()
         proc.terminate()
         self.assertEqual(proc.wait(timeout=5), 0)
         self.assertIn("服务已停止", proc.stdout.read())
+
 
     def test_single_instance_lock(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -10360,6 +4950,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         first.terminate()
         first.wait(timeout=5)
 
+
     def test_lock_released_after_stop(self):
         first, _port = self._start()
         first.terminate()
@@ -10368,12 +4959,14 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         second.terminate()
         second.wait(timeout=5)
 
+
     def test_run_without_allow_fails(self):
         result = subprocess.run(
             [sys.executable, "peekserver.py", "run", "--data-dir", self.data],
             capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 1)
         self.assertIn("至少需要一个 --allow", result.stderr)
+
 
     def test_allow_root_validation(self):
         with self.assertRaises(ValueError):
@@ -10397,6 +4990,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual([r["name"] for r in roots], ["files", "media"])
         self.assertTrue(all(os.path.isabs(r["path"]) for r in roots))
 
+
     def test_port_validation(self):
         with self.assertRaises(ValueError):
             ds._service_port(70000)
@@ -10404,57 +4998,6 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             ds._service_port("abc")
         self.assertEqual(ds._service_port(0), 0)
 
-    # ---- M4 上传 ----
-
-    @staticmethod
-    def _mp_body(name, data, boundary=b"----PeekTestBoundary"):
-        return (b"--" + boundary + b"\r\n"
-                b'Content-Disposition: form-data; name="file"; filename="'
-                + name.encode("utf-8") + b'"\r\n'
-                b"Content-Type: application/octet-stream\r\n\r\n"
-                + data + b"\r\n--" + boundary + b"--\r\n")
-
-    def _page(self, opener, base):
-        with opener.open(base + "/", timeout=3) as resp:
-            return resp.read().decode("utf-8")
-
-    @staticmethod
-    def _root_ids(page):
-        m = re.search(r"window\.DS_ROOT_IDS=(\{.*?\});", page)
-        return json.loads(m.group(1))
-
-    @staticmethod
-    def _dir_ids(page):
-        m = re.search(r"window\.DS_DIRS=(\[.*?\]);", page)
-        return {rec["path"]: rec["id"] for rec in json.loads(m.group(1))}
-
-    @staticmethod
-    def _cookie_header(opener):
-        return "; ".join("%s=%s" % (c.name, c.value) for c in opener.jar)
-
-    def _upload(self, opener, base, dir_id, csrf, name, data,
-                boundary=b"----PeekTestBoundary", timeout=15, strategy=None,
-                path=None):
-        body = self._mp_body(name, data, boundary)
-        url = base + "/upload?dir=" + urllib.parse.quote(dir_id or "")
-        if path:
-            url += "&path=" + urllib.parse.quote(path, safe="/")
-        if strategy:
-            url += "&on_conflict=" + urllib.parse.quote(strategy)
-        req = urllib.request.Request(url, data=body, method="POST")
-        req.add_header("Content-Type",
-                       "multipart/form-data; boundary=" + boundary.decode("ascii"))
-        if csrf:
-            req.add_header("X-CSRF-Token", csrf)
-        try:
-            with opener.open(req, timeout=timeout) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8") or "{}"
-            try:
-                return exc.code, json.loads(raw)
-            except ValueError:
-                return exc.code, {}
 
     def test_upload_cleans_own_temp_marker(self):
         """成功上传后不留临时文件/旁车标记。"""
@@ -10468,6 +5011,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(status, 200, body)
         leftovers = [n for n in os.listdir(self.root1) if n.startswith(".peek-")]
         self.assertEqual(leftovers, [])
+
 
     def test_upload_requires_session_and_csrf(self):
         _proc, port = self._start()
@@ -10485,6 +5029,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         status, body = self._upload(opener, base, "nope", csrf, "a.txt", b"x")
         self.assertEqual(status, 400)
         self.assertFalse(body.get("success"))
+
 
     def test_upload_success_registers_and_downloads(self):
         _proc, port = self._start()
@@ -10515,6 +5060,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with open(os.path.join(self.data, "audit.log"), encoding="utf-8") as fh:
             self.assertIn("upload_ok", fh.read())
 
+
     def test_upload_same_name_is_409(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10531,6 +5077,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertEqual(fh.read(), b"first")
         names = [n for n in os.listdir(self.root1) if not n.startswith(".")]
         self.assertEqual(names, ["keep.txt"])
+
 
     def test_upload_into_subdir_and_sanitizes_traversal(self):
         os.makedirs(os.path.join(self.root1, "sub"))
@@ -10552,6 +5099,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(status, 200, body)
         self.assertTrue(os.path.isfile(os.path.join(self.root1, "evil.txt")))
         self.assertFalse(os.path.exists(os.path.join(self._tmp.name, "evil.txt")))
+
 
     def test_service_folder_upload_plan_dirs_and_files(self):
         """文件夹拖放的 plan/dirs/path 上传：预检、空目录、冲突、软链。"""
@@ -10646,6 +5194,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(status, 200, j)
         self.assertEqual(j["files"], 3000)
 
+
     def test_upload_hidden_name_rejected(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10657,6 +5206,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             status, _body = self._upload(opener, base, rid, csrf, name, b"x")
             self.assertEqual(status, 400, name)
         self.assertEqual([n for n in os.listdir(self.root1) if not n.startswith(".")], [])
+
 
     def test_upload_size_limit(self):
         cfg = os.path.join(self._tmp.name, "upload.json")
@@ -10676,6 +5226,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(status, 200, body)
         self.assertEqual([n for n in os.listdir(self.root1) if not n.startswith(".")],
                          ["ok.bin"])
+
 
     def test_upload_conflict_strategies(self):
         """默认 409；rename 服务端改名；skip 不写；overwrite 旧文件进 trash。"""
@@ -10722,6 +5273,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                                     strategy="bogus")
         self.assertEqual(status, 400, body)
 
+
     def test_upload_overwrite_rejects_non_file(self):
         """同名目录/软链不能被覆盖（rename 仍可另起名字）。"""
         os.makedirs(os.path.join(self.root1, "d"))
@@ -10752,6 +5304,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with open(target, "rb") as fh:
             self.assertEqual(fh.read(), b"secret")
 
+
     def test_upload_read_only_root(self):
         with open(os.path.join(self.root1, "ro.txt"), "w", encoding="utf-8") as fh:
             fh.write("ro")
@@ -10781,6 +5334,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(os.path.isfile(os.path.join(self.root2, "yes.txt")))
         self.assertEqual(body["entry"].get("rn"), 1)   # 可写根上传响应即带
 
+
     def test_upload_html_forced_download(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10799,6 +5353,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertEqual(resp.read(), payload)
             self.assertIn("attachment", resp.headers["Content-Disposition"])
 
+
     def test_upload_streams_large_file_and_keeps_unicode_name(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10815,6 +5370,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(body["entry"].get("dl"), 1)
         with open(os.path.join(self.root1, name), "rb") as fh:
             self.assertEqual(fh.read(), data)
+
 
     def test_upload_parser_boundaries_and_errors(self):
         tmpdir = os.path.join(self._tmp.name, "parser")
@@ -10874,6 +5430,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                                  ds._temp_unmark(path)))
         self.assertEqual(name, "中.txt")
 
+
     def test_upload_interrupted_cleans_temp(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10901,6 +5458,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(glob.glob(os.path.join(self.root1, ".peek-upload-*")), [])
         self.assertFalse(os.path.exists(os.path.join(self.root1, "big.bin")))
 
+
     def test_upload_missing_content_length(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -10918,6 +5476,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         finally:
             sock.close()
         self.assertIn(b" 411 ", status_line)
+
 
     def test_upload_rejects_body_larger_than_content_length(self):
         """声明 Content-Length 小于实际 body 时，不得把整段 multipart 写盘。"""
@@ -10943,6 +5502,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn(b" 400 ", status_line)
         self.assertFalse(os.path.exists(os.path.join(self.root1, "short.bin")))
         self.assertEqual(glob.glob(os.path.join(self.root1, ".peek-upload-*")), [])
+
 
     def test_upload_expect_100_continue(self):
         """curl 等客户端大文件会先发 `Expect: 100-continue`；HTTP/1.0 默认回 417。"""
@@ -10976,6 +5536,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         response = b"".join(chunks)
         self.assertIn(b" 200 ", response)
         self.assertTrue(os.path.isfile(os.path.join(self.root1, "expect.txt")))
+
 
     def test_service_refresh_picks_up_new_files_and_dirs(self):
         """服务模式 refresh 要重扫已发布目录，并补发新子目录（不必重启）。"""
@@ -11028,6 +5589,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             ls = json.loads(resp.read().decode("utf-8"))
         self.assertIn("deep.txt", {x["n"] for x in ls["files"]})
         self.assertIn("late.txt", self._page(opener, base))
+
 
     def test_service_refresh_fast_path_and_full(self):
         """无变化轮询 changed:false；5000 文件首页基准；手动 full 兜内容修改。"""
@@ -11090,6 +5652,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         item = next(x for x in j["files"] if x["n"] == "f00000.txt")
         self.assertEqual(item["s"], len(new_text))
 
+
     def test_service_refresh_since_rev(self):
         """run 面 `/refresh?since=REV` 以修订号判变更，并保持无变化小响应。"""
         with open(os.path.join(self.root1, "seed.txt"), "w", encoding="utf-8") as fh:
@@ -11126,6 +5689,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIs(j.get("changed"), False, j)
         self.assertNotIn("files", j)
 
+
     def test_service_refresh_full_reconcile_after_60s(self):
         """60s full reconcile 兜住只改内容、目录 mtime 不变的情况。"""
         root = os.path.join(self._tmp.name, "reconcile")
@@ -11144,6 +5708,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         items = ds._client_files(st)
         self.assertEqual(next(x["s"] for x in items if x["n"] == "a.txt"), 6)
 
+
     def test_dir_records_flag_subdirs(self):
         """目录记录带 `sub`（有没有子目录），侧栏箭头只看它，不看子项数。"""
         os.makedirs(os.path.join(self.root1, "with", "child"))
@@ -11156,6 +5721,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(recs["plain"]["sub"], 0)     # 只有文件 → 不出箭头
         self.assertEqual(recs["plain"]["n"], 1)       # 子项数仍是 1（计数口径不变）
         self.assertEqual(recs["with"]["n"], 1)
+
 
     def test_service_refresh_does_not_crawl_unopened_dirs(self):
         """refresh 只扫根 + 打开过的目录；未打开的子树不登记文件（否则每刷一层）。"""
@@ -11186,56 +5752,6 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             ls = json.loads(resp.read().decode("utf-8"))
         self.assertIn("hidden-late.txt", {x["n"] for x in ls["files"]})
 
-    # ---- M5 文件管理 + 回收站 ----
-
-    def _api(self, opener, base, path, payload, csrf, headers=None):
-        req = urllib.request.Request(base + path,
-                                     data=json.dumps(payload).encode("utf-8"),
-                                     method="POST")
-        req.add_header("Content-Type", "application/json")
-        if csrf:
-            req.add_header("X-CSRF-Token", csrf)
-        for key, value in (headers or {}).items():
-            req.add_header(key, value)
-        try:
-            with opener.open(req, timeout=10) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8") or "{}"
-            try:
-                return exc.code, json.loads(raw)
-            except ValueError:
-                return exc.code, {}
-
-    def _refresh(self, opener, base, csrf):
-        return self._api(opener, base, "/refresh", {}, csrf)
-
-    def _job(self, opener, base, job_id):
-        with opener.open(base + "/fs/job/" + job_id, timeout=5) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-    def _wait_job(self, opener, base, job_id, timeout=20):
-        end = time.monotonic() + timeout
-        last = None
-        while time.monotonic() < end:
-            body = self._job(opener, base, job_id)
-            last = body.get("job") or {}
-            if last.get("state") in ("done", "error", "canceled"):
-                return last
-            time.sleep(0.05)
-        self.fail("job 未在 %ss 内结束：%r" % (timeout, last))
-
-    def _file_keys(self, page):
-        raw = re.search(r"window\.DS_FILES=(.*?);\nwindow\.DS_ROOTS=", page, re.S).group(1)
-        return {item["n"]: item["k"] for item in json.loads(raw)}
-
-    def _files(self, page):
-        raw = re.search(r"window\.DS_FILES=(.*?);\nwindow\.DS_ROOTS=", page, re.S).group(1)
-        return {item["n"]: item for item in json.loads(raw)}
-
-    def _edit_payload(self, entry, content, mt=None):
-        return {"key": entry["k"], "content": content,
-                "mt": entry["mt"] if mt is None else mt}
 
     def test_edit_saves_text_and_contract_fields(self):
         """文本编辑落盘 + `w`/`rb` 字段 + mtime 冲突 409。"""
@@ -11263,6 +5779,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                                  self._edit_payload(entry, "again\n"), csrf)
         self.assertEqual(status, 409, body)
 
+
     def test_edit_html_source_view_keeps_download_only(self):
         """服务模式 html 有 tx/w，但 dl 与 raw 仍强制 attachment（编辑 ≠ 渲染）。"""
         path = os.path.join(self.root1, "page.html")
@@ -11287,6 +5804,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(status, 200, body)
         with open(path, "rb") as fh:
             self.assertEqual(fh.read(), b"<p>x</p>\n")
+
 
     def test_edit_rejects_binary_oversize_and_non_utf8(self):
         """非文本 400、超 2 MiB 413、非 UTF-8 400（不把替换字符写回去）。"""
@@ -11316,6 +5834,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with open(os.path.join(self.root1, "ok.txt"), "rb") as fh:
             self.assertEqual(fh.read(), b"ok\n")
 
+
     def test_edit_read_only_root_hidden_and_403(self):
         """只读根不给 `w`，伪造请求也 403。"""
         with open(os.path.join(self.root1, "ro.txt"), "w", encoding="utf-8") as fh:
@@ -11340,6 +5859,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with open(os.path.join(self.root1, "ro.txt"), "rb") as fh:
             self.assertEqual(fh.read(), b"ro\n")
 
+
     def test_edit_requires_session_and_csrf(self):
         """无 session 401、无 CSRF 403（沿用写接口门禁）。"""
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -11355,6 +5875,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         status, _body = self._api(opener, base, "/fs/write",
                                   self._edit_payload(entry, "x"), "")
         self.assertEqual(status, 403)
+
 
     def test_edit_preserves_mode_crlf_and_bom(self):
         """写回保留原 mode / CRLF / BOM（避免一次保存整文件 diff）。"""
@@ -11375,6 +5896,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertEqual(fh.read(), b"\xef\xbb\xbfx\r\ny\r\n")
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
 
+
     def test_edit_rejects_symlink(self):
         """软链不跟随（即使目标在根内）。"""
         target = os.path.join(self.root1, "real.txt")
@@ -11388,6 +5910,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with self.assertRaises(ds._FsError) as ctx:
             ds._fs_edit(st, "k", "x", os.path.getmtime(target))
         self.assertEqual(ctx.exception.status, 400)
+
 
     def test_edit_rejects_non_finite_mtime_and_unencodable_content(self):
         """`mt` 为 NaN/Infinity 与内容含孤立代理项都必须 400。
@@ -11419,6 +5942,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with open(path, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "old\n", "被拒绝的编辑不得落盘")
 
+
     def test_transfer_plan_same_root_move_skips_tree_scan(self):
         """同根目录移动在计划阶段直接跳过全树扫描（rename 瞬时）。
 
@@ -11441,6 +5965,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             plan = ds._fs_transfer_plan(st, [], ["src"], "dst", copy=False)
         self.assertFalse(plan["slow"])
         self.assertEqual((plan["count"], plan["total"]), (0, 0))
+
 
     def test_transfer_plan_tolerates_unreadable_subdir(self):
         """目录 copy/move 计划遇到不可读子目录降级为“不计大小”。
@@ -11468,6 +5993,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             plan = ds._fs_transfer_plan(st, [], ["src"], "dst", copy=copy)
             self.assertFalse(plan["slow"], (copy, plan))
             self.assertGreaterEqual(plan["count"], 1, (copy, plan))
+
 
     def test_exdev_fallbacks_copy_then_remove_source(self):
         """跨设备（EXDEV）回退为复制+删源，不再裸抛成 500。
@@ -11509,6 +6035,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertEqual(fh.read(), b"TRASH")
         self.assertFalse(os.path.exists(trash_src))
 
+
     def test_fs_mkdir_newfile_rename_and_conflicts(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -11544,6 +6071,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                                   {"file": key2, "name": "renamed.txt"}, csrf)
         self.assertEqual(status, 409)
 
+
     def test_fs_rename_directory(self):
         """目录 rename 走目录发布分支；成功迁移内容，同名目录仍 409。"""
         old = os.path.join(self.root1, "olddir")
@@ -11574,6 +6102,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(status, 409)
         self.assertTrue(os.path.isdir(new))
         self.assertTrue(os.path.isdir(taken))
+
 
     def test_fs_copy_move_and_cross_root(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -11642,6 +6171,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(body["done"], 0)
         self.assertEqual(body["errors"][0]["status"], 400)
 
+
     def test_fs_cross_root_move_file_trash_and_restore(self):
         """跨根移动文件后源进源根 trash，且 restore 能恢复原位置。"""
         src = os.path.join(self.root1, "moved.txt")
@@ -11679,6 +6209,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(os.path.isfile(src))
         self.assertTrue(os.path.isfile(target))
 
+
     def test_fs_move_async_job_progress(self):
         """大目录移动走 job；轮询可拿到进度并最终完成。"""
         d = os.path.join(self.root1, "jobdir")
@@ -11710,6 +6241,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(len(os.listdir(target)), 201)
         self.assertTrue(os.path.isfile(os.path.join(target, "f200.txt")))
 
+
     def test_fs_job_cancel_sets_event(self):
         """job cancel 置 Event 并暴露 running 状态供 UI 继续轮询。"""
         job = {"id": "j" * 18, "kind": "move", "state": "running",
@@ -11728,6 +6260,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             with ds._FS_JOBS_LOCK:
                 ds._FS_JOBS.pop(job["id"], None)
 
+
     def test_fs_job_route_unknown_and_csrf(self):
         """未知 job 404；cancel 仍需 CSRF。"""
         _proc, port = self._start()
@@ -11739,6 +6272,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         status, _body = self._api(opener, base,
                                   "/fs/job/" + "a" * 20 + "/cancel", {}, "")
         self.assertEqual(status, 403)
+
 
     def test_fs_cross_root_move_dir_keeps_hidden_and_rejects_symlink(self):
         """目录移动全量随迁（含隐藏项）；含软链的目录整项拒绝。"""
@@ -11779,6 +6313,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(os.path.isdir(linked))
         self.assertFalse(os.path.exists(os.path.join(self.root2, "linked")))
 
+
     def test_fs_cross_root_move_read_only_roots(self):
         """源根只读 → 逐项 403；目标根只读 → 整个请求 403，源都不动。"""
         with open(os.path.join(self.root1, "ro-src.txt"), "w", encoding="utf-8") as fh:
@@ -11811,6 +6346,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                                   {"files": [keys["rw-src.txt"]], "to": ro_id}, csrf)
         self.assertEqual(status, 403)
         self.assertTrue(os.path.isfile(os.path.join(self.root2, "rw-src.txt")))
+
 
     def test_fs_cross_root_move_rolls_back_target_when_trash_fails(self):
         """源进 trash 失败时删除目标副本，源保持不动。"""
@@ -11856,6 +6392,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertEqual(fh.read(), "DST")
         self.assertTrue(os.path.isfile(src))
 
+
     def test_fs_move_race_does_not_overwrite(self):
         """同根移动同样不得在目标被并发创建时覆盖它。"""
         sub = os.path.join(self.root1, "race-mv-sub")
@@ -11882,6 +6419,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with open(dst, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "DST")
         self.assertTrue(os.path.isfile(src))
+
 
     def test_fs_cross_root_move_same_device_uses_hardlink(self):
         """同盘跨根文件移动用硬链接进 trash + rename，不复制数据。"""
@@ -11918,6 +6456,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(os.path.isfile(target))
         self.assertEqual(os.stat(src).st_ino, inode)
 
+
     def test_fs_cross_root_move_copy_fallback_when_not_same_device(self):
         """硬链接不可用/跨盘时回退复制 + trash，目标 inode 必须不同。"""
         src = os.path.join(self.root1, "fallback.bin")
@@ -11936,6 +6475,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(os.path.isfile(target))
         self.assertNotEqual(os.stat(target).st_ino, inode)
         self.assertFalse(os.path.exists(src))
+
 
     def test_fs_move_big_copy_is_mutually_exclusive(self):
         """大复制已有任务时返回 429，不叠并发复制。"""
@@ -11956,6 +6496,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(os.path.isfile(src))
         self.assertFalse(os.path.exists(os.path.join(self.root2, "big.bin")))
 
+
     def test_fs_copy_file_stops_when_client_gone(self):
         """复制循环发现客户端断开就停，删临时文件、不发布目标。"""
         src = os.path.join(self.root1, "stop.bin")
@@ -11969,6 +6510,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertFalse(os.path.exists(dst))
         self.assertEqual([n for n in os.listdir(self.root2)
                           if n.startswith(".peek-copy-")], [])
+
 
     def test_fs_copy_stops_when_client_gone(self):
         """copy 接口也接断连中止（取消对 copy 同样生效）。"""
@@ -11987,6 +6529,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertFalse(os.path.exists(os.path.join(self.root2, "copy-stop.bin")))
         self.assertEqual([n for n in os.listdir(self.root2)
                           if n.startswith(".peek-copy-")], [])
+
 
     def test_service_cleans_stale_temps_on_start(self):
         """/只清带标记的旧临时文件；用户同名文件/无标记目录保留。"""
@@ -12010,6 +6553,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertFalse(os.path.exists(stale_dir), "带标记的旧临时目录未清理")
         self.assertFalse(os.path.exists(stale_file + ".owner"), "标记未清理")
 
+
     def test_deep_cleanup_only_removes_marked_old_temps(self):
         """子目录里的带标记旧临时文件也能被有界递归清理。"""
         sub = os.path.join(self.root1, "sub", "deep")
@@ -12028,6 +6572,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertGreaterEqual(removed, 1)
         self.assertFalse(os.path.exists(stale), "子目录旧临时文件未清理")
         self.assertTrue(os.path.exists(user), "子目录用户同名文件被误删")
+
 
     def test_fs_delete_restore_and_empty(self):
         with open(os.path.join(self.root1, "del.txt"), "w", encoding="utf-8") as fh:
@@ -12070,6 +6615,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with opener.open(base + "/trash", timeout=5) as resp:
             self.assertEqual(json.loads(resp.read().decode("utf-8"))["count"], 0)
 
+
     def test_trash_write_rejects_symlinked_trash(self):
         """`.trash` 是软链/非目录时写侧 403，绝不给根外 rename 目标。
 
@@ -12105,6 +6651,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(done, 0)
         self.assertEqual(errors[0]["status"], 403)
         self.assertTrue(os.path.isfile(victim))
+
 
     def test_trash_manifest_failure_is_reported_and_keeps_batch(self):
         """清单写失败不能静默成功，已进批次的条目保留可手工恢复。
@@ -12143,6 +6690,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(
             len(glob.glob(os.path.join(root, ".trash", "*", "g.txt"))), 1)
 
+
     def test_fs_empty_dir_delete_restore(self):
         empty = os.path.join(self.root1, "empty-dir")
         os.makedirs(empty)
@@ -12166,6 +6714,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                                  {"ids": [trash["items"][0]["id"]]}, csrf)
         self.assertEqual(status, 200, body)
         self.assertTrue(os.path.isdir(empty))
+
 
     def test_fs_restore_conflict_and_parent_recreate(self):
         sub = os.path.join(self.root1, "sub")
@@ -12208,6 +6757,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(body["done"], 0)
         self.assertEqual(body["errors"][0]["status"], 409)
 
+
     def test_fs_read_only_root_and_root_protection(self):
         cfg = os.path.join(self._tmp.name, "ro2.json")
         with open(cfg, "w", encoding="utf-8") as fh:
@@ -12234,6 +6784,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                                   {"dir": ro, "name": "x"}, csrf)
         self.assertEqual(status, 400)
 
+
     def test_fs_requires_auth_and_csrf(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -12244,6 +6795,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         status, _body = self._api(opener, base, "/fs/mkdir",
                                   {"dir": "d1", "name": "x"}, "")
         self.assertEqual(status, 403)
+
 
     def test_trash_retention_purge(self):
         root = os.path.join(self._tmp.name, "retention")
@@ -12261,6 +6813,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(os.path.exists(new))
         self.assertEqual(ds._trash_purge_expired([root], 0), 0)
 
+
     def test_trash_retention_skips_read_only_root(self):
         """保留期清理不得删除只读根的 .trash。"""
         root = os.path.join(self._tmp.name, "retention-ro")
@@ -12275,6 +6828,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(ds._trash_purge_expired(
             [{"path": root, "read_only": False}], 30, None), 1)
         self.assertFalse(os.path.exists(batch))
+
 
     def test_trash_config_default_and_validation(self):
         self.assertEqual(ds._config_trash({})["retention_days"], 0)
@@ -12291,6 +6845,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         for bad in (-1, "x", 366, 4000):
             with self.assertRaises(ValueError):
                 ds._config_trash({"trash": {"retention_days": bad}})
+
 
     def test_trash_retention_api(self):
         _proc, port = self._start()
@@ -12318,6 +6873,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual((body["days"], body["src"]), (0, "default"))
         with open(os.path.join(self.data, "settings.json"), encoding="utf-8") as fh:
             self.assertNotIn("trash_retention_days", json.load(fh))
+
 
     def test_trash_retention_source_and_reset_to_config(self):
         """来源 ui/config/default；reset 只删 retention 键、回 config。"""
@@ -12359,6 +6915,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("window.DS_TRASH_RETENTION=7", page)
         self.assertIn("window.DS_TRASH_RETENTION_SRC='config'", page)
 
+
     def test_browser_trash_retention_source_and_reset(self):
         """trash 页脚四挡循环、来源标签与 reset（真浏览器）。"""
         cfg = os.path.join(self._tmp.name, "peekserver.json")
@@ -12390,6 +6947,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                           r["afterReset"]["reset"]), ("7 days", "config", False))
         self.assertFalse(r["afterReset"]["hasOv"])
 
+
     def test_trash_retention_save_failure_returns_500(self):
         """settings 落盘失败回 500（目录占位让 os.replace 失败），内存值不变。"""
         _proc, port = self._start()
@@ -12403,6 +6961,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("设置未保存", body.get("error", ""))
         page = self._page(opener, base)
         self.assertIn("window.DS_TRASH_RETENTION=0", page)
+
 
     def test_browser_text_line_numbers(self):
         """txt 行号开关；与 reflow 互斥。"""
@@ -12431,6 +6990,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(r["afterReflow"]["reflowPressed"], "true")
         self.assertEqual(r["afterLines"]["reflowText"], "original")
         self.assertEqual(r["afterLines"]["reflowPressed"], "false")
+
 
     def test_browser_edit_line_numbers_and_mode(self):
         """编辑态源码行号（PC）与去整框编辑样式；移动端不显示 gutter。"""
@@ -12480,6 +7040,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertTrue(m["dirtyHidden"])
         self.assertLessEqual(m["overflow"], 1)
 
+
     def test_service_zip_is_stored_not_compressed(self):
         for name in ("a.txt", "b.txt"):
             with open(os.path.join(self.root1, name), "w", encoding="utf-8") as fh:
@@ -12499,6 +7060,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             for info in zf.infolist():
                 self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
 
+
     def test_upload_config_default_and_validation(self):
         self.assertEqual(ds._config_upload({})["max_bytes"], 10 * 1024 ** 3)
         self.assertEqual(ds._config_upload({"upload": {"max_bytes": 123}}),
@@ -12509,108 +7071,6 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with self.assertRaises(ValueError):
             ds._config_upload({"upload": []})
 
-
-    # ----  M9 分享 ----
-
-    @staticmethod
-    def _json_call(opener, base, path, payload=None, csrf=None, method="POST"):
-        data = None
-        headers = {}
-        if payload is not None:
-            data = json.dumps(payload).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-        if csrf:
-            headers["X-CSRF-Token"] = csrf
-        req = urllib.request.Request(base + path, data=data, method=method,
-                                     headers=headers)
-        try:
-            with opener.open(req, timeout=8) as resp:
-                body = resp.read().decode("utf-8")
-                return resp.status, (json.loads(body) if body else {})
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8")
-            try:
-                parsed = json.loads(body)
-            except ValueError:
-                parsed = {}
-            return exc.code, parsed
-
-    def _share_keys(self, opener, base):
-        page = self._page(opener, base)
-        match = re.search(r"window\.DS_FILES=(\[.*?\]);", page, re.S)
-        self.assertIsNotNone(match)
-        return {item["n"]: item["k"] for item in json.loads(match.group(1))}
-
-    def _create_share(self, opener, base, csrf, keys, ttl=3600, code=None,
-                      allow_revoke=None, allow_edit=False, edit_limit=None,
-                      title=None):
-        # 链接即凭据；创建请求不再有 code/allow_revoke。
-        payload_body = {"files": keys, "ttl": ttl}
-        if title is not None:
-            payload_body["title"] = title
-        if edit_limit is None:
-            payload_body["allow_edit"] = 1 if allow_edit else 0
-        else:
-            payload_body["edit_limit"] = edit_limit
-        status, payload = self._json_call(opener, base, "/share", payload_body, csrf)
-        self.assertEqual(status, 200, payload)
-        self.assertTrue(payload.get("success"))
-        self.assertTrue(payload.get("path", "").startswith("/s/"))
-        self.assertEqual(len(payload["path"].rsplit("/", 1)[-1]), 43)
-        self.assertNotIn("code", payload)
-        self.assertNotIn("allow_revoke", payload)
-        expected_limit = (1 if allow_edit else 0) if edit_limit is None else edit_limit
-        self.assertEqual(bool(payload.get("allow_edit")), expected_limit > 0)
-        self.assertEqual(int(payload.get("edit_limit", expected_limit)), expected_limit)
-        return payload
-
-    def _create_receive(self, opener, base, csrf, dir_id, size=8, ttl=3600,
-                        code=None, title=None, allow_revoke=None, speed=0):
-        body = {"mode": "receive", "dir": dir_id, "ttl": ttl,
-                "size": size, "speed": speed}
-        if title is not None:
-            body["title"] = title
-        status, payload = self._json_call(opener, base, "/share", body, csrf)
-        self.assertEqual(status, 200, payload)
-        self.assertTrue(payload.get("success"))
-        self.assertEqual(payload.get("mode"), "receive")
-        self.assertEqual(int(payload.get("recv_cap")), int(size) * 1024 ** 3)
-        self.assertEqual(int(payload.get("recv_speed") or 0), int(speed))
-        self.assertTrue(payload.get("path", "").startswith("/s/"))
-        self.assertTrue(payload.get("target"))
-        return payload
-
-    def _share_upload(self, opener, base, share, csrf, name, data,
-                      boundary=b"----PeekRecvBoundary", timeout=15):
-        body = self._mp_body(name, data, boundary)
-        req = urllib.request.Request(base + share["path"] + "/u",
-                                     data=body, method="POST")
-        req.add_header("Content-Type",
-                       "multipart/form-data; boundary=" + boundary.decode("ascii"))
-        if csrf:
-            req.add_header("X-CSRF-Token", csrf)
-        try:
-            with opener.open(req, timeout=timeout) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8")
-            try:
-                return exc.code, json.loads(body)
-            except ValueError:
-                return exc.code, {}
-
-    def _share_unlock_view(self, opener, base, share, code=None):
-        """链接即凭据，直接打开分享页并取页面动作 CSRF。"""
-        with opener.open(base + share["path"], timeout=5) as resp:
-            page = resp.read().decode("utf-8")
-        action = re.search(r"window\.DS_CSRF='([^']*)'", page)
-        self.assertIsNotNone(action)
-        return page, action.group(1)
-
-    def _share_files(self, page):
-        match = re.search(r"window\.DS_FILES=(\[.*?\]);", page, re.S)
-        self.assertIsNotNone(match)
-        return {int(item["k"]): item for item in json.loads(match.group(1))}
 
     def test_share_edit_round_reopen_and_close(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -12664,6 +7124,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(re["remaining"], 1)
         self.assertTrue(re["edit_open"])
 
+
     def test_share_edit_limit_bounds(self):
         """--edit 0-9；9 轮时未用完也不能再 +，列表返回 remaining/can_add。"""
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -12687,6 +7148,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(item["edit_limit"], 9)
         self.assertEqual(item["remaining"], 9)
         self.assertFalse(item["can_add"])
+
 
     def test_share_title_create_and_list(self):
         """分享标题 trim/折叠空白/去控制字符、40 字上限；/shares 返回；接收页顶栏可见。"""
@@ -12720,6 +7182,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertIn("<b>设计 稿</b>", page)
         page2, _a2 = self._share_unlock_view(anon, base, plain, code="D3F9")
         self.assertIn("<b>share</b>", page2)
+
 
     def test_share_task_toggle(self):
         """分享页 md 任务框——单标记翻转、不耗轮、无 revision；只读/close 拒绝。"""
@@ -12769,6 +7232,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                                      {"content": new, "mt": item2["mt"]}, act2)
         self.assertEqual(status, 403, ro)
 
+
     def test_share_edit_guards(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
             fh.write("hello")
@@ -12813,6 +7277,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             {"content": "no", "mt": item2["mt"], "editor": "x"}, action2)
         self.assertEqual(status, 403, denied)
 
+
     def test_share_edit_history_restore_delete(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
             fh.write("hello")
@@ -12856,6 +7321,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         _status, edited = self._json_call(opener, base, "/share/edited", method="GET")
         self.assertEqual(edited["items"], [])
 
+
     def test_share_edit_failure_keeps_history_clean(self):
         """/mtime 409 / NaN 400 都不新增 revision，文件不变。"""
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -12885,6 +7351,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         _status, history = self._json_call(
             opener, base, "/share/history?id=%d" % share["id"], method="GET")
         self.assertEqual(history["items"], [])
+
 
     def test_share_restore_decode_failure_keeps_history_clean(self):
         """/restore 非法 UTF-8 不产生 pre_restore。"""
@@ -12923,6 +7390,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(len(history["items"]), 1)
         with open(os.path.join(self.root1, "a.txt"), encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "changed")
+
 
     def test_share_edit_rechecks_active_after_body(self):
         """/B2：慢 body 期间撤销链接，读完 body 必须 410 且不写盘。"""
@@ -12967,6 +7435,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             opener, base, "/share/history?id=%d" % share["id"], method="GET")
         self.assertEqual(history["items"], [])
 
+
     def test_share_edit_round_is_atomic(self):
         """/B3：并发编辑同一轮只允许一个成功，历史只留一份。"""
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -12999,6 +7468,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             opener, base, "/share/history?id=%d" % share["id"], method="GET")
         self.assertEqual(len(history["items"]), 1)
 
+
     def test_share_edited_archive_survives_clean(self):
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
             fh.write("hello")
@@ -13022,6 +7492,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         _status, history = self._json_call(
             opener, base, "/share/history?id=%d" % share["id"], method="GET")
         self.assertEqual(len(history["items"]), 1)
+
 
     def test_share_recipient_can_revoke_by_default(self):
         """接收方结束分享默认可用（链接即凭据，不再问 allow_revoke）。"""
@@ -13112,6 +7583,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         status, listing = self._json_call(opener, base, "/shares", method="GET")
         self.assertTrue(listing["items"][0]["revoked"])
 
+
     def test_share_regenerate(self):
         """换 token（同清单/同到期），旧链接失效、新链接可用。"""
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -13137,6 +7609,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         status, listing = self._json_call(opener, base, "/shares", method="GET")
         item = next(it for it in listing["items"] if it["id"] == share["id"])
         self.assertEqual(item["path"], data["path"])
+
 
     def test_share_restart_wipes_links_but_keeps_archive(self):
         """重启释放 shares/share_items；edited 归档仍可列表与恢复。"""
@@ -13186,6 +7659,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         _proc2.wait(timeout=5)
         err2 = _proc2.stderr.read() or ""
         self.assertIn("已释放 1 条链接", err2)
+
 
     def test_link_manifest(self):
         """JSON manifest（Accept 与 ?format=json）、send/receive、404/410。"""
@@ -13238,6 +7712,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(ctx.exception.code, 410)
         self.assertEqual(json.loads(ctx.exception.read().decode())["success"], False)
 
+
     def test_link_cli_info_pull_push(self):
         """link info/pull/push 端到端；方向错配报错。"""
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -13286,6 +7761,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         r = run("pull", base + recv["path"], "--into", out)
         self.assertEqual(r.returncode, 1)
 
+
     def test_link_zip_extract_guards(self):
         """CLI 解包拒绝 zip-slip 与符号链接。"""
         with tempfile.TemporaryDirectory() as tmp:
@@ -13310,6 +7786,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                 paths = ds._link_zip_extract(zf, tmp)
             self.assertEqual(len(paths), 1)
             self.assertTrue(os.path.isfile(os.path.join(tmp, "ok.txt")))
+
 
     def test_link_zip_extract_rejects_symlink_targets(self):
         """/预置目标/父目录软链都不跟随，正常解压不回归。"""
@@ -13337,6 +7814,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                     ds._link_zip_extract(zf, tmp)
             self.assertFalse(os.path.exists(os.path.join(out, "x.txt")))
 
+
     def test_link_download_rejects_part_symlink(self):
         """/预置 .part 软链不被跟随；正常下载仍可用。"""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as out:
@@ -13354,6 +7832,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             ds._link_download("data:text/plain,hello", dest, expected=5)
             with open(dest, encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), "hello")
+
 
     def test_zip_write_rechecks_planned_paths(self):
         """/plan 后文件被换成软链/FIFO，打包跳过且不读根外内容。"""
@@ -13380,6 +7859,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                 self.assertEqual(zf.namelist(), ["ok.txt"])
                 self.assertEqual(zf.read("ok.txt"), b"OK")
 
+
     def test_download_unicode_filename_fallback(self):
         """中文名下载的 ASCII 回退是 download.<ext>，filename* 仍带原名。"""
         self.assertEqual(ds._download_ascii_name("a.txt"), "a.txt")
@@ -13397,6 +7877,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             cd = resp.headers.get("Content-Disposition", "")
         self.assertIn('filename="download.md"', cd)
         self.assertIn("filename*=UTF-8''", cd)
+
 
     def test_share_preview_safe_types(self):
         """分享页只读预览 txt/img/audio/video；HTML/SVG/PDF 仍下载。"""
@@ -13468,6 +7949,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                        timeout=5) as resp:
             self.assertIn("attachment", resp.headers.get("Content-Disposition", ""))
 
+
     def test_browser_share_preview_and_paging(self):
         """分享页点文件名预览；翻页只在安全类型里循环，不会渲染 HTML。"""
         with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
@@ -13497,6 +7979,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(r["second"]["iframe"], 0)
         self.assertIn("hello preview", r["second"]["text"])
 
+
     def test_share_expiry(self):
         """到期 410；码锁定逻辑已随提取码删除。"""
         with open(os.path.join(self.root1, "b.txt"), "w", encoding="utf-8") as fh:
@@ -13523,6 +8006,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             anon.open(base + share["path"] + "/f/0", timeout=5)
         self.assertEqual(ctx.exception.code, 410)
 
+
     def test_share_rejects_bad_input_and_anonymous_create(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -13540,6 +8024,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         status, _payload = self._json_call(
             anon, base, "/share", {"files": [], "ttl": 3600})
         self.assertEqual(status, 401)
+
 
     def test_link_receive_create_upload_and_capacity(self):
         inbox = os.path.join(self.root1, "inbox")
@@ -13585,6 +8070,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                 anon.open(base + share["path"] + rest, timeout=5)
             self.assertEqual(ctx.exception.code, 404)
 
+
     def test_link_receive_oversize_closes_connection_and_stays_healthy(self):
         inbox = os.path.join(self.root1, "inbox")
         os.makedirs(inbox)
@@ -13619,6 +8105,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         with urllib.request.urlopen(base + "/healthz", timeout=3) as resp:
             self.assertEqual(resp.status, 200)
 
+
     def test_link_receive_speed_create_and_validation(self):
         inbox = os.path.join(self.root1, "inbox")
         os.makedirs(inbox)
@@ -13649,6 +8136,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                          (1024 ** 3 - margin, True))
         self.assertEqual(ds._recv_upload_budget(8 * 1024 ** 3, 1024)[0], 0)
 
+
     def test_link_receive_without_csrf(self):
         """receive 上传不再要分享 CSRF；token 即凭据。"""
         inbox = os.path.join(self.root1, "inbox")
@@ -13667,6 +8155,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(status, 200, res)
         status, res = self._share_upload(anon, base, share, "", "b.txt", b"y")
         self.assertEqual(status, 410, res)
+
 
     def test_link_receive_size_count_and_target_guards(self):
         inbox = os.path.join(self.root1, "inbox")
@@ -13715,6 +8204,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             status, _res = self._json_call(opener, base, "/share", body, csrf)
             self.assertIn(status, (400, 403), body)
 
+
     def test_link_ui_contract(self):
         _proc, port = self._start()
         base = "http://127.0.0.1:%d" % port
@@ -13749,6 +8239,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
                   encoding="utf-8") as fh:
             fh.write("x")
 
+
     def test_link_receive_management_row(self):
         inbox = os.path.join(self.root1, "inbox")
         os.makedirs(inbox)
@@ -13767,6 +8258,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(int(item["recv_cap"]), 16 * 1024 ** 3)
         self.assertEqual(int(item["recv_bytes"]), 0)
         self.assertEqual(int(item["count"]), 0)
+
 
     def test_browser_link_receive_upload(self):
         inbox = os.path.join(self.root1, "inbox")
@@ -13847,6 +8339,7 @@ const puppeteer = require(CORE);
         self.assertIn("available", r["after"]["cap"])
         self.assertTrue(os.path.isfile(os.path.join(inbox, r["after"]["name"])))
 
+
     def test_share_receive_target_guards_unit(self):
         inbox = os.path.join(self.root1, "inbox")
         os.makedirs(inbox)
@@ -13907,6 +8400,7 @@ const puppeteer = require(CORE);
         _status, listing = self._json_call(opener, base, "/shares", method="GET")
         self.assertEqual(len(listing["items"]), 1)
         self.assertTrue(os.path.isfile(os.path.join(self.root1, "keep.txt")))
+
 
     def test_share_ui_contract(self):
         _proc, port = self._start()
@@ -14029,6 +8523,7 @@ const puppeteer = require(CORE);
         self.assertIn("min-height:var(--foot-h)", page)
         self.assertIn("filelist trashlist", page)
 
+
     def test_browser_command_bar_confirm(self):
         """命令栏 confirm 模式真浏览器验收（登录 + 真删文件）。
 
@@ -14094,6 +8589,7 @@ const puppeteer = require(CORE);
         self.assertFalse(r["acctReset"]["actionHidden"], r["acctReset"])
         self.assertEqual(r["acctReset"]["actionText"], "logout", r["acctReset"])
         self.assertEqual(r["acctReset"]["focus"], "acctAction", r["acctReset"])
+
 
     def test_browser_system_tree_and_edited_table(self):
         """真机验 SYSTEM 树展开/收起、edited 表对齐/勾选/批量删归档。"""
@@ -14238,6 +8734,7 @@ const puppeteer = require(CORE);
         with open(path, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "hello edited")
 
+
     def test_browser_edited_appears_without_reload(self):
         """接收方编辑后，主人页进入 shares 即可看到 edited 子行，无需 F5。"""
         md = os.path.join(self.root1, "doc.md")
@@ -14263,6 +8760,7 @@ const puppeteer = require(CORE);
                         "进入 shares 后应直接看到 edited 子行，实际: %s" % r["after"])
         self.assertIn("1", r["after"]["text"])
 
+
     def test_browser_poll_updates_with_search_focus(self):
         """搜索框有焦点时 5s 轮询不得停摆（旧版 activeElement 直接 return）。"""
         with open(os.path.join(self.root1, "seed.txt"), "w", encoding="utf-8") as fh:
@@ -14279,6 +8777,7 @@ const puppeteer = require(CORE);
         self.assertIn("focus-late.txt", r["after"],
                       "搜索框有焦点时轮询也必须刷新列表")
         self.assertEqual(r["focusedAfter"], "q", "刷新不得夺走输入焦点")
+
 
     def test_browser_directory_nav_clears_selection(self):
         """目录导航清空隐藏选择；cut→导航→paste 仍可用。"""
@@ -14305,6 +8804,7 @@ const puppeteer = require(CORE);
         self.assertEqual(r["afterCutNav"]["sel"], "[0]")
         self.assertFalse(r["afterCutNav"]["pasteHidden"], "CLIP 不应随导航清空")
         self.assertTrue(r["pasted"], "cut→导航→paste 必须仍能落到目标目录")
+
 
     def test_browser_system_paste_uploads_and_keydown(self):
         """CLIP 为空时 Ctrl+V 不吞原生 paste；系统剪贴板文件落到当前目录。"""
@@ -14344,6 +8844,7 @@ const puppeteer = require(CORE);
                 contents.add(fh.read())
         self.assertEqual(contents, {"# pasted md\n\nhello", "# mobile md"})
 
+
     def test_browser_clipboard_error_fallbacks(self):
         """read() 被拒时回退 readText；权限/空剪贴板不再误报 HTTPS。"""
         with open(os.path.join(self.root1, "seed.txt"), "w", encoding="utf-8") as fh:
@@ -14363,6 +8864,7 @@ const puppeteer = require(CORE);
         self.assertTrue("允许" in r["permToast"] or "权限" in r["permToast"],
                         r["permToast"])
         self.assertIn("空", r["emptyToast"], r["emptyToast"])
+
 
     def test_browser_preview_copy_text(self):
         """文本预览 copy 复制源文本；md 不复制渲染结果；编辑态隐藏。"""
@@ -14387,6 +8889,7 @@ const puppeteer = require(CORE);
                              "390 下预览操作条不得溢出 pane：%r" % r["mob"])
         self.assertFalse(r["mob"]["docOverflow"], "390 下不得横向溢出：%r" % r["mob"])
 
+
     def test_browser_folder_drop_upload(self):
         """模拟文件夹拖入，保留 sub/ 与空目录，文件落到正确层级。"""
         _proc, port = self._start("--allow", self.root1, allow=False)
@@ -14401,6 +8904,7 @@ const puppeteer = require(CORE);
         self.assertTrue(os.path.isfile(os.path.join(self.root1, "root.txt")))
         self.assertTrue(os.path.isfile(os.path.join(self.root1, "sub", "a.txt")))
         self.assertTrue(os.path.isdir(os.path.join(self.root1, "sub", "empty")))
+
 
     def test_browser_folder_drop_conflict_batch(self):
         """整批预检后只弹一次冲突层，rename 应用到冲突文件。"""
@@ -14419,6 +8923,7 @@ const puppeteer = require(CORE);
         with open(os.path.join(self.root1, "root.txt"), encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "old")
         self.assertTrue(os.path.isfile(os.path.join(self.root1, "sub", "a.txt")))
+
 
     def test_browser_preview_online_toggle(self):
         """HTML 预览头 online 开关——默认关、切到联网 token、再点回离线。"""
@@ -14447,6 +8952,7 @@ const puppeteer = require(CORE);
         self.assertEqual(r["facts"]["labels"], ["online", "hosting", "link"])
         self.assertEqual(r["facts"]["seps"], 2)
         self.assertEqual(r["facts"]["sepText"], "·")
+
 
     def test_browser_markdown_same_dir_svg_renders(self):
         """（原）：服务模式同目录 SVG 在 md 里真渲染，脚本不执行。
@@ -14482,6 +8988,7 @@ const puppeteer = require(CORE);
         self.assertTrue(any((x["ctype"] or "").startswith("image/svg+xml") for x in served),
                         svg)
 
+
     def test_browser_preview_share_default_edit(self):
         """预览头 share 用当前文件开分享；txt/md 默认开 edit，HTML 不显示编辑组。"""
         with open(os.path.join(self.root1, "note.txt"), "w", encoding="utf-8") as fh:
@@ -14502,6 +9009,7 @@ const puppeteer = require(CORE);
         self.assertTrue(r["editHidden"])
         self.assertEqual(r["htmlModal"]["edit"], "0")
         self.assertTrue(r["htmlModal"]["groupHidden"])
+
 
     def test_share_html_is_attachment_and_log_redacted(self):
         with open(os.path.join(self.root1, "x.html"), "w", encoding="utf-8") as fh:
@@ -14568,6 +9076,7 @@ const puppeteer = require(CORE);
         resolved = ds._share_resolve(st_b, items[0])
         self.assertEqual(resolved, os.path.realpath(p1))
 
+
     def test_share_rejects_symlink_and_trash_paths(self):
         ds._auth_init(self.data)
         target = os.path.join(self.root1, "t.txt")
@@ -14586,6 +9095,7 @@ const puppeteer = require(CORE);
             with self.assertRaises(ds._ShareError) as ctx:
                 ds._share_create(st, [key], 3600, "A3F9")
             self.assertEqual(ctx.exception.status, 404)
+
 
     def test_state_epoch_rejects_stale_write(self):
         """0.41.1：索引重建后旧标签页的写请求应 409，而不是落到另一份索引。
@@ -14631,6 +9141,7 @@ const puppeteer = require(CORE);
         self.assertEqual(post("/fs/mkdir", {"dir": new_root_id, "name": "noepoch"},
                               ""), 200)
 
+
     def test_pv_token_is_file_scoped(self):
         """0.41.1：/pv token 只读签发时那个文件（+ 同目录静态资源）。
 
@@ -14672,6 +9183,7 @@ const puppeteer = require(CORE);
             with anon.open(base + prefix + ok, timeout=3) as resp:
                 self.assertEqual(resp.status, 200, ok)
 
+
     def test_pv_token_rejects_basename_fallback_across_dirs(self):
         """根直属页面的 token 不得靠 basename 兜底读子目录里的唯一资产。"""
         with open(os.path.join(self.root1, "page.html"), "w", encoding="utf-8") as fh:
@@ -14696,6 +9208,7 @@ const puppeteer = require(CORE);
             anon.open(base + "/pv/%s/r1/only.png" % token, timeout=3)
         self.assertEqual(ctx.exception.code, 404)
 
+
     def test_pv_type_allowlist_rejects_pdf(self):
         """0.41.1：/pv 只放行 html/htm/svg 与同目录静态资源，PDF 不再 inline。"""
         with open(os.path.join(self.root1, "page.html"), "w", encoding="utf-8") as fh:
@@ -14715,6 +9228,7 @@ const puppeteer = require(CORE);
             self.assertEqual(resp.status, 200)
             self.assertIn("text/html", resp.headers.get("Content-Type", ""))
 
+
     def test_share_resolve_rejects_tool_data_dir(self):
         """0.41.1：访问期也拒绝 `.peek`（创建期已拒，补防御纵深）。"""
         root = tempfile.mkdtemp()
@@ -14730,6 +9244,7 @@ const puppeteer = require(CORE);
             st, {"root_alias": "r1", "rel": ".peek/tool.html/kv.txt"}))
         self.assertIsNotNone(ds._share_resolve(st, {"root_alias": "r1", "rel": "ok.txt"}))
 
+
     def test_filter_ext_normalize(self):
         """后缀规范化——补点、小写、多段后缀；拒绝穿越/空白/首尾点。"""
         cases = {
@@ -14739,6 +9254,7 @@ const puppeteer = require(CORE);
         }
         for raw, want in cases.items():
             self.assertEqual(ds._filter_ext_normalize(raw), want, raw)
+
 
     def test_filter_sets_api_and_persistence(self):
         """GET/POST /settings/filter-sets——校验、id 保留、0600、重启后仍在。"""
@@ -14820,6 +9336,7 @@ const puppeteer = require(CORE);
         self.assertEqual(status, 200, res)
         self.assertEqual([s["name"] for s in res["sets"]], ["roms2", "books"])
 
+
     def test_filter_sets_command_api(self):
         """/api/command 只接受 peekserver set/unset，复用同一套校验/持久化。"""
         _proc, port = self._start()
@@ -14871,6 +9388,7 @@ const puppeteer = require(CORE);
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             opener.open(req, timeout=3)
         self.assertEqual(ctx.exception.code, 403)
+
 
     def test_filter_sets_cli(self):
         """CLI set/unset/sets 与 Web 共用校验；同名覆盖保留 id，全部可删。"""
@@ -14927,6 +9445,7 @@ const puppeteer = require(CORE);
         self.assertEqual(code, 1)
         self.assertIn("未找到筛选集", err)
 
+
     def test_filter_sets_page_contract(self):
         """页面契约——命令行入口、无 +/弹层、互斥/可见性/范围。"""
         tpl = ds._INDEX_TEMPLATE
@@ -14952,6 +9471,7 @@ const puppeteer = require(CORE);
         self.assertIn("if(!setVisible[s.id]&&f.set!==s.id)return;", tpl)
         # 搜索/类型不参与行可见性，只改数字。
         self.assertIn("sc[SETS[si].id]=(sc[SETS[si].id]||0)+1", tpl)
+
 
     def test_accent_command_api(self):
         """命令框切换 accent；服务端持久化、页面注入、登录页同源。"""
@@ -15020,6 +9540,7 @@ const puppeteer = require(CORE);
         self.assertIn('data-accent="blue"', page2)
         self.assertNotIn("__ACCENT__", page2)
 
+
     def test_accent_cli(self):
         """CLI accent 与 Web 共用 handler；别名、非法值、保留 filter_sets。"""
         data = tempfile.mkdtemp(prefix="peekaccent-cli-")
@@ -15061,6 +9582,7 @@ const puppeteer = require(CORE);
             stored = json.load(fh)
         self.assertEqual(stored["accent"], "violet")
         self.assertEqual([s["name"] for s in stored["filter_sets"]], ["keep"])
+
 
     def test_accent_tokens_contrast_and_contract(self):
         """5 套 accent 都有浅/深覆盖且过 4.5；模板占位与命令框契约。"""
@@ -15122,6 +9644,7 @@ const puppeteer = require(CORE);
             self.assertGreaterEqual(contrast(accent, "#ffffff"), 4.5, accent)
         self.assertIn("color-mix(in srgb, var(--color-accent)", tpl)
 
+
     def test_accent_migration_and_bridge_contract(self):
         """旧品牌名只作迁移别名；bridge 推 accent；模板不再出现旧 data-accent。"""
         self.assertEqual(ds._accent_canonical("deepseek"), "blue")
@@ -15136,6 +9659,7 @@ const puppeteer = require(CORE);
         for gone in ('data-accent="deepseek"', 'data-accent="garuda"',
                      'data-accent="cyan"'):
             self.assertNotIn(gone, tpl)
+
 
     def test_browser_filter_sets(self):
         """ 真浏览器：命令行 set/unset、过滤/互斥/chips、无 +/弹层、持久化、特殊视图。"""
@@ -15291,6 +9815,7 @@ const puppeteer = require(CORE);
         self.assertFalse(r["editInTrash"])
         self.assertFalse(r["modalInTrash"])
 
+
     def test_tool_data_write_guard_unit(self):
         """`.peek` 子树在文件管理器里只读（写 guard 直接 403）。"""
         root = os.path.realpath(tempfile.mkdtemp(prefix="peekro-"))
@@ -15301,6 +9826,7 @@ const puppeteer = require(CORE);
             ds._fs_write_guard(st, os.path.join(root, ".peek", "tool", "kv.txt"))
         self.assertEqual(ctx.exception.status, 403)
         ds._fs_write_guard(st, os.path.join(root, "ok.txt"))     # 普通路径不受影响
+
 
     def test_tool_data_readonly_in_file_manager(self):
         """`.peek` 是保留命名空间，即使 show_hidden 也不在文件管理器出现；写守卫仍 403。"""
@@ -15330,6 +9856,7 @@ const puppeteer = require(CORE);
             ds._fs_write_guard(st, kv_path)
         with open(kv_path, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), "secret")
+
 
     def test_trash_count_cache(self):
         """计数缓存命中/增量/失效/TTL；计数与完整扫描一致。"""
@@ -15362,6 +9889,7 @@ const puppeteer = require(CORE);
             st["trash_count_cache"]["at"] -= ds._TRASH_COUNT_TTL + 1
             self.assertEqual(ds._trash_count(st), 4)          # TTL 过期
             self.assertEqual(count_fn.call_count, 3)
+
 
     def test_trash_list_limit_and_loaded_total(self):
         """>500 条时只扫/回 500 条，count/total 仍准确；删除/恢复/清空增量正确。"""
@@ -15412,6 +9940,7 @@ const puppeteer = require(CORE);
         status, trash = self._json_call(opener, base, "/trash", None, method="GET")
         self.assertEqual(trash["count"], 0)
         self.assertEqual(trash["items"], [])
+
 
     def test_trash_pagination_and_search(self):
         """offset/limit/q 服务端分页与搜索；count=匹配数、total=全量。"""
@@ -15470,6 +9999,7 @@ const puppeteer = require(CORE);
             opener, base, "/trash?offset=9999&limit=100", None, method="GET")
         self.assertEqual(beyond["items"], [])
 
+
     def test_trash_page_contract(self):
         """页面包含搜索/分页/每页选择与空搜索结果文案。"""
         tpl = ds._INDEX_TEMPLATE
@@ -15479,6 +10009,7 @@ const puppeteer = require(CORE);
                        "matches /", "no matching items in trash"):
             self.assertTrue(needle in tpl, needle)
         self.assertIn('state.filters.q=""', tpl)
+
 
     def test_browser_trash_pagination_search(self):
         """ 真浏览器：250 条翻页、搜索/清空、每页 50。"""
@@ -15577,6 +10108,7 @@ const puppeteer = require(CORE);
         self.assertEqual(r["mobile"]["pagerBtns"], 2)
         self.assertTrue(r["mobile"]["pszVisible"], "手机也显示 100/page")
         self.assertEqual(r["mobile"]["per"], "100/page")
+
 
     def test_browser_mobile_dock_preview_breadcrumb(self):
         """390px 深路径不顶出视图、长行 txt 不撑宽预览、八按钮 dock 不出屏。"""
@@ -15817,6 +10349,7 @@ const puppeteer = require(CORE);
         self.assertIn("height:100dvh", ds._INDEX_TEMPLATE)   # Safari 动态视口
         self.assertIn("scrollbar-width:none", ds._INDEX_TEMPLATE)   # 隐藏横滑条
 
+
     def test_browser_filter_button_and_sidebar_toggle(self):
         """筛选按钮在 stat 右侧组；手机开 sheet，PC 收纳侧栏并持久化。"""
         os.makedirs(os.path.join(self.root1, "sub"), exist_ok=True)
@@ -16051,6 +10584,7 @@ const puppeteer = require(CORE);
         mt = r["mobileToggled"]
         self.assertEqual((mt["view"], mt["icon"]), ("list", "list"), "手机端同样可切换")
 
+
     def test_browser_sort_arrow_aligned_with_row_action(self):
         """排序方向箭头与每行最右端 → 的中心/命中盒对齐（桌面）；手机不位移。"""
         os.makedirs(os.path.join(self.root1, "sub"))
@@ -16106,6 +10640,7 @@ const puppeteer = require(CORE);
         m = r["mobile"]
         self.assertFalse(m["overflow"], "390px 不得横向溢出")
         self.assertNotEqual(m["sd"]["display"], "none")
+
 
     def test_browser_pager_text_footer(self):
         """分页条 `N items · < 1/2 >` + `100/page` 循环按钮；点 1/2 命令栏输入页码。"""
@@ -16226,31 +10761,6 @@ const puppeteer = require(CORE);
         self.assertEqual(m["nav"], ["<", "3/3", ">"])
         self.assertFalse(m["overflow"], "390px 不得横向溢出")
 
-    @staticmethod
-    def _js_array(page, name):
-        match = re.search(r"window\.%s=(\[.*?\]);" % name, page, re.S)
-        return json.loads(match.group(1)) if match else []
-
-    def _hosting_publish(self, opener, base, csrf, files=(), dirs=(), traffic=None):
-        payload = {"files": list(files), "dirs": list(dirs)}
-        if traffic is not None:
-            payload["traffic"] = int(traffic)
-        body = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            base + "/hosting/publish", data=body, method="POST",
-            headers={"Content-Type": "application/json", "X-CSRF-Token": csrf,
-                     "Origin": base})
-        with opener.open(req, timeout=10) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-    @staticmethod
-    def _anon_get(url, headers=None):
-        req = urllib.request.Request(url, headers=headers or {})
-        try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                return resp.status, resp.headers, resp.read()
-        except urllib.error.HTTPError as exc:
-            return exc.code, exc.headers, exc.read()
 
     def test_hosting_publish_files_and_folder(self):
         """发布文件/文件夹；公开读取；active attachment；列表/下载/隐藏跳过。"""
@@ -16358,6 +10868,7 @@ const puppeteer = require(CORE);
             conn.close()
         self.assertGreater(traffic.get("host.txt", 0), 0)
         self.assertGreater(folder_traffic, 0)
+
 
     def test_hosting_management_cap_rotate(self):
         """管理列表/cap 挡位/超限 403/rotate/reset/unpublish。"""
@@ -16478,6 +10989,7 @@ const puppeteer = require(CORE);
         self.assertGreater(traffic, 0)
         self.assertLessEqual(traffic, 3 * 1024 * 1024)
 
+
     def test_link_hosting_cli_publishes_and_serves(self):
         """CLI 直接读 data dir 发布；根名路径；/h/<token> 可匿名取。"""
         with open(os.path.join(self.root1, "cli-host.txt"), "w",
@@ -16509,6 +11021,7 @@ const puppeteer = require(CORE);
             capture_output=True, text=True)
         self.assertEqual(bad.returncode, 1)
         self.assertIn("允许根", bad.stderr)
+
 
     def test_link_send_receive_cli_creates_manifests(self):
         """CLI 创建 send/receive；本机 run 的 JSON manifest 可读。"""
@@ -16550,6 +11063,7 @@ const puppeteer = require(CORE);
         self.assertEqual(manifest["mode"], "receive")
         self.assertEqual(int(manifest["cap_bytes"]), 8 * 1024 ** 3)
 
+
     def test_hosting_cap_for_unit(self):
         """挡位 8 时 >8G 条目自动 16G；off 为 0；16 全 16G。"""
         g = 1024 ** 3
@@ -16557,6 +11071,7 @@ const puppeteer = require(CORE);
         self.assertEqual(ds._hosting_cap_for(1 * g, 8), 8 * g)
         self.assertEqual(ds._hosting_cap_for(9 * g, 8), 16 * g)
         self.assertEqual(ds._hosting_cap_for(9 * g, 16), 16 * g)
+
 
     def test_hosting_public_base_config(self):
         """hosting.public_base 生成绝对 URL；子路径被拒绝。"""
@@ -16590,8 +11105,6 @@ const puppeteer = require(CORE);
         self.assertIn("只支持 origin", proc.stderr)
 
 
-    # ----  批4 回归：用例以旧实现为缺陷态（见各 docstring 的"缺陷态"段） ----
-
     def test_auth_safe_next_rejects_control_chars(self):
         """登录 `next` 只允许站内单斜杠路径，控制符/反斜杠/协议一律回 "/"。
 
@@ -16608,6 +11121,7 @@ const puppeteer = require(CORE);
         # 合法站内路径原样保留（含 query）
         self.assertEqual(ds._auth_safe_next("/ok"), "/ok")
         self.assertEqual(ds._auth_safe_next("/a/b?x=1"), "/a/b?x=1")
+
 
     def test_non_ascii_credentials_do_not_reset_connection(self):
         """非 ASCII 的 CSRF/token 比较不得抛 TypeError（断连/500）。
@@ -16663,6 +11177,7 @@ const puppeteer = require(CORE);
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 401)
 
+
     def test_access_log_redacts_percent_encoded_tokens(self):
         """token 段 percent-encode 一次不得绕过访问日志脱敏。
 
@@ -16704,6 +11219,7 @@ const puppeteer = require(CORE);
         self.assertIn("/api/plugins/demo/blob/<redacted>", err)
         self.assertIn("/api/plugins/demo/blob/session/<redacted>/complete", err)
 
+
     def test_service_scan_dir_failure_returns_tuple(self):
         """目录扫描失败分支必须返回 `([], 0)`，不能回 int。
 
@@ -16730,6 +11246,7 @@ const puppeteer = require(CORE);
             self.assertEqual(len(got), 2, bad)
             self.assertEqual(got, ([], 0), bad)
 
+
     def test_oversized_range_number_returns_416(self):
         """超长数字的 Range 解析失败必须回 416，不能 ValueError 断连。
 
@@ -16750,6 +11267,7 @@ const puppeteer = require(CORE);
         self.assertEqual(ctx.exception.code, 416)
         self.assertEqual(ctx.exception.headers.get("Content-Range"), "bytes */10")
 
+
     def test_drain_body_reads_declared_length(self):
         """`_drain_body` 按 Content-Length 有界读掉 body，非法/超限静默。"""
         class Stub:
@@ -16768,6 +11286,7 @@ const puppeteer = require(CORE);
         for raw in ("", "abc", "-1", "0"):
             self.assertEqual(drain({"Content-Length": raw}, b"xyz"), 0, raw)
         self.assertEqual(drain({}, b"xyz"), 0)
+
 
     def test_refresh_post_with_body_keeps_response_whole(self):
         """POST /refresh 带 body 时先 drain，HTTP/1.0 关闭不再 RST 丢大响应。
@@ -16804,6 +11323,7 @@ const puppeteer = require(CORE);
             self.assertTrue(payload.get("changed"), payload)
             self.assertGreaterEqual(len(payload.get("files") or []), 100 * (i + 1))
 
+
     def test_non_string_ids_return_400_json(self):
         """客户端传非字符串 key/dir_id 时回 400 JSON，不能 unhashable 500/断连。
 
@@ -16823,6 +11343,7 @@ const puppeteer = require(CORE);
             self.assertEqual(status, 400, (path, payload, body))
             self.assertFalse(body.get("success", False), (path, payload, body))
             self.assertTrue(body.get("error"), (path, payload, body))
+
 
     def test_hosting_folder_file_rejects_middle_symlink(self):
         """发布文件夹内 `alias -> .git` 时不得穿透读取隐藏目录。
@@ -16849,6 +11370,7 @@ const puppeteer = require(CORE);
         self.assertIsNone(ds._hosting_folder_file(st, entry, "alias"))
         self.assertEqual(ds._hosting_folder_file(st, entry, "ok.txt"),
                          os.path.join(bundle, "ok.txt"))
+
 
     def test_hosting_and_zip_skip_protected_data_dir(self):
         """数据目录位于允许根内时，hosting / /zip 读取面不得泄露保留命名空间。
@@ -16912,6 +11434,7 @@ const puppeteer = require(CORE);
         self.assertTrue(any(name.endswith("ok.txt") for name in names), names)
         self.assertFalse([name for name in names if "svcdata" in name], names)
 
+
     def test_fs_rejects_ancestor_of_service_protected_dir(self):
         """受保护的服务数据目录不可被祖先目录的复制/改名/删除带走。
 
@@ -16943,6 +11466,7 @@ const puppeteer = require(CORE);
             os.path.join(inside, "peekserver.sqlite3")))
         self.assertTrue(os.path.isdir(apps))
 
+
     def test_fs_copy_parent_of_peek_still_allowed(self):
         """保持 ——`.peek` 可读可复制，父目录复制不被新检查误伤。"""
         root = os.path.realpath(self.root1)
@@ -16961,6 +11485,7 @@ const puppeteer = require(CORE);
         self.assertEqual((done, errors), (1, []))
         self.assertTrue(os.path.isfile(
             os.path.join(dst, "tools", ".peek", "data.json")))
+
 
     def test_ancestor_symlink_rejected_on_read_paths(self):
         """根内祖先软链不得把文件管理器/分享/托管读路径指进 .trash。"""
@@ -16981,6 +11506,7 @@ const puppeteer = require(CORE);
             st, {"kind": "file", "root_hash": ds._share_root_hash(root),
                  "rel": "linkdir/old.txt"}))
 
+
     def test_hosting_resolve_rechecks_protected_path(self):
         """已有 file token 在配置变更后也不能读取后来受保护的文件。"""
         root = os.path.realpath(self.root1)
@@ -16992,6 +11518,7 @@ const puppeteer = require(CORE);
         self.assertIsNone(ds._hosting_resolve(
             st, {"kind": "file", "root_hash": ds._share_root_hash(root),
                  "rel": "svcdata/secret.txt"}))
+
 
     def test_usb_edit_respects_capacity_quota(self):
         """USB 匿名面 /fs/write 增长也必须预留容量，不能绕过 --size。"""
@@ -17018,6 +11545,7 @@ const puppeteer = require(CORE);
             self.assertEqual(fh.read(), "12345")
         self.assertEqual(st.get("usb_reserved"), 0)
 
+
     def test_request_state_session_fields_are_isolated(self):
         """session 字段不得写进共享 state；索引写仍委托共享 state。"""
         base = {"next_key": 1, "files": {}}
@@ -17035,6 +11563,7 @@ const puppeteer = require(CORE);
         self.assertEqual(base["next_key"], 2)
         ds._bump_index_rev(first)
         self.assertEqual(base.get("index_rev"), 1)
+
 
     def test_share_edit_ledger_failure_is_not_silent(self):
         """分享编辑轮次账本更新失败必须返回失败，不能假报成功。"""
@@ -17064,6 +11593,7 @@ const puppeteer = require(CORE);
         self.assertEqual(status, 500, body)
         self.assertFalse(body.get("success", False), body)
 
+
     def test_deep_json_returns_400(self):
         """深嵌套 JSON 的 RecursionError 不得变成连接异常。"""
         _proc, port = self._start()
@@ -17078,6 +11608,7 @@ const puppeteer = require(CORE);
             opener.open(req, timeout=5)
         self.assertEqual(ctx.exception.code, 400)
 
+
     def test_plugins_dir_rejects_symlink(self):
         """plugins.dir 的软链检查不能因为先 realpath 而恒为 False。"""
         target = os.path.join(self._tmp.name, "real-plugins")
@@ -17087,6 +11618,7 @@ const puppeteer = require(CORE);
         with self.assertRaises(ValueError):
             ds._config_plugins_dir({"plugins": {"dir": link}},
                                    self.data, self._tmp.name)
+
 
     def test_session_cookie_attributes(self):
         """/真实登录响应的 session cookie 与安全属性。"""
@@ -17120,6 +11652,7 @@ const puppeteer = require(CORE);
         self.assertIn("HttpOnly", secure)
         self.assertIn("SameSite=Strict", secure)
 
+
     def test_write_routes_reject_foreign_origin(self):
         """/主服务写面统一拒绝跨源 Origin，而非只覆盖两条路由。"""
         _proc, port = self._start()
@@ -17134,6 +11667,7 @@ const puppeteer = require(CORE);
                 headers={"Origin": "https://evil.example"})
             self.assertEqual(status, 403, (path, body))
 
+
     def test_render_placeholders_single_pass(self):
         """/插入值里的占位符不得被后续替换再次展开。"""
         rendered = ds._render_placeholders(
@@ -17141,6 +11675,7 @@ const puppeteer = require(CORE);
             {"__A__": "__B__", "__B__": "X"})
         self.assertEqual(rendered, "a=__B__ b=X c=__MISSING__")
         self.assertEqual(ds._render_placeholders("__A__", {"__A__": 5}), "5")
+
 
     def test_service_page_does_not_expand_placeholder_names(self):
         """/目录名含 __FILES__/__CSP_NONCE__ 时页面数据不得被二次替换。"""
@@ -17152,6 +11687,7 @@ const puppeteer = require(CORE);
         names = {rec.get("name") for rec in self._js_array(page, "DS_DIRS")}
         self.assertIn("__FILES__", names)
         self.assertIn("__CSP_NONCE__", names)
+
 
     def test_modal_dialog_semantics_and_paste_gate_contract(self):
         """/四个弹层有对话框语义，网格/弹层上下文纳入粘贴门控。"""
@@ -17171,6 +11707,7 @@ const puppeteer = require(CORE);
         self.assertIn(
             "CONFIRM||ACCT_CONFIRM||ACCT_OPEN||WCMD||CMD||PV_VIEW||LBED.on",
             page)
+
 
 
 if __name__ == "__main__":
