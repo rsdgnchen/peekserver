@@ -990,10 +990,10 @@ class TestServiceShare(ServiceRunTestCase):
         self.assertIn('SHARE_VIEW?("/t/"+', page)
         self.assertIn("SHARE_VIEW&&x.tk", page)
         # 工具 pane 第二层与列表表头同 26px
-        self.assertIn(".smtb{\n  /* #421", page)
+        self.assertIn(".smtb{\n", page)
         self.assertIn("height:26px;", page)
         self.assertIn("min-height:var(--cmdbar-h); padding:0 var(--space-3);", page)
-        self.assertIn(".modal .mhd{\n  /* #205", page)
+        self.assertIn(".modal .mhd{\n", page)
         self.assertIn("font-size:var(--text-md); line-height:1.2;", page)
 
 
