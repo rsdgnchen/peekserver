@@ -78,10 +78,8 @@ try:
         _hosting_set_cap,
         _HostingError,
     )
-    from .preview import (
-        _BodyError,
-        _PreviewHandler,
-    )
+    from .preview import _PreviewHandler
+    from .preview_http import _BodyError
     from .preview_service import _service_rebuild_index
     from .preview_state import (
         _NOSCRIPT_MAX,

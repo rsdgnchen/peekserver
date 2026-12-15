@@ -18082,6 +18082,228 @@ def _json_for_script(obj):
             .replace(">", "\\u003e")
             .replace("&", "\\u0026"))
 
+# === peekserver module: preview_http.py ===
+# preview_http.py — 预览/服务共用的 HTTP 基础与响应助手
+# _PreviewHTTPBase 提供请求体/响应/流式文件/Range 解析与错误日志；_PreviewHandler 在
+# preview.py 组合各域 mixin。依赖方向：preview_state 在前。
+
+try:
+    from .preview_state import _preview_stderr_allowed
+except ImportError:
+    pass  # 合并模式：preview_state 先拼接，名字已在全局空间
+
+import json
+import socket
+import sys
+
+
+class _BodyError(Exception):
+    """请求体不可读/超限：带可直接回给客户端的 HTTP 状态码。"""
+
+    def __init__(self, status, message):
+        Exception.__init__(self, message)
+        self.status = status
+        self.message = message
+
+
+class _PreviewHTTPBase:
+    """预览/服务 HTTP 基础：body、响应、整文件流、Range 与错误日志。"""
+
+    def version_string(self):
+        # 不把 sys_version（Python/3.x）拼进 Server 头。
+        return "peekserver"
+
+    def _send_json(self, payload, status=200, extra=None):
+        self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json",
+                         status=status, extra=extra)
+
+    def _read_body(self, limit, allow_empty=False):
+        """读原始请求体：拒绝负数/缺失/超限，避免 `read(-1)` 无上限累积。
+
+        `BufferedReader.read(-1)` 会一直读到连接 EOF；客户端持续发数据即可把内存吃满。
+        所有读原始 body 的入口都必须先走这里（登录/zip/logout）。
+        """
+        try:
+            length = int(self.headers.get("Content-Length", "") or 0)
+        except (TypeError, ValueError):
+            raise _BodyError(400, "Content-Length 无效")
+        if length < 0 or (length == 0 and not allow_empty):
+            raise _BodyError(400, "请求为空")
+        if length > limit:
+            raise _BodyError(413, "请求过大")
+        try:
+            return self.rfile.read(length) if length else b""
+        except OSError:
+            raise _BodyError(400, "请求读取失败")
+
+    def _drain_body(self, limit=1024 * 1024):
+        """有界读掉并丢弃请求体。
+
+        `POST /refresh` 等只读路由不消费请求体；HTTP/1.0 下连接关闭时若内核发送队列里
+        仍有未读数据，会回 TCP RST 丢掉已写好的响应（实测偶发 `ConnectionResetError`，
+        全量测试 flaky 根因）。在路由入口先读掉 body，让 close 走正常 FIN。
+        按 ≤64KiB 块读、总量封顶 `limit`；任何读失败/超限都静默返回（不影响响应）。
+        """
+        try:
+            length = int(self.headers.get("Content-Length", "") or 0)
+        except (TypeError, ValueError):
+            return
+        if length <= 0:
+            return
+        remaining = min(length, limit)
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            return
+
+    def _state(self):
+        """请求级状态优先（服务模式注入了 session/csrf），否则用进程级预览状态。"""
+        return getattr(self, "_request_state", None) or type(self).state
+
+    def _parse_byte_range(self, spec, size):
+        """解析单段 `bytes=` Range，返回 (start, end)；不满足/非法返回 None。
+
+        `int()` 对超长数字串（Python 3.11+ 的 4300 位上限）会抛 ValueError，
+        必须收敛成 None 让调用方回 416，而不是让异常把连接打断。
+        """
+        if size <= 0:
+            return None
+        if "-" not in spec:
+            return None
+        start_s, _, end_s = spec.partition("-")
+        if start_s == "":
+            # 后缀形式：bytes=-N 表示最后 N 字节
+            if end_s == "" or not end_s.isdigit():
+                return None
+            try:
+                length = int(end_s)
+            except ValueError:
+                return None
+            if length <= 0:
+                return None
+            return (max(0, size - length), size - 1)
+        if not start_s.isdigit():
+            return None
+        try:
+            start = int(start_s)
+        except ValueError:
+            return None
+        if end_s == "":
+            end = size - 1
+        elif end_s.isdigit():
+            try:
+                end = int(end_s)
+            except ValueError:
+                return None
+        else:
+            return None
+        if start >= size or start > end:
+            return None
+        return (start, min(end, size - 1))
+
+    def _send_file_stream(self, f, ctype, start, end, status=200,
+                          extra=None, content_range=None, corp="same-origin",
+                          counter=None):
+        """按 Range 段流式写文件；HEAD 只写头部不写 body；返回实际写出的字节数。
+
+        `counter` 是可选的 1 元素列表；每写一块后更新，断连时调用方仍能
+        知道已发字节（用于 hosting 流量结算）。
+        """
+        length = end - start + 1 if end >= start else 0
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", corp)
+        if content_range:
+            self.send_header("Content-Range", content_range)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command == "HEAD" or length <= 0:
+            return 0
+        f.seek(start)
+        remaining = length
+        written = 0
+        while remaining:
+            chunk = f.read(min(65536, remaining))
+            if not chunk:
+                break
+            self.wfile.write(chunk)
+            written += len(chunk)
+            if counter is not None:
+                counter[0] = written
+            remaining -= len(chunk)
+        return written
+
+    def _send_bytes(self, data, ctype, extra=None, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        # 登录态 JSON 默认不缓存；显式 Cache-Control 优先（分享 manifest 等）。
+        if (ctype.split(";", 1)[0].strip().lower() == "application/json"
+                and not (extra and "Cache-Control" in extra)):
+            self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if not (extra and "Cross-Origin-Resource-Policy" in extra):
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        for k, v in (extra or {}).items():
+            if isinstance(v, (list, tuple)):
+                # 一条响应可以带多个 Set-Cookie（flash 清除 + 新 CSRF 等）。
+                for item in v:
+                    self.send_header(k, item)
+            else:
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def parse_request(self):
+        """临时按 HTTP/1.1 解析，让 `Expect: 100-continue` 被接受；随后恢复 1.0 并单请求关闭。
+
+        `BaseHTTPRequestHandler` 只在 HTTP/1.1 下调用 `handle_expect_100`，HTTP/1.0 会直接
+        417——curl 等客户端的大文件上传会因此失败。本服务仍保持 HTTP/1.0 响应（zip 流式
+        没有 Content-Length，靠连接关闭定界），故解析后恢复并强制 close。
+        """
+        self.protocol_version = "HTTP/1.1"
+        try:
+            return super().parse_request()
+        finally:
+            self.protocol_version = "HTTP/1.0"
+            self.close_connection = True
+
+    def handle_expect_100(self):
+        """回 `100 Continue`（curl 大文件上传会先等它，再发 body）。"""
+        self.send_response_only(100)
+        self.end_headers()
+        return True
+
+    def log_message(self, *args):  # 静默：终端不刷访问日志（低配 tty 全 ASCII 约定）
+        pass
+
+    def handle_error(self, request, client_address):
+        """吞断连类异常；其余异常按 (类型名) 60s 节流打印一行（不刷完整 traceback）。
+
+        客户端提前关闭/超时是常态（浏览器取消、Range 探测、测试清理），默认
+        `BaseHTTPRequestHandler.handle_error` 会打印整段 traceback，既湮没真问题，
+        也会让测试输出被噪声淹没。
+        """
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, TimeoutError,
+                            socket.timeout)):
+            return
+        name = type(exc).__name__
+        if _preview_stderr_allowed(name):
+            detail = str(exc).replace("\r", " ").replace("\n", " ")
+            print("[preview-http] 未处理异常 (%s): %s" % (name, detail),
+                  file=sys.stderr, flush=True)
+
 # === peekserver module: preview_zip.py ===
 # preview_zip.py — 批量打包下载/计划/压缩边界
 # 只放 zip 相关的收集与 plan 辅助；HTTP 分发、_handle_zip/_write_zip 仍在 preview.py。
@@ -18728,89 +18950,31 @@ def _service_counts(st):
     except sqlite3.Error:
         return zero
 
-# === peekserver module: preview.py ===
-# preview.py — 预览渲染 + _PreviewHandler
-# 状态/raw/pv、zip、run 索引与 serve 辅助分别在 preview_state.py / preview_zip.py /
-# preview_service.py / preview_serve.py；本模块保留 _PreviewHandler 与 serve 上传助手。
-# HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
+# === peekserver module: preview_upload.py ===
+# preview_upload.py — 预览/收件箱的上传、刷新、目录展开与关闭路由
+# _PreviewUploadMixin 与 serve 上传助手；依赖 preview_state/preview_service/core/upload/shares。
+# 依赖方向：preview_state → preview_http → preview_zip → preview_service 之后。
 
 try:
-    from .auth import _auth_const_eq, _csp_nonce, _page_csp
     from .core import (
-        _AUDIO_EXTS,
-        _CONTENT_TYPES,
         _STATE_LOCK,
-        _cached_target_ok,
-        _display_path,
         _expand_paths,
         _is_protected,
-        _raw_parts,
         _read_state_at,
         _temp_unmark,
         _within_roots,
         _write_state_at,
     )
-    from .hosting import (
-        _HOSTING_ACTIVE_CSP,
-        _hosting_cap_mode,
-        _hosting_reserve,
-        _hosting_settle,
-    )
-    from .plugins import _resolve_plugins
-    from .preview_service import (
-        _service_counts,
-        _service_refresh_files,
-        _service_scan_dir,
-    )
+    from .preview_service import _service_refresh_files, _service_scan_dir
     from .preview_state import (
-        _HTTP_TIMEOUT,
-        _NOSCRIPT_MAX,
-        _PV_CSP,
-        _PV_CSP_ONLINE,
-        _SINGLE_INJECT_MAX,
         _client_files,
         _client_files_snapshot,
-        _download_ascii_name,
         _editable_file,
-        _file_entry,
-        _fmt_ttl_left,
-        _force_download_html,
-        _json_for_script,
-        _noscript_note,
-        _preview_stderr_allowed,
-        _pv_request_allowed,
-        _pv_verify,
-        _raw_key,
-        _raw_lookup,
         _register_files,
         _renamable_file,
-        _state_base,
-        _state_prefix,
         _subdirs_of,
     )
-    from .preview_zip import (
-        _ZIP_LOCK,
-        _ZIP_MAX_BYTES,
-        _ZIP_MAX_FILES,
-        _ZIP_WARN_BYTES,
-        _ZIP_WARN_FILES,
-        _zip_arcnames,
-        _zip_collect,
-        _zip_compress_type,
-        _zip_dir_arcnames,
-        _zip_filename,
-        _zip_limit_error,
-        _zip_open_checked,
-        _zip_plan_store,
-        _zip_plan_take,
-    )
-    from .settings import _ACCENT_DEFAULT, _accent_current
-    from .shares import (
-        _SHARE_HISTORY_MAX_BYTES,
-        _SHARE_RECV_NAME_RETRY,
-        _share_recv_name,
-    )
-    from .template import _INDEX_TEMPLATE, _SINGLE_MEDIA_BODY, _SINGLE_OVERLAY, _TOOL_CSS, _render_placeholders
+    from .shares import _SHARE_RECV_NAME_RETRY, _share_recv_name
     from .trash import _trash_count
     from .upload import (
         _SERVE_UPLOAD_MAX_FILES,
@@ -18824,274 +18988,96 @@ try:
         _UploadError,
     )
 except ImportError:
-    pass  # 合并模式：auth/config/core/... 先拼接，名字已在全局空间
+    pass  # 合并模式：core/preview_*/shares/trash/upload 先拼接，名字已在全局空间
 
 import hashlib
-import http.cookies
-import http.server
 import json
 import os
-import re
 import shutil
-import socket
-import stat
-import sys
-import time
-import zipfile
-from html import escape as _html_escape
 from urllib.parse import parse_qs as _parse_qs
-from urllib.parse import quote as _quote
-from urllib.parse import unquote as _unquote
 from urllib.parse import urlsplit as _urlsplit
 
 
-class _BodyError(Exception):
-    """请求体不可读/超限：带可直接回给客户端的 HTTP 状态码。"""
+def _serve_upload_rel(query):
+    """从 ?path= 取目录上传的相对路径；非法/隐藏直接 400。"""
+    return _upload_rel_parts((_parse_qs(query).get("path") or [""])[0])
 
-    def __init__(self, status, message):
-        Exception.__init__(self, message)
-        self.status = status
-        self.message = message
-
-
-class _PreviewHandler(http.server.BaseHTTPRequestHandler):
-    """预览请求处理器：仅 GET；路径必须带随机 token 前缀；只放行白名单文件。
-
-    路由：`/` 索引页、`/f/<键>` 文件本体、`/raw/<根内相对路径>`（HTML 相对引用）、
-    `/dl/<键>` 下载、`/ls/<目录id>` 按需展开；
-    **单文件模式**：HTML/SVG 任意子路径裸 serve 该文件（页内相对引用
-    仍走 `raw/`），视频/音频走裸播放页。
-    """
-
-    server_version = "peekserver"
-    # 连接级读超时；`_ServiceHandler` 继承。设 `httpd.timeout` 对
-    # `serve_forever` 无效（标准库明确忽略），必须由 handler 自己设。
-    timeout = _HTTP_TIMEOUT
-    state = None  # 由 _PreviewServer.start 注入：(token, single, files, ttl_note)
-
-    def version_string(self):
-        # 不把 sys_version（Python/3.x）拼进 Server 头。
-        return "peekserver"
-
-    def _send_json(self, payload, status=200, extra=None):
-        self._send_bytes(json.dumps(payload).encode("utf-8"), "application/json",
-                         status=status, extra=extra)
-
-    def _read_body(self, limit, allow_empty=False):
-        """读原始请求体：拒绝负数/缺失/超限，避免 `read(-1)` 无上限累积。
-
-        `BufferedReader.read(-1)` 会一直读到连接 EOF；客户端持续发数据即可把内存吃满。
-        所有读原始 body 的入口都必须先走这里（登录/zip/logout）。
-        """
+def _serve_upload_unique(tmp, target, original):
+    """平铺上传：时间戳唯一名，不覆盖；返回最终路径。"""
+    for _ in range(_SHARE_RECV_NAME_RETRY):
+        name = _share_recv_name(original)
+        dest = os.path.join(target, name)
         try:
-            length = int(self.headers.get("Content-Length", "") or 0)
-        except (TypeError, ValueError):
-            raise _BodyError(400, "Content-Length 无效")
-        if length < 0 or (length == 0 and not allow_empty):
-            raise _BodyError(400, "请求为空")
-        if length > limit:
-            raise _BodyError(413, "请求过大")
+            _upload_publish(tmp, dest)
+            return dest
+        except _UploadError as exc:
+            if exc.status == 409:
+                continue
+            raise
+    raise _UploadError(500, "无法生成唯一文件名")
+
+def _serve_publish_dirs(st):
+    """重扫已发布目录，新增的发布、删除的摘掉（上传/F5/refresh 共用）。"""
+    roots_real = st.get("roots_real") or []
+    if not roots_real:
+        return
+    with _STATE_LOCK:
+        dirs = st.setdefault("dirs", {})
+        dir_ids = st.setdefault("dir_ids", {})
+        dir_paths = st.setdefault("dir_paths", {})
+        valid = set()
+        parents = list(dirs.keys()) + [r for r in roots_real if r not in dirs]
+        for parent in parents:
+            if not os.path.isdir(parent):
+                dirs.pop(parent, None)
+                continue
+            recs = []
+            for rec in _subdirs_of(parent, roots_real,
+                                   no_symlink=bool(st.get("no_symlink")),
+                                   show_hidden=bool(st.get("show_hidden"))):
+                did = dir_ids.get(rec["path"])
+                if did is None:
+                    did = "d%d" % st["next_dir"]
+                    st["next_dir"] += 1
+                    dir_ids[rec["path"]] = did
+                dir_paths[did] = rec["path"]
+                valid.add(rec["path"])
+                recs.append(dict(rec, id=did))
+            dirs[parent] = recs
+        # 已删除目录的 id 一并清掉，避免旧 id/URL 指向幽灵目录
+        for path in list(dir_ids):
+            if path not in valid:
+                did = dir_ids.pop(path)
+                dir_paths.pop(did, None)
+
+def _serve_watch_sig(st):
+    """serve 箱的轻量变更签名（根 + 已发布目录的逐项 stat）。"""
+    # 读侧快照在 _STATE_LOCK 内取，避免与注册/发布目录的写侧并发迭代。
+    with _STATE_LOCK:
+        parents = sorted(set(list((st.get("dirs") or {}).keys()) +
+                             list(st.get("roots_real") or [])))
+    rows = []
+    for parent in parents:
         try:
-            return self.rfile.read(length) if length else b""
+            with os.scandir(parent) as it:
+                for ent in it:
+                    if ent.name.startswith("."):
+                        continue
+                    try:
+                        stt = ent.stat(follow_symlinks=False)
+                        rows.append([parent, ent.name,
+                                     "d" if ent.is_dir(follow_symlinks=False) else "f",
+                                     int(stt.st_size), int(stt.st_mtime_ns)])
+                    except OSError:
+                        pass
         except OSError:
-            raise _BodyError(400, "请求读取失败")
+            pass
+    blob = json.dumps(sorted(rows), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
 
-    def _drain_body(self, limit=1024 * 1024):
-        """有界读掉并丢弃请求体。
 
-        `POST /refresh` 等只读路由不消费请求体；HTTP/1.0 下连接关闭时若内核发送队列里
-        仍有未读数据，会回 TCP RST 丢掉已写好的响应（实测偶发 `ConnectionResetError`，
-        全量测试 flaky 根因）。在路由入口先读掉 body，让 close 走正常 FIN。
-        按 ≤64KiB 块读、总量封顶 `limit`；任何读失败/超限都静默返回（不影响响应）。
-        """
-        try:
-            length = int(self.headers.get("Content-Length", "") or 0)
-        except (TypeError, ValueError):
-            return
-        if length <= 0:
-            return
-        remaining = min(length, limit)
-        try:
-            while remaining > 0:
-                chunk = self.rfile.read(min(65536, remaining))
-                if not chunk:
-                    break
-                remaining -= len(chunk)
-        except (OSError, ValueError):
-            return
-
-    def _state(self):
-        """请求级状态优先（服务模式注入了 session/csrf），否则用进程级预览状态。"""
-        return getattr(self, "_request_state", None) or type(self).state
-
-    def do_GET(self):
-        #：客户端会把非 ASCII 文件名 percent 编码（1-示例图片.png →
-        # 1-%E7%A4%BA…png），未解码查白名单键必 404（中文路径真机暴露）。
-        # 整路径解码后再路由；键仍白名单查表，解码拼出的 %2F 等注入串自然不命中。
-        self.path = _unquote(self.path)
-        st = self._state()
-        prefix = _state_prefix(st) if st is not None else None
-        if st is None or not prefix or not self.path.startswith(prefix):
-            self.send_error(404)  # token/前缀错 / 服务已关闭 → 一律 404（不泄露存在性）
-            return
-        rel = self.path[len(prefix):].split("?", 1)[0]  # 剥前缀并去掉 query
-        if st["single"] is not None and rel == "":
-            # **单文件模式**：URL 本身就是那个产物，不包画廊壳。
-            # - HTML/SVG：原样渲染 + 注入悬浮 TTL 胶囊（`_serve_single_page`）；
-            # - 视频/音频：**裸播放页**（`_serve_media_page`，与"单个 HTML 就是那个
-            #   页面"同机理；单文件媒体不必先进画廊再点灯箱）。
-            # 只认**空 rel**：`f/`、`dl/`、`raw/` 等带前缀的请求仍走下方通用路由——
-            # 否则播放器的 `/f/<键>` 与下载 `/dl/<键>` 会被这个分支吞掉（实测：
-            # 单文件媒体页里 Range 拿到 200 全文、下载不带 Content-Disposition）。
-            if st.get("single_media"):
-                self._serve_media_page(st, st["single"])
-            else:
-                self._serve_single_page(st, st["single"])
-            return
-        if rel == "watch" and not st.get("service"):
-            self._handle_watch(st)
-            return
-        if self._serve_asset(st, rel):
-            return
-        if st["single"] is not None:
-            # 单 HTML/SVG 的非资产请求：浏览器按"等价本地打开该文件"渲染（该模式的主
-            # 语义）。但**看起来像文件**的请求（末段带扩展名，或 f/dl/raw
-            # 前缀）若没在上方命中，先按白名单 `raw` 表补查一次（页内相对引用
-            # `src="a.png"` 被浏览器解析成 `/<token>/a.png`，此前恒 404——真机
-            # `naturalWidth=0`）；仍未命中才如实 404——否则 `f/9-nope.png` 会回一页
-            # HTML，相对引用打错字时看到的是页面而不是"文件不存在"。
-            tail = rel.rstrip("/").rsplit("/", 1)[-1]
-            if not ("." in tail or rel.startswith(("f/", "dl/", "raw/"))):
-                self._serve_single_page(st, st["single"])
-                return
-            target = self._single_relative_file(st, rel)
-            if target is not None and _cached_target_ok(st, target):
-                self._serve_file(target)
-                return
-            self.send_error(404)
-            return
-        if rel == "":
-            self._serve_index(st)
-            return
-        if rel.startswith("ls/"):
-            #  按需展开一层：客户端只传**服务端发布过的目录 id**，路径永不来自客户端
-            self._handle_ls(st, rel[3:])
-            return
-        self.send_error(404)
-
-    @staticmethod
-    def _single_relative_file(st, rel):
-        """单文件模式下把"页内相对引用"解析回白名单文件。
-
-        文档在 `/<token>/` 提供，浏览器把 `src="a.png"` 解析成 `/<token>/a.png`，故以
-        **锚点所在服务根**为基准：先按 `<根别名>/<相对路径>` 精确查 `raw_map`（子目录里的
-        HTML 也能命中 `r1/sub/a.png`），再退回 `_raw_lookup` 的"裸文件名唯一命中"兼容
-        口径。查表未命中返回 None（调用方 404）。
-
-        **路径永不用于拼磁盘路径**——仍是白名单查表（与 `raw/` 路由同一张表），`..`
-        既不在表键里、也被 `_raw_lookup` 显式拒绝，故无穿越面。
-        """
-        raw_map = st.get("raw_map") or {}
-        if not raw_map:
-            return None
-        key = None
-        _root, _rel, alias = _raw_parts(st.get("roots_real") or [], st.get("single"))
-        if alias:
-            key = raw_map.get(_raw_key(alias, rel))
-        if key is None:
-            key = _raw_lookup(raw_map, rel, st.get("raw_aliases") or ())
-        return (st.get("files") or {}).get(key) if key else None
-
-    def _serve_asset(self, st, rel):
-        """文件类路由（`raw/`、`dl/`、`f/`）：命中即已响应并返回 True。
-
-        **单文件与多文件模式共用**：单文件模式的主 URL 只是"页面本身"，播放器的
-        `/f/<键>`、下载的 `/dl/<键>`、页内相对引用的 `/raw/…` 都必须走这里——
-        旧版把这些一起吞进单文件分支，导致媒体页的 Range 请求拿到 200 全文。
-        白名单语义不变：一律查表，未收录即落到 False → 调用方 404。
-        """
-        if rel.startswith("pv/"):
-            # 沙箱预览命名空间。iframe 不带 cookie，故用短 TTL 的签名 token
-            # 认证；0.41.1 起 token 绑定**单个文件**，只额外放行同目录静态资源。
-            if st.get("service"):
-                token, _sep, sub = rel[3:].partition("/")
-                req_alias, _sep2, req_rel = sub.partition("/")
-                verified = _pv_verify(st, token, sub)
-                if verified:
-                    alias, signed_rel, net = verified
-                    base_name = req_rel.rsplit("/", 1)[-1]
-                    same_dir = os.path.dirname(req_rel) == os.path.dirname(signed_rel)
-                    if same_dir and base_name == "__peek.css":
-                        # 工具页的 token/reset 样式（与 helper 一样是虚拟资源）。
-                        self._send_bytes(_TOOL_CSS.encode("utf-8"),
-                                         "text/css; charset=utf-8",
-                                         extra={"Cache-Control": "no-store",
-                                                "X-Content-Type-Options": "nosniff",
-                                                "Cross-Origin-Resource-Policy": "cross-origin"})
-                        return True
-                    if req_alias == alias and _pv_request_allowed(signed_rel, req_rel):
-                        # 只认精确键。`_raw_lookup` 的 basename 兜底会让根直属
-                        # 页面的 token 命中子目录里的同名唯一资产，突破“单文件 +
-                        # 同目录资源”的 capability 边界；合法请求本来就有精确键。
-                        key = (st.get("raw_map") or {}).get(sub)
-                        target = st["files"].get(key) if key else None
-                        if target is not None and _cached_target_ok(st, target):
-                            _root, _rel, target_alias = _raw_parts(
-                                st.get("roots_real") or [], target)
-                            if target_alias == alias:
-                                self._serve_file(target, preview=True, net=net)
-                                return True
-        if rel.startswith("raw/"):
-            # /根内相对路径命名空间——自引用 HTML（相对引用兄弟文件）在
-            # token 空间解析命中；未收录文件仍 404（白名单语义不变、零遍历面）。
-            key = _raw_lookup(st.get("raw_map"), rel[4:], st.get("raw_aliases") or ())
-            target = st["files"].get(key) if key else None
-            if target is not None and _cached_target_ok(st, target):
-                self._serve_file(target, download=_force_download_html(st, target))
-                return True
-        if rel.startswith("dl/"):
-            #  文件管理器：下载路由 → Content-Disposition: attachment
-            target = st["files"].get(rel[3:])
-            if target is not None and _cached_target_ok(st, target):
-                self._serve_file(target, download=True)
-                return True
-        if rel.startswith("f/"):
-            target = st["files"].get(rel[2:])
-            if target is not None and _cached_target_ok(st, target):
-                self._serve_file(target, download=_force_download_html(st, target))
-                return True
-        return False
-
-    #  http.server 自带能力物尽其用：HEAD 与 GET 同头、无 body
-    # （_send_bytes 已按 command != "HEAD" 跳 body）
-    do_HEAD = do_GET
-
-    def do_POST(self):
-        """预览模式写路由：refresh / zip / close（marks 已退役）。"""
-        # 不要预解码整条 path；query 由各 handler 的 _parse_qs 单次解码，
-        # 否则 ?path= 会被解码两次（`+`/`&`/字面 %XX 造成文件名错位）。
-        st = self._state()
-        prefix = _state_prefix(st) if st is not None else None
-        if st is None or not prefix or not self.path.startswith(prefix):
-            self.send_error(404)
-            return
-        rel = self.path[len(prefix):].split("?", 1)[0]
-        if rel == "refresh":
-            # 重新扫描服务根，把新增文件登记进白名单并回报完整索引
-            # （非破坏性：只动白名单与状态文件，不碰被预览的文件）
-            self._handle_refresh(st)
-            return
-        if rel == "zip":
-            #  批量下载：只读——把选中的白名单文件打包成 zip 流式发回（不改任何状态）
-            self._handle_zip(st)
-            return
-        if rel == "close":
-            self._handle_close(st)
-            return
-        if rel == "upload":
-            self._handle_upload(st)
-            return
-        self.send_error(404)
+class _PreviewUploadMixin:
+    """上传/watch、刷新、目录展开、持久化与关闭路由。"""
 
     def _register_files(self, st, paths):
         """把一批真实路径登记进白名单（模块函数 `_register_files` 的 handler 包装）。"""
@@ -19385,6 +19371,60 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def _handle_close(self, st):
+        """ 页面「关闭服务」：先响应（关闭后 socket 即断）再触发 daemon close
+        （server.close() → 主循环 `while server.active` 退出 → 清状态 → os._exit）。
+        非破坏操作：只停服务，不碰任何文件；token 门控；幂等（已关则本路由 404）。
+        常驻服务由 systemd/docker 控制，不提供页面关闭入口。"""
+        if st.get("service"):
+            self.send_error(404)
+            return
+        self._send_bytes(json.dumps({"success": True, "closed": True}).encode("utf-8"),
+                         "application/json")
+        cb = st.get("close_cb")
+        if callable(cb):
+            cb()
+
+# === peekserver module: preview_zip_routes.py ===
+# preview_zip_routes.py — 批量/文件夹下载的 HTTP 路由
+# _PreviewZipMixin 的 _handle_zip/_write_zip；zip 收集/计划助手在 preview_zip.py。
+# 依赖方向：preview_http → preview_zip 之后。
+
+try:
+    from .auth import _auth_const_eq
+    from .preview_http import _BodyError
+    from .preview_zip import (
+        _ZIP_LOCK,
+        _ZIP_MAX_BYTES,
+        _ZIP_MAX_FILES,
+        _ZIP_WARN_BYTES,
+        _ZIP_WARN_FILES,
+        _zip_arcnames,
+        _zip_collect,
+        _zip_compress_type,
+        _zip_dir_arcnames,
+        _zip_filename,
+        _zip_limit_error,
+        _zip_open_checked,
+        _zip_plan_store,
+        _zip_plan_take,
+    )
+except ImportError:
+    pass  # 合并模式：auth/preview_http/preview_zip 先拼接，名字已在全局空间
+
+import json
+import os
+import shutil
+import time
+import zipfile
+from urllib.parse import parse_qs as _parse_qs
+from urllib.parse import quote as _quote
+from urllib.parse import urlsplit as _urlsplit
+
+
+class _PreviewZipMixin:
+    """批量/文件夹下载的 HTTP handler。"""
+
     def _handle_zip(self, st):
         """批量/文件夹下载：把勾选的文件与目录打包成 zip 流式发回。
 
@@ -19581,19 +19621,266 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
                 except OSError:
                     continue
 
-    def _handle_close(self, st):
-        """ 页面「关闭服务」：先响应（关闭后 socket 即断）再触发 daemon close
-        （server.close() → 主循环 `while server.active` 退出 → 清状态 → os._exit）。
-        非破坏操作：只停服务，不碰任何文件；token 门控；幂等（已关则本路由 404）。
-        常驻服务由 systemd/docker 控制，不提供页面关闭入口。"""
-        if st.get("service"):
+# === peekserver module: preview_files.py ===
+# preview_files.py — 预览/服务文件与资源服务（/f、/dl、/raw、/pv）
+# _PreviewFilesMixin；HTTP 流式发送在 preview_http.py。
+# 依赖方向：core/hosting/preview_state/template 在前。
+
+try:
+    from .core import _CONTENT_TYPES, _cached_target_ok, _raw_parts
+    from .hosting import _HOSTING_ACTIVE_CSP, _hosting_reserve, _hosting_settle
+    from .preview_state import (
+        _PV_CSP,
+        _PV_CSP_ONLINE,
+        _download_ascii_name,
+        _force_download_html,
+        _pv_request_allowed,
+        _pv_verify,
+        _raw_key,
+        _raw_lookup,
+    )
+    from .template import _TOOL_CSS
+except ImportError:
+    pass  # 合并模式：core/hosting/preview_state/template 先拼接，名字已在全局空间
+
+import os
+from urllib.parse import quote as _quote
+
+
+class _PreviewFilesMixin:
+    """单文件/资源/附件与 Range 服务。"""
+
+    @staticmethod
+    def _single_relative_file(st, rel):
+        """单文件模式下把"页内相对引用"解析回白名单文件。
+
+        文档在 `/<token>/` 提供，浏览器把 `src="a.png"` 解析成 `/<token>/a.png`，故以
+        **锚点所在服务根**为基准：先按 `<根别名>/<相对路径>` 精确查 `raw_map`（子目录里的
+        HTML 也能命中 `r1/sub/a.png`），再退回 `_raw_lookup` 的"裸文件名唯一命中"兼容
+        口径。查表未命中返回 None（调用方 404）。
+
+        **路径永不用于拼磁盘路径**——仍是白名单查表（与 `raw/` 路由同一张表），`..`
+        既不在表键里、也被 `_raw_lookup` 显式拒绝，故无穿越面。
+        """
+        raw_map = st.get("raw_map") or {}
+        if not raw_map:
+            return None
+        key = None
+        _root, _rel, alias = _raw_parts(st.get("roots_real") or [], st.get("single"))
+        if alias:
+            key = raw_map.get(_raw_key(alias, rel))
+        if key is None:
+            key = _raw_lookup(raw_map, rel, st.get("raw_aliases") or ())
+        return (st.get("files") or {}).get(key) if key else None
+
+    def _serve_asset(self, st, rel):
+        """文件类路由（`raw/`、`dl/`、`f/`）：命中即已响应并返回 True。
+
+        **单文件与多文件模式共用**：单文件模式的主 URL 只是"页面本身"，播放器的
+        `/f/<键>`、下载的 `/dl/<键>`、页内相对引用的 `/raw/…` 都必须走这里——
+        旧版把这些一起吞进单文件分支，导致媒体页的 Range 请求拿到 200 全文。
+        白名单语义不变：一律查表，未收录即落到 False → 调用方 404。
+        """
+        if rel.startswith("pv/"):
+            # 沙箱预览命名空间。iframe 不带 cookie，故用短 TTL 的签名 token
+            # 认证；0.41.1 起 token 绑定**单个文件**，只额外放行同目录静态资源。
+            if st.get("service"):
+                token, _sep, sub = rel[3:].partition("/")
+                req_alias, _sep2, req_rel = sub.partition("/")
+                verified = _pv_verify(st, token, sub)
+                if verified:
+                    alias, signed_rel, net = verified
+                    base_name = req_rel.rsplit("/", 1)[-1]
+                    same_dir = os.path.dirname(req_rel) == os.path.dirname(signed_rel)
+                    if same_dir and base_name == "__peek.css":
+                        # 工具页的 token/reset 样式（与 helper 一样是虚拟资源）。
+                        self._send_bytes(_TOOL_CSS.encode("utf-8"),
+                                         "text/css; charset=utf-8",
+                                         extra={"Cache-Control": "no-store",
+                                                "X-Content-Type-Options": "nosniff",
+                                                "Cross-Origin-Resource-Policy": "cross-origin"})
+                        return True
+                    if req_alias == alias and _pv_request_allowed(signed_rel, req_rel):
+                        # 只认精确键。`_raw_lookup` 的 basename 兜底会让根直属
+                        # 页面的 token 命中子目录里的同名唯一资产，突破“单文件 +
+                        # 同目录资源”的 capability 边界；合法请求本来就有精确键。
+                        key = (st.get("raw_map") or {}).get(sub)
+                        target = st["files"].get(key) if key else None
+                        if target is not None and _cached_target_ok(st, target):
+                            _root, _rel, target_alias = _raw_parts(
+                                st.get("roots_real") or [], target)
+                            if target_alias == alias:
+                                self._serve_file(target, preview=True, net=net)
+                                return True
+        if rel.startswith("raw/"):
+            # /根内相对路径命名空间——自引用 HTML（相对引用兄弟文件）在
+            # token 空间解析命中；未收录文件仍 404（白名单语义不变、零遍历面）。
+            key = _raw_lookup(st.get("raw_map"), rel[4:], st.get("raw_aliases") or ())
+            target = st["files"].get(key) if key else None
+            if target is not None and _cached_target_ok(st, target):
+                self._serve_file(target, download=_force_download_html(st, target))
+                return True
+        if rel.startswith("dl/"):
+            #  文件管理器：下载路由 → Content-Disposition: attachment
+            target = st["files"].get(rel[3:])
+            if target is not None and _cached_target_ok(st, target):
+                self._serve_file(target, download=True)
+                return True
+        if rel.startswith("f/"):
+            target = st["files"].get(rel[2:])
+            if target is not None and _cached_target_ok(st, target):
+                self._serve_file(target, download=_force_download_html(st, target))
+                return True
+        return False
+
+    def _serve_file(self, abspath, download=False, preview=False, no_store=False,
+                    net=False, hosted=False, hosted_inline=False, hosted_name=None,
+                    hosted_token=None, hosted_data_dir=None):
+        """服务单个文件：流式发送 + 单段 Range 支持。
+
+        保持 HEAD/下载语义；大文件不再整读进内存。多段 Range 不做——按
+        RFC 可忽略并回 200 全文（浏览器通常也只发单段）。
+        `preview=True`：服务模式 HTML/SVG 的沙箱路由，inline + CSP sandbox。
+        `no_store=True`：匿名分享的下载，禁止缓存/索引。
+        `hosted=True`：公开托管；安全类型 inline + 1h 缓存，其余 attachment +
+        no-store + CSP sandbox；返回实际写出的字节数（供 traffic 统计）。
+        """
+        ext = os.path.splitext(abspath)[1].lower()
+        ctype = _CONTENT_TYPES.get(ext, "application/octet-stream")
+        try:
+            size = os.path.getsize(abspath)
+            f = open(abspath, "rb")
+        except OSError:
             self.send_error(404)
-            return
-        self._send_bytes(json.dumps({"success": True, "closed": True}).encode("utf-8"),
-                         "application/json")
-        cb = st.get("close_cb")
-        if callable(cb):
-            cb()
+            return 0
+        try:
+            headers = {"Accept-Ranges": "bytes"}
+            if no_store:
+                headers["Cache-Control"] = "no-store"
+                headers["X-Robots-Tag"] = "noindex, nofollow"
+                headers["X-Content-Type-Options"] = "nosniff"
+            if preview:
+                headers["Content-Disposition"] = "inline"
+                headers["Cache-Control"] = "no-store"
+                if ext in (".html", ".htm", ".svg"):
+                    headers["Content-Security-Policy"] = _PV_CSP_ONLINE if net else _PV_CSP
+            if hosted:
+                fname = hosted_name or os.path.basename(abspath)
+                headers["X-Robots-Tag"] = "noindex, nofollow"
+                if hosted_inline:
+                    headers["Content-Disposition"] = "inline"
+                    headers["Cache-Control"] = "public, max-age=3600"
+                else:
+                    headers["Content-Disposition"] = (
+                        "attachment; filename=\"%s\"; filename*=UTF-8''%s"
+                        % (_download_ascii_name(fname), _quote(fname, safe="-._~")))
+                    headers["Cache-Control"] = "no-store"
+                    headers["Content-Security-Policy"] = _HOSTING_ACTIVE_CSP
+            if download:
+                #  下载语义：ASCII 回退名 + RFC5987 filename*（中文文件名兼容）
+                fname = os.path.basename(abspath)
+                # B64（评审）：回退名必须去掉控制字符（CR/LF 会造成响应头注入；
+                # `_html_escape` 是 html.escape，不处理控制符）。filename* 侧由
+                # `_quote` 百分号编码，天然安全。
+                headers["Content-Disposition"] = (
+                    "attachment; filename=\"%s\"; filename*=UTF-8''%s"
+                    % (_download_ascii_name(fname), _quote(fname, safe="-._~")))
+            start, end = 0, size - 1
+            status = 200
+            content_range = None
+            rng = self.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                spec = rng[len("bytes="):].strip()
+                # 多段 Range 直接忽略（回 200 全文），单段才处理
+                if "," not in spec:
+                    parsed = self._parse_byte_range(spec, size)
+                    if parsed is None:
+                        self.send_response(416)
+                        self.send_header("Content-Range", "bytes */%d" % size)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return 0
+                    start, end = parsed
+                    status = 206
+                    content_range = "bytes %d-%d/%d" % (start, end, size)
+            length = end - start + 1 if end >= start else 0
+            sent = [0]
+            reserved = False
+            if hosted and self.command != "HEAD" and length > 0:
+                # 先原子预留（traffic+length<=cap），发送后再按实发结算，
+                # 断连/半读也不会漏计费，并发请求不能同时越过 cap。
+                if not _hosting_reserve(hosted_data_dir, hosted_token, length):
+                    # cap 命中只挡新响应；403 不缓存，避免恢复后仍看到错误。
+                    self.send_response(403)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    return 0
+                reserved = True
+            corpus = "cross-origin" if (preview or hosted) else "same-origin"
+            try:
+                return self._send_file_stream(f, ctype, start, end, status=status,
+                                              extra=headers, content_range=content_range,
+                                              corp=corpus, counter=sent)
+            finally:
+                if reserved:
+                    _hosting_settle(hosted_data_dir, hosted_token, sent[0] - length)
+        finally:
+            f.close()
+
+# === peekserver module: preview_pages.py ===
+# preview_pages.py — 预览画廊页、单文件页与媒体播放页
+# _PreviewPagesMixin 的 _serve_index/_serve_single_page/_serve_media_page；上传助手在
+# preview_upload.py。依赖方向：preview_service/preview_state/preview_upload/template 在前。
+
+try:
+    from .auth import _csp_nonce, _page_csp
+    from .core import (
+        _AUDIO_EXTS,
+        _CONTENT_TYPES,
+        _STATE_LOCK,
+        _display_path,
+        _raw_parts,
+    )
+    from .hosting import _hosting_cap_mode
+    from .plugins import _resolve_plugins
+    from .preview_service import _service_counts
+    from .preview_state import (
+        _NOSCRIPT_MAX,
+        _SINGLE_INJECT_MAX,
+        _editable_file,
+        _file_entry,
+        _fmt_ttl_left,
+        _json_for_script,
+        _noscript_note,
+        _renamable_file,
+        _state_base,
+    )
+    from .preview_upload import _serve_publish_dirs, _serve_watch_sig
+    from .settings import _ACCENT_DEFAULT, _accent_current
+    from .shares import _SHARE_HISTORY_MAX_BYTES
+    from .template import (
+        _INDEX_TEMPLATE,
+        _SINGLE_MEDIA_BODY,
+        _SINGLE_OVERLAY,
+        _render_placeholders,
+    )
+    from .trash import _trash_count
+except ImportError:
+    pass  # 合并模式：auth/core/hosting/plugins/preview_*/settings/shares/template/trash 先拼接
+
+import os
+import re
+import stat
+import time
+from html import escape as _html_escape
+from urllib.parse import quote as _quote
+
+
+class _PreviewPagesMixin:
+    """预览画廊/单文件/媒体页渲染。"""
 
     def _serve_index(self, st):
         """渲染预览页（四区壳 + **单一客户端渲染路径**）。
@@ -19861,323 +20148,129 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         """abspath → 白名单键（单文件媒体的播放/下载链接用；查不到时退回 basename）。"""
         return (st.get("by_abspath") or {}).get(abspath) or os.path.basename(abspath)
 
-    def _serve_file(self, abspath, download=False, preview=False, no_store=False,
-                    net=False, hosted=False, hosted_inline=False, hosted_name=None,
-                    hosted_token=None, hosted_data_dir=None):
-        """服务单个文件：流式发送 + 单段 Range 支持。
+# === peekserver module: preview.py ===
+# preview.py — 预览渲染入口与 _PreviewHandler 组合
+# _PreviewHandler 只保留路由入口（do_GET/do_HEAD/do_POST）与类属性；HTTP 基础与各域
+# handler 分别在 preview_http.py / preview_upload.py / preview_zip_routes.py /
+# preview_files.py / preview_pages.py。HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
 
-        保持 HEAD/下载语义；大文件不再整读进内存。多段 Range 不做——按
-        RFC 可忽略并回 200 全文（浏览器通常也只发单段）。
-        `preview=True`：服务模式 HTML/SVG 的沙箱路由，inline + CSP sandbox。
-        `no_store=True`：匿名分享的下载，禁止缓存/索引。
-        `hosted=True`：公开托管；安全类型 inline + 1h 缓存，其余 attachment +
-        no-store + CSP sandbox；返回实际写出的字节数（供 traffic 统计）。
-        """
-        ext = os.path.splitext(abspath)[1].lower()
-        ctype = _CONTENT_TYPES.get(ext, "application/octet-stream")
-        try:
-            size = os.path.getsize(abspath)
-            f = open(abspath, "rb")
-        except OSError:
-            self.send_error(404)
-            return 0
-        try:
-            headers = {"Accept-Ranges": "bytes"}
-            if no_store:
-                headers["Cache-Control"] = "no-store"
-                headers["X-Robots-Tag"] = "noindex, nofollow"
-                headers["X-Content-Type-Options"] = "nosniff"
-            if preview:
-                headers["Content-Disposition"] = "inline"
-                headers["Cache-Control"] = "no-store"
-                if ext in (".html", ".htm", ".svg"):
-                    headers["Content-Security-Policy"] = _PV_CSP_ONLINE if net else _PV_CSP
-            if hosted:
-                fname = hosted_name or os.path.basename(abspath)
-                headers["X-Robots-Tag"] = "noindex, nofollow"
-                if hosted_inline:
-                    headers["Content-Disposition"] = "inline"
-                    headers["Cache-Control"] = "public, max-age=3600"
-                else:
-                    headers["Content-Disposition"] = (
-                        "attachment; filename=\"%s\"; filename*=UTF-8''%s"
-                        % (_download_ascii_name(fname), _quote(fname, safe="-._~")))
-                    headers["Cache-Control"] = "no-store"
-                    headers["Content-Security-Policy"] = _HOSTING_ACTIVE_CSP
-            if download:
-                #  下载语义：ASCII 回退名 + RFC5987 filename*（中文文件名兼容）
-                fname = os.path.basename(abspath)
-                # B64（评审）：回退名必须去掉控制字符（CR/LF 会造成响应头注入；
-                # `_html_escape` 是 html.escape，不处理控制符）。filename* 侧由
-                # `_quote` 百分号编码，天然安全。
-                headers["Content-Disposition"] = (
-                    "attachment; filename=\"%s\"; filename*=UTF-8''%s"
-                    % (_download_ascii_name(fname), _quote(fname, safe="-._~")))
-            start, end = 0, size - 1
-            status = 200
-            content_range = None
-            rng = self.headers.get("Range")
-            if rng and rng.startswith("bytes="):
-                spec = rng[len("bytes="):].strip()
-                # 多段 Range 直接忽略（回 200 全文），单段才处理
-                if "," not in spec:
-                    parsed = self._parse_byte_range(spec, size)
-                    if parsed is None:
-                        self.send_response(416)
-                        self.send_header("Content-Range", "bytes */%d" % size)
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return 0
-                    start, end = parsed
-                    status = 206
-                    content_range = "bytes %d-%d/%d" % (start, end, size)
-            length = end - start + 1 if end >= start else 0
-            sent = [0]
-            reserved = False
-            if hosted and self.command != "HEAD" and length > 0:
-                # 先原子预留（traffic+length<=cap），发送后再按实发结算，
-                # 断连/半读也不会漏计费，并发请求不能同时越过 cap。
-                if not _hosting_reserve(hosted_data_dir, hosted_token, length):
-                    # cap 命中只挡新响应；403 不缓存，避免恢复后仍看到错误。
-                    self.send_response(403)
-                    self.send_header("Content-Type", "text/plain; charset=utf-8")
-                    self.send_header("Content-Length", "0")
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("X-Content-Type-Options", "nosniff")
-                    self.end_headers()
-                    return 0
-                reserved = True
-            corpus = "cross-origin" if (preview or hosted) else "same-origin"
-            try:
-                return self._send_file_stream(f, ctype, start, end, status=status,
-                                              extra=headers, content_range=content_range,
-                                              corp=corpus, counter=sent)
-            finally:
-                if reserved:
-                    _hosting_settle(hosted_data_dir, hosted_token, sent[0] - length)
-        finally:
-            f.close()
+try:
+    from .core import _cached_target_ok
+    from .preview_files import _PreviewFilesMixin
+    from .preview_http import _PreviewHTTPBase
+    from .preview_pages import _PreviewPagesMixin
+    from .preview_state import _HTTP_TIMEOUT, _state_prefix
+    from .preview_upload import _PreviewUploadMixin
+    from .preview_zip_routes import _PreviewZipMixin
+except ImportError:
+    pass  # 合并模式：core/preview_* 先拼接，名字已在全局空间
 
-    def _parse_byte_range(self, spec, size):
-        """解析单段 `bytes=` Range，返回 (start, end)；不满足/非法返回 None。
+import http.server
+from urllib.parse import unquote as _unquote
 
-        `int()` 对超长数字串（Python 3.11+ 的 4300 位上限）会抛 ValueError，
-        必须收敛成 None 让调用方回 416，而不是让异常把连接打断。
-        """
-        if size <= 0:
-            return None
-        if "-" not in spec:
-            return None
-        start_s, _, end_s = spec.partition("-")
-        if start_s == "":
-            # 后缀形式：bytes=-N 表示最后 N 字节
-            if end_s == "" or not end_s.isdigit():
-                return None
-            try:
-                length = int(end_s)
-            except ValueError:
-                return None
-            if length <= 0:
-                return None
-            return (max(0, size - length), size - 1)
-        if not start_s.isdigit():
-            return None
-        try:
-            start = int(start_s)
-        except ValueError:
-            return None
-        if end_s == "":
-            end = size - 1
-        elif end_s.isdigit():
-            try:
-                end = int(end_s)
-            except ValueError:
-                return None
-        else:
-            return None
-        if start >= size or start > end:
-            return None
-        return (start, min(end, size - 1))
 
-    def _send_file_stream(self, f, ctype, start, end, status=200,
-                          extra=None, content_range=None, corp="same-origin",
-                          counter=None):
-        """按 Range 段流式写文件；HEAD 只写头部不写 body；返回实际写出的字节数。
+class _PreviewHandler(_PreviewUploadMixin, _PreviewZipMixin, _PreviewFilesMixin,
+                      _PreviewPagesMixin, _PreviewHTTPBase,
+                      http.server.BaseHTTPRequestHandler):
+    """预览请求处理器：仅 GET；路径必须带随机 token 前缀；只放行白名单文件。
 
-        `counter` 是可选的 1 元素列表；每写一块后更新，断连时调用方仍能
-        知道已发字节（用于 hosting 流量结算）。
-        """
-        length = end - start + 1 if end >= start else 0
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(length))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cross-Origin-Resource-Policy", corp)
-        if content_range:
-            self.send_header("Content-Range", content_range)
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        if self.command == "HEAD" or length <= 0:
-            return 0
-        f.seek(start)
-        remaining = length
-        written = 0
-        while remaining:
-            chunk = f.read(min(65536, remaining))
-            if not chunk:
-                break
-            self.wfile.write(chunk)
-            written += len(chunk)
-            if counter is not None:
-                counter[0] = written
-            remaining -= len(chunk)
-        return written
+    路由：`/` 索引页、`/f/<键>` 文件本体、`/raw/<根内相对路径>`（HTML 相对引用）、
+    `/dl/<键>` 下载、`/ls/<目录id>` 按需展开；
+    **单文件模式**：HTML/SVG 任意子路径裸 serve 该文件（页内相对引用
+    仍走 `raw/`），视频/音频走裸播放页。
+    """
 
-    def _send_bytes(self, data, ctype, extra=None, status=200):
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        # 登录态 JSON 默认不缓存；显式 Cache-Control 优先（分享 manifest 等）。
-        if (ctype.split(";", 1)[0].strip().lower() == "application/json"
-                and not (extra and "Cache-Control" in extra)):
-            self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        if not (extra and "Cross-Origin-Resource-Policy" in extra):
-            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        for k, v in (extra or {}).items():
-            if isinstance(v, (list, tuple)):
-                # 一条响应可以带多个 Set-Cookie（flash 清除 + 新 CSRF 等）。
-                for item in v:
-                    self.send_header(k, item)
-            else:
-                self.send_header(k, v)
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(data)
+    server_version = "peekserver"
+    # 连接级读超时；`_ServiceHandler` 继承。设 `httpd.timeout` 对
+    # `serve_forever` 无效（标准库明确忽略），必须由 handler 自己设。
+    timeout = _HTTP_TIMEOUT
+    state = None  # 由 _PreviewServer.start 注入：(token, single, files, ttl_note)
 
-    def parse_request(self):
-        """临时按 HTTP/1.1 解析，让 `Expect: 100-continue` 被接受；随后恢复 1.0 并单请求关闭。
-
-        `BaseHTTPRequestHandler` 只在 HTTP/1.1 下调用 `handle_expect_100`，HTTP/1.0 会直接
-        417——curl 等客户端的大文件上传会因此失败。本服务仍保持 HTTP/1.0 响应（zip 流式
-        没有 Content-Length，靠连接关闭定界），故解析后恢复并强制 close。
-        """
-        self.protocol_version = "HTTP/1.1"
-        try:
-            return super().parse_request()
-        finally:
-            self.protocol_version = "HTTP/1.0"
-            self.close_connection = True
-
-    def handle_expect_100(self):
-        """回 `100 Continue`（curl 大文件上传会先等它，再发 body）。"""
-        self.send_response_only(100)
-        self.end_headers()
-        return True
-
-    def log_message(self, *args):  # 静默：终端不刷访问日志（低配 tty 全 ASCII 约定）
-        pass
-
-    def handle_error(self, request, client_address):
-        """吞断连类异常；其余异常按 (类型名) 60s 节流打印一行（不刷完整 traceback）。
-
-        客户端提前关闭/超时是常态（浏览器取消、Range 探测、测试清理），默认
-        `BaseHTTPRequestHandler.handle_error` 会打印整段 traceback，既湮没真问题，
-        也会让测试输出被噪声淹没。
-        """
-        exc = sys.exc_info()[1]
-        if isinstance(exc, (BrokenPipeError, ConnectionResetError, TimeoutError,
-                            socket.timeout)):
+    def do_GET(self):
+        #：客户端会把非 ASCII 文件名 percent 编码（1-示例图片.png →
+        # 1-%E7%A4%BA…png），未解码查白名单键必 404（中文路径真机暴露）。
+        # 整路径解码后再路由；键仍白名单查表，解码拼出的 %2F 等注入串自然不命中。
+        self.path = _unquote(self.path)
+        st = self._state()
+        prefix = _state_prefix(st) if st is not None else None
+        if st is None or not prefix or not self.path.startswith(prefix):
+            self.send_error(404)  # token/前缀错 / 服务已关闭 → 一律 404（不泄露存在性）
             return
-        name = type(exc).__name__
-        if _preview_stderr_allowed(name):
-            detail = str(exc).replace("\r", " ").replace("\n", " ")
-            print("[preview-http] 未处理异常 (%s): %s" % (name, detail),
-                  file=sys.stderr, flush=True)
+        rel = self.path[len(prefix):].split("?", 1)[0]  # 剥前缀并去掉 query
+        if st["single"] is not None and rel == "":
+            # **单文件模式**：URL 本身就是那个产物，不包画廊壳。
+            # - HTML/SVG：原样渲染 + 注入悬浮 TTL 胶囊（`_serve_single_page`）；
+            # - 视频/音频：**裸播放页**（`_serve_media_page`，与"单个 HTML 就是那个
+            #   页面"同机理；单文件媒体不必先进画廊再点灯箱）。
+            # 只认**空 rel**：`f/`、`dl/`、`raw/` 等带前缀的请求仍走下方通用路由——
+            # 否则播放器的 `/f/<键>` 与下载 `/dl/<键>` 会被这个分支吞掉（实测：
+            # 单文件媒体页里 Range 拿到 200 全文、下载不带 Content-Disposition）。
+            if st.get("single_media"):
+                self._serve_media_page(st, st["single"])
+            else:
+                self._serve_single_page(st, st["single"])
+            return
+        if rel == "watch" and not st.get("service"):
+            self._handle_watch(st)
+            return
+        if self._serve_asset(st, rel):
+            return
+        if st["single"] is not None:
+            # 单 HTML/SVG 的非资产请求：浏览器按"等价本地打开该文件"渲染（该模式的主
+            # 语义）。但**看起来像文件**的请求（末段带扩展名，或 f/dl/raw
+            # 前缀）若没在上方命中，先按白名单 `raw` 表补查一次（页内相对引用
+            # `src="a.png"` 被浏览器解析成 `/<token>/a.png`，此前恒 404——真机
+            # `naturalWidth=0`）；仍未命中才如实 404——否则 `f/9-nope.png` 会回一页
+            # HTML，相对引用打错字时看到的是页面而不是"文件不存在"。
+            tail = rel.rstrip("/").rsplit("/", 1)[-1]
+            if not ("." in tail or rel.startswith(("f/", "dl/", "raw/"))):
+                self._serve_single_page(st, st["single"])
+                return
+            target = self._single_relative_file(st, rel)
+            if target is not None and _cached_target_ok(st, target):
+                self._serve_file(target)
+                return
+            self.send_error(404)
+            return
+        if rel == "":
+            self._serve_index(st)
+            return
+        if rel.startswith("ls/"):
+            #  按需展开一层：客户端只传**服务端发布过的目录 id**，路径永不来自客户端
+            self._handle_ls(st, rel[3:])
+            return
+        self.send_error(404)
 
+    #  http.server 自带能力物尽其用：HEAD 与 GET 同头、无 body
+    # （_send_bytes 已按 command != "HEAD" 跳 body）
+    do_HEAD = do_GET
 
-def _serve_upload_rel(query):
-    """从 ?path= 取目录上传的相对路径；非法/隐藏直接 400。"""
-    return _upload_rel_parts((_parse_qs(query).get("path") or [""])[0])
-
-
-def _serve_upload_unique(tmp, target, original):
-    """平铺上传：时间戳唯一名，不覆盖；返回最终路径。"""
-    for _ in range(_SHARE_RECV_NAME_RETRY):
-        name = _share_recv_name(original)
-        dest = os.path.join(target, name)
-        try:
-            _upload_publish(tmp, dest)
-            return dest
-        except _UploadError as exc:
-            if exc.status == 409:
-                continue
-            raise
-    raise _UploadError(500, "无法生成唯一文件名")
-
-
-def _serve_publish_dirs(st):
-    """重扫已发布目录，新增的发布、删除的摘掉（上传/F5/refresh 共用）。"""
-    roots_real = st.get("roots_real") or []
-    if not roots_real:
-        return
-    with _STATE_LOCK:
-        dirs = st.setdefault("dirs", {})
-        dir_ids = st.setdefault("dir_ids", {})
-        dir_paths = st.setdefault("dir_paths", {})
-        valid = set()
-        parents = list(dirs.keys()) + [r for r in roots_real if r not in dirs]
-        for parent in parents:
-            if not os.path.isdir(parent):
-                dirs.pop(parent, None)
-                continue
-            recs = []
-            for rec in _subdirs_of(parent, roots_real,
-                                   no_symlink=bool(st.get("no_symlink")),
-                                   show_hidden=bool(st.get("show_hidden"))):
-                did = dir_ids.get(rec["path"])
-                if did is None:
-                    did = "d%d" % st["next_dir"]
-                    st["next_dir"] += 1
-                    dir_ids[rec["path"]] = did
-                dir_paths[did] = rec["path"]
-                valid.add(rec["path"])
-                recs.append(dict(rec, id=did))
-            dirs[parent] = recs
-        # 已删除目录的 id 一并清掉，避免旧 id/URL 指向幽灵目录
-        for path in list(dir_ids):
-            if path not in valid:
-                did = dir_ids.pop(path)
-                dir_paths.pop(did, None)
-
-
-def _serve_watch_sig(st):
-    """serve 箱的轻量变更签名（根 + 已发布目录的逐项 stat）。"""
-    # 读侧快照在 _STATE_LOCK 内取，避免与注册/发布目录的写侧并发迭代。
-    with _STATE_LOCK:
-        parents = sorted(set(list((st.get("dirs") or {}).keys()) +
-                             list(st.get("roots_real") or [])))
-    rows = []
-    for parent in parents:
-        try:
-            with os.scandir(parent) as it:
-                for ent in it:
-                    if ent.name.startswith("."):
-                        continue
-                    try:
-                        stt = ent.stat(follow_symlinks=False)
-                        rows.append([parent, ent.name,
-                                     "d" if ent.is_dir(follow_symlinks=False) else "f",
-                                     int(stt.st_size), int(stt.st_mtime_ns)])
-                    except OSError:
-                        pass
-        except OSError:
-            pass
-    blob = json.dumps(sorted(rows), ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(blob).hexdigest()
+    def do_POST(self):
+        """预览模式写路由：refresh / zip / close（marks 已退役）。"""
+        # 不要预解码整条 path；query 由各 handler 的 _parse_qs 单次解码，
+        # 否则 ?path= 会被解码两次（`+`/`&`/字面 %XX 造成文件名错位）。
+        st = self._state()
+        prefix = _state_prefix(st) if st is not None else None
+        if st is None or not prefix or not self.path.startswith(prefix):
+            self.send_error(404)
+            return
+        rel = self.path[len(prefix):].split("?", 1)[0]
+        if rel == "refresh":
+            # 重新扫描服务根，把新增文件登记进白名单并回报完整索引
+            # （非破坏性：只动白名单与状态文件，不碰被预览的文件）
+            self._handle_refresh(st)
+            return
+        if rel == "zip":
+            #  批量下载：只读——把选中的白名单文件打包成 zip 流式发回（不改任何状态）
+            self._handle_zip(st)
+            return
+        if rel == "close":
+            self._handle_close(st)
+            return
+        if rel == "upload":
+            self._handle_upload(st)
+            return
+        self.send_error(404)
 
 # === peekserver module: preview_serve.py ===
 # preview_serve.py — serve 预览服务、SSH/端口解析与服务锁
@@ -24270,10 +24363,8 @@ try:
         _hosting_set_cap,
         _HostingError,
     )
-    from .preview import (
-        _BodyError,
-        _PreviewHandler,
-    )
+    from .preview import _PreviewHandler
+    from .preview_http import _BodyError
     from .preview_service import _service_rebuild_index
     from .preview_state import (
         _NOSCRIPT_MAX,
