@@ -1,5 +1,5 @@
 # peekserver/_page.py — 由 tools/build_tokens.py 从 src/peekserver/templates/ 生成，请勿手改。
-# 改页面请编辑 templates/{shell.html,login.html,tokens.css,components.css,login.css} 后重跑 ./build.sh。
+# 改页面请编辑 templates/{shell.html,js/*.js,login.html,tokens.css,components.css,login.css} 后重跑 ./build.sh。
 
 _INDEX_TEMPLATE = r"""<!doctype html>
 <html lang="zh-CN" data-theme="light" data-accent="__ACCENT__">
@@ -2688,7 +2688,6 @@ function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cl
 /* 预览形态（灯箱 iframe 内是**用户自己的文档**）的根滚动条：同源时注入同款样式*/
 var SB_CSS="__SB_CSS__";
 __SB_JS__
-
 /* ---------- 过滤 / 排序（单一管线，//） ----------*/
 /* 搜索词是大小写不敏感的子串；目录也复用同一匹配口径（文件用 n，目录用 name）。*/
 function matchName(name,q){return !q||String(name==null?"":name).toLowerCase().indexOf(q)>=0;}
@@ -2819,7 +2818,6 @@ function goUp(){
   state.filters.dir=(r&&cur!==r)?(parts.join("/")||r):"";
   state.page=1;render();
 }
-
 /* ---------- 渲染 ----------*/
 /* 只记 plugin id（不记 launch token），刷新后由页面数据重新生成 iframe URL。*/
 var PLUGIN_VIEW_LS="peek-plugin-view";
@@ -4315,7 +4313,6 @@ function zipDownload(){
     setTimeout(zipHide,600);   /* 服务端已缓存路径，响应头立即到；浏览器下载界面接管*/
   }).catch(function(){zipHide();toast("失败：无法统计目录");});
 }
-
 /* ---------- Markdown：CommonMark 子集，程序化 DOM，无原始 HTML ----------
    覆盖：标题/段落/强调/删除线/行内代码/围栏代码/引用/有序无序嵌套列表/任务列表/
    GFM 表格/hr/链接/图片/自动链接；不做公式/高亮/脚注/原始 HTML。
@@ -4865,7 +4862,6 @@ function mdRender(src,base){
   _mdAppendFootnotes(root,base||"");
   return root;
 }
-
 /* ---------- 灯箱（..； 文本源码/编辑） ----------*/
 var lbIdx=-1,lbSet=[],_lbGen=0;
 var LBED={on:false,dirty:false,orig:"",buf:"",saving:false,key:null};
@@ -5634,7 +5630,6 @@ function closeLb(skipFocus){
   if(!skipFocus&&!_pvFocusRow(k))_restoreFocus();
 }
 function stepLb(d){if(LBED.on||!lbSet.length)return;lbIdx=(lbIdx+d+lbSet.length)%lbSet.length;PV_NET=false;showLb();}
-
 /* ---------- 浮层开关（含焦点管理） ----------*/
 /* 打开时把焦点移入浮层、关闭时**归还给触发元素**——键盘用户不会"丢失焦点"到 body。
    不做完整 focus trap（浮层内 Tab 仍可走到页面其余控件）：本页是临时查看工具，
@@ -6393,7 +6388,6 @@ document.addEventListener("keydown",function(e){
   if(!PV_VIEW)return;
   if(e.key==="ArrowLeft")stepLb(-1);
   if(e.key==="ArrowRight")stepLb(1);});
-
 /* ---------- 主题 / 视图 / 初始化 ----------*/
 /* 品牌 favicon：叶片 path 从页面内联 mark 读取，按当前主题/accent 生成 data URI；
    不写死颜色，切主题与 Web accent 命令后立即重设。*/
@@ -7131,7 +7125,6 @@ function renderTrash(){
   });
   tb.appendChild(body);c.appendChild(tb);
 }
-
 /* ---------- hosting 管理视图 ----------*/
 function enterHosting(){
   if(!SERVICE)return;
@@ -7322,7 +7315,6 @@ function cycleRetention(){
 function applyReset(){
   postRetentionReset();
 }
-
 /* ---------- M9 分享：创建 / 管理 / 复制 / 撤销 ----------*/
 var SHARE_PENDING=[],SHARE_CLEAN_PENDING=[];
 function enterShares(){

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""把 templates/{tokens,components}.css 内联进 shell.html，校验 token 纪律，
-并生成 src/peekserver/_page.py（构建产物；由 build.sh 在合并前调用）。
+"""把 templates/{tokens,components}.css 与 templates/js/*.js 内联进 shell.html，
+校验 token 纪律，并生成 src/peekserver/_page.py（构建产物；由 build.sh 在合并前调用）。
 
 校验（失败即退出非 0）：
 - components.css 不得出现 #hex / rgb() / rgba()（颜色只能来自 token）；
 - 组件里 var(--x) 引用的 token 必须在 tokens.css 的 :root 中定义；
-- shell.html 必须带 tokens/components 两个注入标记。
+- shell.html 必须带 tokens/components/js 三个注入标记；
+- templates/js/*.js 必须与 JS_ORDER 一一对应，按顺序拼回单一 <script>。
 """
 
 import re
@@ -23,6 +24,24 @@ PAGE = ROOT / "src" / "peekserver" / "_page.py"
 # CSS 的 @media 与 shell.html 的 matchMedia 都由此替换。
 BP_MOBILE = 820
 BP_WIDE = 1920
+
+# 主壳脚本拆成按序的源文件；顺序即执行顺序，构建期无分隔拼接。
+JS_DIR = TPL / "js"
+JS_ORDER = (
+    "01-core.js",
+    "02-filter-nav.js",
+    "03-render.js",
+    "04-hosting-publish.js",
+    "05-service-actions.js",
+    "06-markdown.js",
+    "07-preview-edit.js",
+    "08-events.js",
+    "09-theme-select.js",
+    "10-commands-fs-trash.js",
+    "11-hosting-retention.js",
+    "12-share-history.js",
+    "13-resize-init.js",
+)
 
 # 这些组件 token 必须真的被 components/shell 使用，防止迁移回退成裸 px。
 REQUIRED_TOKENS = (
@@ -77,6 +96,48 @@ def inject(shell, name, content, source="shell.html"):
     return pattern.sub(lambda _m: begin + "\n" + content + "\n" + end, shell)
 
 
+def load_js_sources():
+    """按 JS_ORDER 读取 templates/js/*.js；缺文件/未登记/含 </script 都失败。"""
+    if not JS_DIR.is_dir():
+        fail("缺少 JS 源目录: %s" % JS_DIR)
+    if len(JS_ORDER) != len(set(JS_ORDER)):
+        fail("JS_ORDER 有重复文件名")
+    present = {p.name for p in JS_DIR.glob("*.js")}
+    missing = sorted(set(JS_ORDER) - present)
+    extra = sorted(present - set(JS_ORDER))
+    if missing:
+        fail("templates/js 缺少 JS 源: %s" % ", ".join(missing))
+    if extra:
+        fail("templates/js 有未登记的 JS 源: %s" % ", ".join(extra))
+    parts = []
+    for name in JS_ORDER:
+        text = (JS_DIR / name).read_text(encoding="utf-8")
+        if not text:
+            fail("JS 源为空: %s" % name)
+        if not text.endswith("\n"):
+            fail("JS 源必须以换行结尾: %s" % name)
+        if re.search(r"</script", text, re.I):
+            fail("JS 源含 </script，会提前闭合脚本: %s" % name)
+        parts.append(text)
+    return "".join(parts)
+
+
+def inject_js(shell, content, source="shell.html"):
+    """把 JS_ORDER 的拼接结果注入主 <script>；标记本身不进入产物。"""
+    begin = "/* ===== js:begin =====*/"
+    end = "/* ===== js:end =====*/"
+    if shell.count(begin) != 1 or shell.count(end) != 1:
+        fail("%s 必须有且仅有一组 js 注入标记" % source)
+    pattern = re.compile(
+        re.escape(begin) + r"[ \t]*\n[ \t]*" + re.escape(end) + r"\n", re.S)
+    shell, count = pattern.subn(lambda _m: content, shell)
+    if count != 1:
+        fail("%s 的 js 注入标记格式不对" % source)
+    if begin in shell or end in shell:
+        fail("js 注入后仍残留 js 标记")
+    return shell
+
+
 def brand_favicon(html, source):
     """把无 JS 的 favicon fallback 从页面内联叶片 path 派生。
 
@@ -122,6 +183,7 @@ def main():
 
     shell = inject(shell, "tokens", tokens)
     shell = inject(shell, "components", comps)
+    shell = inject_js(shell, load_js_sources())
     shell = shell.replace("__BP_MOBILE__", "%dpx" % BP_MOBILE).replace("__BP_WIDE__", "%dpx" % BP_WIDE)
     if "__BP_" in shell:
         fail("构建产物仍有 __BP_ 占位符")
@@ -173,7 +235,7 @@ def main():
         fail("__peek.css 含三引号，无法安全嵌入 Python 字符串")
     page = (
         '# peekserver/_page.py — 由 tools/build_tokens.py 从 src/peekserver/templates/ 生成，请勿手改。\n'
-        '# 改页面请编辑 templates/{shell.html,login.html,'
+        '# 改页面请编辑 templates/{shell.html,js/*.js,login.html,'
         'tokens.css,components.css,login.css} 后重跑 ./build.sh。\n'
         '\n'
         '_INDEX_TEMPLATE = r"""' + shell + '"""\n'
