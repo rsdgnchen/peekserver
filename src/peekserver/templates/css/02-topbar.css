@@ -1,0 +1,101 @@
+/* ===== 舞台 =====*/
+.app{
+  min-height:100%;
+  display:grid;
+  place-items:center;
+  padding: var(--win-pad);
+}
+.win{
+  width:min(var(--win-w), 100%);
+  height:var(--win-h);
+  max-height:var(--win-h);
+  display:flex;
+  flex-direction:column;
+  background: var(--color-surface);
+  border: var(--border-w) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-window);
+  overflow:hidden;
+}
+
+/* ===== 顶栏 =====*/
+.tb{
+  display:flex; align-items:center; gap: var(--space-2);
+  height: var(--topbar-h);
+  padding: 0 var(--space-3);
+  flex:none;
+  background: var(--color-surface-muted);
+  border-bottom: var(--border-w) solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+.tb .path{ color: var(--color-text); margin-left: var(--space-1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tb .path b{ color: var(--color-accent); font-weight:400; }
+.tb .sp{ margin-left:auto; display:flex; align-items:center; gap: var(--space-3); flex:none; }
+.tb .ttl{ color: var(--color-warning); font-variant-numeric:tabular-nums; cursor:pointer; background:none; border:0; padding:0; font:inherit; }
+.tb .ttl:hover{ text-decoration:underline; text-underline-offset:2px; }
+.tb .icon{
+  position:relative;
+  width:var(--icon-btn); height:var(--icon-btn); display:grid; place-items:center;
+  padding:0;
+  border: var(--border-w) solid transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor:pointer;
+  border-radius: var(--radius-sm);
+  transition: color var(--dur-fast);
+  flex:none;
+}
+.tb .icon:hover{ color: var(--color-accent); }
+/* 两个图标收紧到 4px（字形边缘间距 12px）；再小会让 32px 命中区（::before）重叠*/
+.tb .icon + .icon{ margin-left: calc(var(--space-1) - var(--space-3)); }
+.tb .icon::before{ content:""; position:absolute; inset:calc((var(--hit) - var(--icon-btn)) / -2); }
+
+/* ===== 命令行（恢复顶栏下方；全屏圆角不再裁底部） =====*/
+.cmd{
+  display:flex; align-items:center; gap: var(--space-2);
+  height: var(--cmdbar-h);
+  padding: 0 var(--space-3);
+  flex:none;
+  background: var(--color-surface);
+  border-bottom: var(--border-w) solid var(--color-border);
+}
+.cmd .p{ color: var(--color-accent); user-select:none; }
+.cmd .mode{ color: var(--color-warning); white-space:nowrap; }
+#pager .retbox{ display:flex; align-items:center; gap: var(--space-1);
+  color: var(--color-text-secondary); font-size: var(--text-sm); }
+/* 保留期是四挡循环文本按钮，值比标签亮一档*/
+#pager .ret-tok{ color: var(--color-text); font-variant-numeric:tabular-nums; }
+/* 保留期来源（ui/config/default）用弱化小字；reset 复用 虚线文本按钮*/
+#pager .ret-src{ color: var(--color-text-tertiary); font-size: var(--text-xs); }
+#pager .ret-reset{ color: var(--color-text-secondary); font-size: var(--text-sm); }
+.cmd input{
+  flex:1; min-width:0;
+  background:transparent; border:0; outline:0;
+  color: var(--color-text);
+  font:inherit;
+  caret-color: var(--color-accent);
+}
+.cmd input::placeholder{ color: var(--color-text-tertiary); }
+.cmd .k{
+  border: var(--border-w) solid var(--color-border);
+  padding: 0 var(--space-1);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  white-space:nowrap;
+}
+.cmd .k b{ color: var(--color-text); font-weight:400; }
+/* 命令栏 confirm 模式——问句占满输入位，右侧 cancel · confirm；沿用 .b 文本按钮*/
+#cmdAsk{
+  flex:1; min-width:0; display:block;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color: var(--color-text);
+}
+#cmdAsk[hidden]{ display:none; }
+#cmdAsk.danger{ color: var(--color-danger); }
+#cmdActs{ display:flex; align-items:baseline; gap: var(--space-1); flex:none; }
+#cmdActs[hidden]{ display:none; }
+#cmdActs .sep{
+  color:var(--color-text-tertiary); font-size:var(--text-xs); line-height:1;
+  margin:0 2px; user-select:none; pointer-events:none;
+}

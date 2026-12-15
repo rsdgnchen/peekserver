@@ -1,0 +1,44 @@
+/* 类型图标配色*/
+.ticon.t-img{ color: var(--color-info); }
+.ticon.t-video{ color: var(--color-violet); }
+.ticon.t-audio{ color: var(--color-orange); }
+.ticon.t-html{ color: var(--color-text-secondary); }
+.ticon.t-txt{ color: var(--color-text-secondary); }
+.ticon.t-disk{ color: var(--color-warning); }
+.ticon.t-other{ color: var(--color-text-tertiary); }
+.ficon{ color: var(--color-warning); }
+
+/* 滚动条自绘：细圆角、默认隐形、悬停显形；触屏常显。
+   Markdown 主滚动区与其中的代码块/表格同样纳入；此前只有 txt/编辑框有规则。*/
+#content,#sidebar,#pvBody pre.txt,#pvBody .lb-ta,#pvBody .md,#pvBody .md pre,#pvBody .md .md-table{ scrollbar-width:thin; scrollbar-color:transparent transparent; }
+#content:hover,#sidebar:hover,#pvBody pre.txt:hover,#pvBody .lb-ta:hover,#pvBody .md:hover,#pvBody .md pre:hover,#pvBody .md .md-table:hover{
+  scrollbar-color: color-mix(in srgb, var(--color-text-tertiary) 45%, transparent) transparent; }
+#content::-webkit-scrollbar,#sidebar::-webkit-scrollbar,#pvBody pre.txt::-webkit-scrollbar,#pvBody .lb-ta::-webkit-scrollbar,#pvBody .md::-webkit-scrollbar,#pvBody .md pre::-webkit-scrollbar,#pvBody .md .md-table::-webkit-scrollbar{ width:12px; height:12px; }
+#content::-webkit-scrollbar-track,#sidebar::-webkit-scrollbar-track,#pvBody pre.txt::-webkit-scrollbar-track,#pvBody .lb-ta::-webkit-scrollbar-track,#pvBody .md::-webkit-scrollbar-track,#pvBody .md pre::-webkit-scrollbar-track,#pvBody .md .md-table::-webkit-scrollbar-track{ background:transparent; }
+#content::-webkit-scrollbar-thumb,#sidebar::-webkit-scrollbar-thumb,#pvBody pre.txt::-webkit-scrollbar-thumb,#pvBody .lb-ta::-webkit-scrollbar-thumb,#pvBody .md::-webkit-scrollbar-thumb,#pvBody .md pre::-webkit-scrollbar-thumb,#pvBody .md .md-table::-webkit-scrollbar-thumb{
+  background:transparent; border:3px solid transparent; background-clip:padding-box; border-radius:var(--radius-full); }
+#content:hover::-webkit-scrollbar-thumb,#sidebar:hover::-webkit-scrollbar-thumb,#pvBody pre.txt:hover::-webkit-scrollbar-thumb,#pvBody .lb-ta:hover::-webkit-scrollbar-thumb,#pvBody .md:hover::-webkit-scrollbar-thumb,#pvBody .md pre:hover::-webkit-scrollbar-thumb,#pvBody .md .md-table:hover::-webkit-scrollbar-thumb{
+  background: color-mix(in srgb, var(--color-text-tertiary) 45%, transparent); background-clip:padding-box; }
+#content::-webkit-scrollbar-thumb:hover,#sidebar::-webkit-scrollbar-thumb:hover,#pvBody pre.txt::-webkit-scrollbar-thumb:hover,#pvBody .lb-ta::-webkit-scrollbar-thumb:hover,#pvBody .md::-webkit-scrollbar-thumb:hover,#pvBody .md pre::-webkit-scrollbar-thumb:hover,#pvBody .md .md-table::-webkit-scrollbar-thumb:hover{
+  background: color-mix(in srgb, var(--color-text-tertiary) 75%, transparent); background-clip:padding-box; }
+@media (hover:none){
+  #content,#sidebar,#pvBody pre.txt,#pvBody .lb-ta,#pvBody .md,#pvBody .md pre,#pvBody .md .md-table{ scrollbar-color: color-mix(in srgb, var(--color-text-tertiary) 45%, transparent) transparent; }
+  #content::-webkit-scrollbar-thumb,#sidebar::-webkit-scrollbar-thumb,#pvBody pre.txt::-webkit-scrollbar-thumb,#pvBody .lb-ta::-webkit-scrollbar-thumb,#pvBody .md::-webkit-scrollbar-thumb,#pvBody .md pre::-webkit-scrollbar-thumb,#pvBody .md .md-table::-webkit-scrollbar-thumb{
+    background: color-mix(in srgb, var(--color-text-tertiary) 45%, transparent); background-clip:padding-box; }
+}
+
+/* 当前行/选中行被 hover 时不得让 hover 底色盖掉反色（否则白字落在浅底上不可见）*/
+#content table.filelist tbody tr.cur-row:hover{ background: var(--color-selection-bg); }
+#content table.filelist tbody tr.sel:hover{ background: var(--color-accent-soft); }
+
+/* ≥1920px 满宽（保留 .app 的 20px 外框，窗口边框/圆角不拆）*/
+@media (min-width:__BP_WIDE__){ .win{ width:100%; } }
+
+html.zoom .app{ padding:0; }
+html.zoom .win{ width:100%; height:100vh; height:100dvh; max-height:none; border:0; border-radius:0; box-shadow:none; }
+/* 预览全屏——只保留预览头 + dock，隐藏顶栏/命令行/侧栏与列表框架。
+   与绿灯 zoom 独立：退出预览即移除，不写 localStorage。*/
+html.pv-full .app{ padding:0; }
+html.pv-full .win{ width:100%; height:100vh; height:100dvh; max-height:none; border:0; border-radius:0; box-shadow:none; }
+html.pv-full .tb, html.pv-full .cmd, html.pv-full .sd{ display:none; }
+html.pv-full .bd{ grid-template-columns:minmax(0,1fr); }

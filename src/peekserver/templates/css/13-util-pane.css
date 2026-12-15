@@ -1,0 +1,49 @@
+/* ===== share / hosting 创建工具 pane（替代 800×88vh 弹层） =====*/
+.mn.util-mode > .pv-pane{ display:none; }
+.util-pane{
+  grid-column:2; grid-row:1 / -1;
+  display:none; flex-direction:column; min-width:0; min-height:0;
+  border-left: var(--border-w) solid var(--color-border);
+  background: var(--color-surface);
+}
+.mn.util-mode > .util-pane:not([hidden]){ display:flex; }
+.util-head{
+  flex:0 0 36px; display:flex; align-items:center; gap:var(--space-2);
+  padding:0 var(--space-2);
+  background:var(--color-surface-muted);
+  border-bottom:var(--border-w) solid var(--color-border);
+}
+.util-head .t{ color:var(--color-text); font-size:var(--text-xs); letter-spacing:.1em; text-transform:uppercase; }
+.util-tabs{ display:flex; gap:var(--space-3); }
+.util-tabs .ut{
+  border:0; background:none; padding:0 0 2px; color:var(--color-text-tertiary);
+  font:inherit; font-size:var(--text-xs); letter-spacing:.06em; text-transform:lowercase;
+  border-bottom:var(--border-w) dotted transparent; cursor:pointer;
+}
+.util-tabs .ut.on{ color:var(--color-accent); border-bottom-color:var(--color-accent); }
+.util-head .x{
+  margin-left:auto; width:22px; height:22px; display:grid; place-items:center;
+  border:0; background:none; color:var(--color-text-secondary); font:inherit; cursor:pointer;
+}
+.util-head .x:hover{ color:var(--color-accent); }
+.util-pane .modal{
+  position:static; inset:auto; z-index:auto;
+  display:none; padding:0; background:none;
+  flex:1; min-height:0; overflow:hidden; place-items:stretch;
+}
+.util-pane .modal.open{ display:flex; }
+.util-pane .modal .mbox.sharemb{
+  width:100%; max-width:none; height:100%; max-height:none;
+  border:0; box-shadow:none; border-radius:0;
+}
+.util-pane .smtb{ padding:0 var(--space-2); }
+.util-pane .smbody{ flex:1; overflow:auto; }
+.util-pane .smlist{ max-height:none; flex:1; }
+.util-pane .smft{ flex:none; }
+@media (max-width:1000px){
+  .mn.util-mode{ grid-template-columns:minmax(0,1fr); }
+  .mn.util-mode > .stat, .mn.util-mode > .chips, .mn.util-mode > #content,
+  .mn.util-mode > #pager, .mn.util-mode > #actionbar, .mn.util-mode > .pv-pane{ display:none; }
+  .mn.util-mode > .util-pane:not([hidden]){ grid-column:1; grid-row:1 / -1; border-left:0; }
+  .pv-resizer{ display:none !important; }
+}

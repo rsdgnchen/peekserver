@@ -1,0 +1,193 @@
+/* ===== 遮罩 =====*/
+.mask{ position:fixed; inset:0; z-index:var(--z-mask); background: var(--color-overlay); }
+
+/* ===== 内容区内嵌预览 =====*/
+.pv{ display:none; flex:1; min-height:0; min-width:0; background: var(--color-surface); }
+/* 编辑态不再用整框 accent outline；模式由 preview 头的 editing 标签表达*/
+.mn.pv-mode .pv{ display:flex; flex-direction:column; }
+/* ===== app 插件视图 =====*/
+.pluginview{ display:none; flex:1; flex-direction:column; min-height:0; min-width:0; background:var(--color-surface); }
+.mn.plugin-mode .pluginview{ display:flex; }
+.mn.plugin-mode .stat, .mn.plugin-mode .chips, .mn.plugin-mode #content,
+.mn.plugin-mode #pager, .mn.plugin-mode .ft, .mn.plugin-mode .pv{ display:none; }
+/* 旧版浏览器数据导入提示——插件 pane 内横幅，不再是弹层*/
+.plugin-banner{
+  flex:none; display:flex; align-items:center; gap: var(--space-2);
+  min-height: var(--foot-h); padding:0 var(--space-3);
+  background: var(--color-surface-muted);
+  border-bottom: var(--border-w) solid var(--color-border);
+  font-size: var(--text-sm); color: var(--color-text-secondary);
+}
+.plugin-banner[hidden]{ display:none; }
+.plugin-banner #pluginBannerText{
+  flex:1; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.plugin-banner .sp{ flex:none; display:flex; align-items:baseline; gap: var(--space-1); }
+.pluginview iframe{ flex:1; min-height:0; width:100%; height:auto; border:0; background:var(--color-surface); }
+html.plugin-mode .cmd{ display:none; }
+/* #actionbar 的 ID 规则在下方覆盖类选择器，需用更高的 ID+class 选择器隐藏。*/
+html.plugin-mode #actionbar{ display:none; }
+.pvhead{ flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap: var(--space-3); }
+.pvhead[hidden]{ display:none; }
+.pvh-name{ display:flex; align-items:center; gap: var(--space-2); min-width:0; flex:1; color: var(--color-text); }
+.pvh-name bdi{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; }
+/* 可改名时点文件名 → 顶部命令行 rename；全屏/编辑态/只读/分享不显示。*/
+.pvh-name #lbCap.rn{ cursor:pointer; text-decoration: underline dotted var(--color-text-tertiary); text-underline-offset:2px; }
+.pvh-name #lbCap.rn:hover{ text-decoration-color: var(--color-accent); }
+html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
+.pvh-dirty{ color: var(--color-accent); }
+/* 编辑态模式标签（不占按钮位；干净编辑也可见）*/
+.pvh-mode{ color: var(--color-text-tertiary); font-size: var(--text-xs); line-height:1.2; white-space:nowrap; }
+.pvh-idx{ color: var(--color-text-tertiary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space:nowrap; }
+.pvh-facts{ justify-self:end; display:flex; align-items:center; gap: var(--space-1); color: var(--color-text-tertiary); font-size: var(--text-xs); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+/* meta 与首个按钮之间保持原来的 8px（gap 4 + margin 4）*/
+.pvh-facts #lbMeta{ margin-right: var(--space-1); }
+.pvh-facts .pvtog{ border:0; background:none; padding:0; color:var(--color-accent);
+  font:inherit; font-size:var(--text-xs); line-height:1.2; cursor:pointer; white-space:nowrap;
+  border-bottom: var(--border-w) dotted currentColor; }
+.pvh-facts .pvtog[aria-pressed="false"]{ color:var(--color-text-tertiary); }
+.pvh-facts .pvtog:hover{ color:var(--color-accent); }
+.pvhead #lbRaw{ color: var(--color-text-secondary); display:inline-flex; }
+.pvhead #lbRaw:hover{ color: var(--color-accent); }
+#lbRaw[aria-disabled="true"]{ opacity:.35; pointer-events:none; }
+.pvinfo{ color: var(--color-text-secondary); font-size: var(--text-sm); white-space:nowrap; }
+.pvinfo.dirty{ color: var(--color-accent); }
+.sp[hidden]{ display:none; }
+.pvi{
+  border:0; background:none; color: var(--color-text-secondary);
+  width:var(--pv-ctl); height:var(--pv-ctl); display:inline-grid; place-items:center;
+  padding:0; border-radius: var(--radius-sm); cursor:pointer;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.pvi svg{ width:var(--icon-xs); height:var(--icon-xs); }
+.pvi:hover:not(:disabled):not([aria-disabled="true"]){ color: var(--color-accent); background: var(--color-accent-soft); }
+.pvi:disabled, .pvi[aria-disabled="true"]{ opacity:.35; cursor:default; }
+.pvi[aria-disabled="true"]{ pointer-events:none; }
+
+/* ===== 弹层（关闭 / 清空：文档骨架里缺） =====*/
+.modal{
+  position:fixed; inset:0; z-index:var(--z-modal);
+  display:none; place-items:center;
+  background: var(--color-overlay);
+  padding: var(--space-6);
+}
+.modal.open{ display:grid; }
+/* 丢弃确认从预览里弹出，压在预览与普通弹层之上。*/
+.modal .mbox{
+  width:min(420px, 92vw);
+  background: var(--color-surface);
+  border: var(--border-w) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-window);
+  overflow:hidden;
+}
+.modal .mhd{
+  /* 与主壳顶栏同一套 token（高度/内边距/底色/字号），不再各自一套*/
+  display:flex; align-items:center; gap: var(--space-2);
+  height: var(--topbar-h);
+  padding: 0 var(--space-3);
+  background: var(--color-surface-muted);
+  border-bottom: var(--border-w) solid var(--color-border);
+  font-size: var(--text-sm);
+}
+.modal .mhd{ position:relative; }
+.modal .mhd-mark{ width:6px; height:6px; flex:none; background:var(--color-danger); }
+.modal .mx{
+  position:absolute; right:var(--space-2); top:50%; transform:translateY(-50%);
+  width:22px; height:22px; display:grid; place-items:center;
+  border:0; background:none; color:var(--color-text-secondary);
+  font:inherit; font-size:var(--text-lg); line-height:1; cursor:pointer;
+}
+.modal .mx:hover{ color:var(--color-accent); }
+.modal .mbd{ padding: var(--space-3); font-size: var(--text-sm); color: var(--color-text-secondary); line-height: var(--leading-base); }
+.modal .mbd b{ color: var(--color-text); font-weight:400; }
+.modal .conflict-all{ display:flex; align-items:center; gap: var(--space-1); padding:0 var(--space-3) var(--space-2); font-size: var(--text-xs); color: var(--color-text-secondary); cursor:pointer; }
+/* 触屏没有 hover，overwrite 的后果用一行静态提示兜底；桌面走按钮 tooltip*/
+.modal .conflict-hint{ display:none; padding:0 var(--space-3) var(--space-2); color: var(--color-text-tertiary); font-size: var(--text-xs); }
+@media (hover:none){ .modal .conflict-hint{ display:block; } }
+.modal .mft{ height: var(--foot-h); padding: 0 var(--space-3); border-top: var(--border-w) solid var(--color-border); display:flex; align-items:center; gap: var(--space-2); justify-content:flex-end; background: var(--color-surface-muted); color: var(--color-text-secondary); }
+
+/* ===== 底部 sheet（手机筛选 / 详情，文档骨架里缺） =====*/
+.sheet{
+  position:fixed; left:0; right:0; bottom:0; z-index:var(--z-sheet);
+  max-height:var(--sheet-max);
+  display:flex; flex-direction:column;
+  background: var(--color-surface);
+  border-top: var(--border-w) solid var(--color-border);
+  box-shadow: var(--shadow-drawer);
+  transform: translateY(100%);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.sheet.open{ transform:translateY(0); }
+
+/* ===== 空态 =====*/
+.empty{
+  display:grid; place-items:center; gap: var(--space-2);
+  padding: var(--space-7) var(--space-5);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+  text-align:center;
+  flex:1;
+}
+.empty .b{ margin-top: var(--space-2); }
+
+/* ===== toast =====*/
+.toast{
+  position:fixed; left:50%; bottom: var(--space-6);
+  transform: translateX(-50%);
+  z-index:var(--z-toast);
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-text);
+  color: var(--color-canvas);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-sm);
+  pointer-events:none;
+  white-space:nowrap;
+}
+@keyframes toastIn{
+  from{ opacity:0; transform: translate(-50%, 6px); }
+  to{ opacity:1; transform: translate(-50%, 0); }
+}
+
+/* ===== 响应式（文档 __BP_MOBILE__；补筛选/详情入口） =====*/
+@media (max-width: __BP_MOBILE__){
+  .app{ padding:0; }
+  .win{ max-height:none; height:100vh; height:100dvh; border-radius:0; border:0; width:100%; box-shadow:none; }
+  .bd{ grid-template-columns:minmax(0,1fr); }
+  .sd{ display:none; }
+  .sd.sheet{
+    display:block; position:fixed; left:0; right:0; bottom:0; top:auto;
+    max-height:var(--sheet-max); z-index:var(--z-sheet); border:0; border-top: var(--border-w) solid var(--color-border);
+    box-shadow: var(--shadow-drawer); padding: var(--space-3) 0;
+    transform: translateY(100%); transition: transform var(--dur-base) var(--ease-out);
+    background: var(--color-surface);
+  }
+  .sd.sheet.open{ transform:translateY(0); }
+  .sd.sheet .sdhead{ display:flex; align-items:center; padding:0 var(--space-3) var(--space-2); color: var(--color-text-secondary); }
+  .sd.sheet .sdhead .x{ margin-left:auto; width:var(--control-sm); height:var(--control-sm); border: var(--border-w) solid var(--color-border); background: var(--color-surface); color: var(--color-text-secondary); border-radius: var(--radius-sm); cursor:pointer; }
+  .tb .path{ display:none; }
+  .tb .sp{ gap: var(--space-2); }
+  .tb .ttl{ font-size: var(--text-xs); }
+  .cmd .k{ display:none; }
+  .stat{ gap: var(--space-2); padding: var(--space-1) var(--space-2); flex-wrap:nowrap; }
+  .stat .cnt{ display:none; }
+  .nm{ font-size: var(--text-sm); }
+  .grid{ grid-template-columns: repeat(auto-fill, minmax(var(--grid-min-mobile), 1fr)); gap: var(--space-2); padding: var(--space-2); }
+  /* actionbar 抬到 --hit（32px），文本按钮的命中区才放得下*/
+  .ft{ flex-wrap:nowrap; gap: var(--space-1); padding: 0 var(--space-2); min-height: var(--hit); }
+  .ft .si{ font-size: var(--text-xs); }
+  .ft .sp{ gap: var(--space-1); align-items:center; height: var(--hit); }
+  .ft .b{ padding:0; font-size: var(--text-xs); }
+  /* 文本按钮命中区 ≥32px（--hit）；上下各扩 9px、左右 2px（相邻不重叠），
+     视觉仍是  pvtog 文本按钮，只多出约 3px 覆盖到内容区*/
+  .ft .b{ position:relative; }
+  .ft .b::before{ content:""; position:absolute; inset:-9px -2px; }
+  /* 手机先只做基础适配——上传态隐藏文件名/速度，进度条吃满剩余宽度*/
+  .ft .upname, .ft .upspd{ display:none; }
+  .ft .upbar{ max-width:none; }
+  .modal{ padding: var(--space-3); }
+}
+@media (prefers-reduced-motion: reduce){
+  *{ transition:none !important; animation:none !important; }
+}

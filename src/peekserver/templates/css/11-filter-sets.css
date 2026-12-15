@@ -1,0 +1,50 @@
+/* =====  自定义筛选集 =====*/
+.sd h4{ display:flex; align-items:center; gap:var(--space-1); }
+.sd h4 .clr{
+  border:0; background:none; color:var(--color-text-tertiary);
+  font:inherit; font-size:var(--text-xs); line-height:1.2; cursor:pointer; padding:0;
+  border-bottom: var(--border-w) dotted currentColor;
+}
+.sd h4 .clr:hover{ color:var(--color-accent); }
+/* 手机端绿点没有缩放功能——按  淡色不可用，不再隐藏（分享页同口径）。*/
+@media (max-width:__BP_MOBILE__){
+  .tb .dots .dot.green{ cursor:default; pointer-events:none; }
+  .tb .dots .dot.green::before{ opacity:.45; transition:none; }
+  .tb .dots .dot.green.on::before{ box-shadow:none; }
+  .tb .dots .dot.green:hover::before,
+  .tb .dots .dot.green:focus-visible::before{ transform:none; box-shadow:none; }
+  html.share-mode #winZoom{ pointer-events:none; cursor:default; }
+}
+
+/* PC 侧栏收纳（只在宽屏生效；手机仍用 .sd.sheet，不受影响）*/
+@media (min-width:821px){
+  html.sd-off .sd{ display:none; }
+  html.sd-off .bd{ grid-template-columns: minmax(0,1fr); }
+}
+
+/* share-mode 默认隐藏 upCancel；receive 上传要显示取消（同一条上传引擎）。*/
+html.share-mode.recv-mode #upCancel:not([hidden]){ display:inline-block !important; }
+/* 手机断点会隐藏 `.stat .cnt`；receive 的可用容量是操作必要信息，强制保留。*/
+html.recv-mode #recvCap{ display:inline-block !important; }
+
+/* 触屏没有常驻 overlay 滚动条， 12px gutter 会让行高亮右侧留白；
+   hover 设备（窄窗 + overlay 滚动条）保留 gutter。*/
+@media (max-width:__BP_MOBILE__) and (hover:none){
+  #content table.filelist{ width:100%; }
+}
+
+/* hosting 公开文件夹页复用分享壳；隐藏勾选列与批量动作，只留逐行下载。*/
+html.host-view #pickAllWrap,
+html.host-view #content tr > :first-child{ display:none; }
+html.host-view #selBox{ display:none !important; }
+html.host-view #content .cbx{ display:none !important; }
+
+/* 手机 dock 恢复文本按钮间的中点； 已支持横向滑动，不再靠隐藏分隔保证单行。*/
+
+/* hosting 管理视图的流量上限 ∞——绿色下划线，点击切 8/16G。*/
+.hostlist .host-cap{
+  background:none;border:0;padding:0 var(--space-1);margin:0;font:inherit;line-height:inherit;
+  color:var(--color-accent);text-decoration:underline;text-underline-offset:2px;
+  cursor:pointer;
+}
+.hostlist .host-cap:hover{ text-decoration-thickness:2px; }

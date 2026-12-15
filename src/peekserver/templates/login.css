@@ -1,6 +1,6 @@
 /* login.css — 登录页专用组件；只引用 tokens.css 的 token，不写死颜色。*/
 
-/* 登录页不加载 components.css 的全局 reset：必须自己清 body 默认 margin。
+/* 登录页不加载组件 CSS（templates/css/）的全局 reset：必须自己清 body 默认 margin。
    否则深色主题下 8px 边距露出浏览器默认白底，看起来像一圈莫名其妙的边框；
    100vh + margin 还会多出 16px 滚动高度。*/
 html, body{

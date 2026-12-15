@@ -1,0 +1,319 @@
+/* =====  创建分享：auth 壳终端弹层（同窗创建/结果） =====*/
+.modal .sharemb{ width:min(800px,92vw); max-height:88vh; display:flex; flex-direction:column; }
+.smtb{
+  /* 与列表表头同层（26px / surface-muted / dashed），不再用 38px 顶栏高*/
+  display:flex; align-items:center; gap:var(--space-2); flex:none;
+  height:26px;
+  padding:0 var(--space-3);
+  border-bottom:var(--border-w) dashed var(--color-border);
+  background:var(--color-surface-muted); color:var(--color-text-secondary); font-size:var(--text-sm);
+}
+.smpath{ color:var(--color-text); flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.smpath b{ color:var(--color-accent); font-weight:400; }
+/* send/receive 是静态方向指示（选择/位置决定），不是可点 toggle。*/
+.smpath .lmode{ display:inline-flex; align-items:baseline; gap:1px; }
+.smpath .lmode span{ color:var(--color-text-tertiary); }
+.smpath .lmode span.on{ color:var(--color-accent); }
+/* 只显示当前方向，暗色反向词与 / 一起隐藏。*/
+.smpath .lmode span:not(.on), .smpath .lsep{ display:none; }
+.smpath .lsep{ color:var(--color-text-tertiary); }
+.smcmd{
+  /* 等于主壳命令行 `.cmd`（min-height 38 / 0 12 / surface / text-md），
+     min-height 而不是 height：手机上标题+选项会换行，不能被裁掉*/
+  flex:none; min-height:var(--cmdbar-h); padding:0 var(--space-3);
+  border-bottom:var(--border-w) solid var(--color-border);
+  background:var(--color-surface); color:var(--color-text-secondary);
+  font-size:var(--text-md); line-height:1.2;
+  display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px;
+  white-space:normal; overflow:visible; text-overflow:clip;
+}
+.smcmd .p{ color:var(--color-accent); }
+.smcmd .hosting-cmd-paths, .smcmd .share-cmd-paths{ flex:1 1 12ch; min-width:0; color:var(--color-text);
+  white-space:normal; overflow-wrap:anywhere; word-break:break-word; }
+/* 桌面 flags 直接参与命令行 flex；手机端才成为独立一行*/
+.smflags{ display:contents; }
+/* `$ share` 后的标题空位——与选项值同一套 dotted 下划线，按内容自动宽度*/
+.smcmd .share-title{
+  flex:0 0 auto; width:6ch; min-width:6ch; max-width:24ch;
+  background:none; border:0; border-bottom:var(--border-w) dotted currentColor;
+  color:var(--color-text); font:inherit; font-size:inherit; line-height:1.2;
+  padding:0 2px; margin:0;
+}
+.smcmd .share-title::placeholder{ color:var(--color-text-tertiary); }
+.smcmd .share-title:focus{ outline:none; border-bottom-color:var(--color-accent); }
+.smcmd .grp{ display:inline-flex; align-items:baseline; gap:6px; }
+.smcmd .flg{ color:var(--color-text-tertiary); line-height:1.2; }
+.smcmd .tok{
+  border:0; background:none; padding:0; font:inherit; color:inherit;
+  line-height:1.2; cursor:pointer;
+}
+.smcmd .tok.val{ color:var(--color-accent); border-bottom:var(--border-w) dotted currentColor; }
+.smcmd .tok.edit{ color:var(--color-text-tertiary); border-bottom:var(--border-w) dotted currentColor; }
+.smcmd .tok.edit.on{ color:var(--color-accent); }
+.smcmd .tok.edit.on b{ color:var(--color-accent); }
+.smcmd .tok.val:hover,.smcmd .tok.edit:hover{ color:var(--color-accent); }
+.smcmd .tok b{ color:inherit; font-weight:400; letter-spacing:.08em; }
+.smbody{ display:flex; flex-direction:column; min-height:0; flex:1; }
+/* send/receive 弹层等高；内容不足时留白，不靠内容撑高。*/
+.sharemb .smbody{ min-height:180px; }
+.smstat{
+  display:flex; align-items:center; gap:var(--space-4); flex:none;
+  padding:var(--space-2) var(--space-3); border-bottom:var(--border-w) solid var(--color-border);
+  color:var(--color-text-secondary); font-size:var(--text-xs);
+}
+.smstat b{ color:var(--color-text); font-weight:400; }
+.smstat .r{ margin-left:auto; color:var(--color-accent); }
+.smstat[hidden], .smkv[hidden]{ display:none; }
+.smlist{
+  overflow-y:auto; overflow-x:hidden; min-height:120px; max-height:42vh;
+  border-bottom:var(--border-w) solid var(--color-border);
+}
+.smlist[hidden]{ display:none; }
+.smrow{
+  display:grid; grid-template-columns:18px minmax(0,1fr) 60px 76px;
+  gap:var(--space-2); align-items:center;
+  height:30px; padding:0 var(--space-3); font-size:var(--text-sm);
+}
+.smrow:hover{ background:var(--color-accent-soft); }
+.smrow .ic{ color:var(--color-text-tertiary); text-align:center; }
+.smrow .nm{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-text); }
+.smrow .mt{ color:var(--color-text-secondary); font-size:var(--text-xs); text-align:right; font-variant-numeric:tabular-nums; }
+.smres{ display:grid; gap:var(--space-2); padding:var(--space-3); }
+.smres[hidden]{ display:none; }
+.smkv{
+  display:grid; grid-template-columns:64px minmax(0,1fr); gap:var(--space-2);
+  align-items:center; font-size:var(--text-sm); color:var(--color-text-secondary);
+}
+.smkv input{
+  width:100%; box-sizing:border-box; background:var(--color-surface);
+  border:var(--border-w) solid var(--color-border); color:var(--color-text);
+  font:inherit; font-size:var(--text-sm); padding:2px var(--space-2);
+}
+.smkv b{ color:var(--color-accent); font-weight:400; letter-spacing:.15em; }
+/* URL 纯文本（有 copy link），与 code 值同列左对齐*/.smurl{
+  color:var(--color-text); word-break:break-all; overflow-wrap:anywhere;
+}
+/* 结果态两列——左列信息、右列二维码；≤820 仍单列，loopback 提示占整行*/
+.smrgrid{ display:grid; gap:var(--space-3); align-items:start; }
+.smrfields{ display:grid; gap:var(--space-2); min-width:0; }
+@media (max-width:__BP_MOBILE__){
+  /* 创建态——flags 独占一行，缩进对齐 send；结果态 A——紧凑单列、QR 居中*/
+  .smflags{
+    display:flex; flex-wrap:wrap; align-items:baseline;
+    gap:2px 6px; flex-basis:100%; margin-left:2.2ch; font-size:var(--text-sm);
+  }
+  .smflags .grp{ display:flex; align-items:baseline; gap:3px; }
+  .sharemb .smbody{ min-height:0; }
+  .smres{ padding-bottom:var(--space-2); }
+  .smqr{ justify-content:center; }
+  .smqr img{ width:120px; height:120px; }
+  /* 手机选中行整行实心（与分享页一致），勾选框融入高亮*/
+  #content table.filelist tbody tr.sel,
+  #content table.filelist tbody tr.sel:hover{
+    background:var(--color-selection-bg); color:var(--color-selection-fg);
+  }
+  #content table.filelist tbody tr.sel td.name a,
+  #content table.filelist tbody tr.sel td.c-type,
+  #content table.filelist tbody tr.sel td.dim,
+  #content table.filelist tbody tr.sel td.acts a,
+  #content table.filelist tbody tr.sel td.c-icon{ color:var(--color-selection-fg); }
+  #content table.filelist tbody tr.sel td.c-type,
+  #content table.filelist tbody tr.sel td.dim,
+  #content table.filelist tbody tr.sel td.acts a,
+  #content table.filelist tbody tr.sel td.c-icon{ opacity:.78; }
+  #content table.filelist tbody tr.sel td:first-child{ box-shadow:none; }
+  /* 保留：当前行（tr.cur-row）勾选框仍走普通 accent/on-accent，不做透明覆盖；
+      只处理选中行，让实心底上的勾可见且不留白块。*/
+  #content table.filelist tbody tr.sel .cbx{
+    background:transparent; border-color:var(--color-selection-fg);
+  }
+  #content table.filelist tbody tr.sel .cbx:checked,
+  #content table.filelist tbody tr.sel .cbx:indeterminate{
+    background:transparent; border-color:transparent;
+  }
+  #content table.filelist tbody tr.sel .cbx:checked::after{
+    background:var(--color-selection-fg);
+  }
+  #content table.filelist tbody tr.sel .cbx:indeterminate::after{
+    background:linear-gradient(var(--color-selection-fg),var(--color-selection-fg)) center/var(--cbx-dash-w) var(--cbx-dash-h) no-repeat;
+  }
+}
+@media not all and (max-width:__BP_MOBILE__){
+  /* 右列 = 132 白框 + 左右各 12 留白；框在列内居中，左右总留白相等*/
+  .smrgrid{ grid-template-columns:minmax(0,1fr) calc(132px + var(--space-3) + var(--space-3)); }
+  .smrgrid.loop{ grid-template-columns:minmax(0,1fr); }
+  .smqr{ justify-content:center; }
+  /* 负 margin 让黑色模块顶部与首行对齐，白留白落到 .smres 的 padding 内*/
+  .smqr img{ margin-top:calc(-1 * var(--space-3)); }
+}
+.smqr{ display:flex; align-items:center; gap:var(--space-3); flex-wrap:wrap; }
+.smqr[hidden]{ display:none; }
+.smqr img{
+  width:132px; height:132px; display:block;
+  background:var(--color-qr-bg); padding:var(--space-3);
+}
+.smqr img[hidden]{ display:none; }
+.smqrnote{ color:var(--color-text-tertiary); font-size:var(--text-xs); }
+.smqrnote[hidden]{ display:none; }
+.smft{
+  display:flex; align-items:center; gap:var(--space-2); flex:none;
+  height:var(--foot-h); padding:0 var(--space-3); border-top:var(--border-w) solid var(--color-border);
+  background:var(--color-surface-muted); color:var(--color-text-secondary); font-size:var(--text-sm);
+}
+.smft .sp{ margin-left:auto; display:flex; align-items:baseline; gap:var(--space-1); }
+.smlist{ scrollbar-width:thin; scrollbar-color:transparent transparent; }
+.smlist:hover{ scrollbar-color:color-mix(in srgb, var(--color-text-tertiary) 45%, transparent) transparent; }
+.smlist::-webkit-scrollbar{ width:12px; height:12px; }
+.smlist::-webkit-scrollbar-track{ background:transparent; }
+.smlist::-webkit-scrollbar-thumb{
+  background:transparent; border:3px solid transparent; background-clip:padding-box;
+  border-radius:var(--radius-full);
+}
+.smlist:hover::-webkit-scrollbar-thumb{
+  background:color-mix(in srgb, var(--color-text-tertiary) 45%, transparent);
+  background-clip:padding-box;
+}
+.smlist::-webkit-scrollbar-thumb:hover{
+  background:color-mix(in srgb, var(--color-text-tertiary) 75%, transparent);
+  background-clip:padding-box;
+}
+/* 创建弹层不再使用旧 pickrow 表格*/
+.share-status{ font-size:var(--text-xs); color:var(--color-warning); }
+.share-status.ok{ color:var(--color-accent); }
+.share-status.rev{ color:var(--color-text-tertiary); }
+.share-status.danger{ color:var(--color-danger); }
+#content table.sharelist td.name .sub{
+  display:block; color:var(--color-text-tertiary); font-size:var(--text-xs);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  /* 两行都按 1.2 行高，标题与文件名之间只留约 2px（pvtog 下划线的密度）*/
+  line-height:1.2; margin-top:1px;
+}
+#content table.sharelist td.name bdi{ display:block; line-height:1.2; }
+/* receive 也显示分享页侧栏（FILTERS），沿用默认两列；sd-off/手机断点仍单列。*/
+html.recv-mode .mn{ min-width:0; }
+#recvCap{ margin-left:var(--space-3); color:var(--color-text-secondary); }
+/* CONTENT 吃掉余量，其余列回到 token 宽度（固定布局下固定宽度不足 100% 会被
+   浏览器按比例放大——实测 1.6×，--col-pick 38→61）*/
+#content table.sharelist th:nth-child(2){ width:auto; }
+#content table.sharelist td.acts{ justify-content:flex-end; }
+/* shares 下的 edited 子行与编辑历史；子行缩进由 sysRow 按 depth 写入*/
+#content table.filelist th.c-edit,
+#content table.filelist td.c-edit{ width:calc(var(--col-time) + var(--space-4));
+  text-align:center; white-space:nowrap; }
+#content table.filelist td.c-edit .share-status{ margin-right:var(--space-2); }
+/* EDIT 单元格：数字/·/close 用三栏网格，让 · 落在表头正中*/
+#content table.filelist td.c-edit .edit-cell{
+  display:grid; grid-template-columns:1fr auto 1fr; align-items:center;
+  justify-items:center; width:100%;
+}
+#content table.filelist td.c-edit .edit-cell .edit-add{ justify-self:end; margin-right:var(--space-1); }
+#content table.filelist td.c-edit .edit-cell .b{ justify-self:start; margin-left:var(--space-1); }
+/* shares 的 EDIT：0-9 数字（0 灰、1-9 绿）· close/reopen；表头/内容居中*/
+#content table.filelist td.c-edit .edit-add{
+  border:0; border-bottom:var(--border-w) dotted currentColor; background:none;
+  color:var(--color-text-tertiary); padding:0; min-width:var(--space-3);
+  margin-right:var(--space-1); font:inherit; font-size:var(--text-sm);
+  line-height:1.2; cursor:pointer; font-variant-numeric:tabular-nums;
+}
+#content table.filelist td.c-edit .edit-add.on{ color:var(--color-accent); }
+#content table.filelist td.c-edit .edit-add:hover:not(:disabled){ color:var(--color-accent); }
+#content table.filelist td.c-edit .edit-add:disabled{ opacity:.35; cursor:default; }
+#content table.filelist td.c-edit .edit-sep{ color:var(--color-text-tertiary); margin:0 var(--space-1); }
+/* edited 归档表 / trash 表复用 filelist 的勾选/列宽/对齐；
+   文本列统一左对齐，数字列居中*/
+#content table.editlist th.c-text,
+#content table.editlist td.c-text,
+#content table.trashlist th.c-text,
+#content table.trashlist td.c-text{ text-align:var(--align-name); }
+#content table.editlist td.c-text,
+#content table.trashlist td.c-text{
+  color:var(--color-text-secondary); font-size:var(--text-xs);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+#content table.editlist th.c-vers,
+#content table.editlist td.c-vers{ text-align:var(--align-num); }
+#content table.editlist td.c-vers{
+  color:var(--color-text-secondary); font-size:var(--text-xs);
+  font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+#content table.editlist td.name,
+#content table.trashlist td.name{ white-space:nowrap; text-overflow:ellipsis; }
+#content table.editlist tbody tr{ cursor:pointer; }
+/* 工具数据目录视图（复用 filelist 表格与底栏）*/
+.histrow{
+  display:grid; grid-template-columns:minmax(0,1fr) var(--col-time) var(--col-size) auto;
+  gap:var(--space-2); align-items:center;
+  padding:var(--space-2) var(--space-3); border-bottom:var(--border-w) solid var(--color-border);
+  font-size:var(--text-sm);
+}
+.histrow .acts{ display:flex; gap:var(--space-1); justify-content:flex-end; }
+.histrow .dim{ color:var(--color-text-secondary); font-size:var(--text-xs); }
+
+/* shares 视图复用 filelist 列宽/对齐；c-exp 与 c-size/c-time 同一套数字对齐*/
+#content table.filelist thead th.c-exp{ text-align:var(--align-num); }
+#content table.filelist td.c-exp{
+  color:var(--color-text-secondary); font-size:var(--text-xs);
+  text-align:var(--align-num); font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+@media (max-width:820px){
+  /* 手机：保留勾选/content/expires，隐藏 size/created；覆盖全局 .dim 隐藏规则*/
+  #content table.sharelist th.c-exp,#content table.sharelist td.c-exp{ display:table-cell; }
+  #content table.sharelist th.c-size,#content table.sharelist td.c-size,
+  #content table.sharelist th.c-time,#content table.sharelist td.c-time{ display:none; }
+  #content table.sharelist th:nth-child(2){ width:auto; }
+  /* edited 保留 pick/file/versions/last edit，隐藏 share/editor/size*/
+  #content table.editlist th.c-share,#content table.editlist td.c-share,
+  #content table.editlist th.c-editor,#content table.editlist td.c-editor,
+  #content table.editlist th.c-size,#content table.editlist td.c-size{ display:none; }
+  #content table.editlist thead th.c-vers,#content table.editlist td.c-vers,
+  #content table.editlist thead th.c-time,#content table.editlist td.c-time{ display:table-cell; }
+  #content table.trashlist th.c-text,#content table.trashlist td.c-text{ display:none; }
+}
+
+/* 接收方整页复用文件管理壳（只读分享模式）*/
+html.share-mode #ttl,
+html.share-mode #refresh,
+html.share-mode #hiddenToggle,
+html.share-mode #fDir,
+html.share-mode #dirSep,
+html.share-mode #dirHead,
+html.share-mode #sysSep,
+html.share-mode #sysHead,
+html.share-mode #fSys,
+html.share-mode #crumb,
+html.share-mode #content .sub,
+html.share-mode #content .pt,
+html.share-mode #newFolderBtn,
+html.share-mode #newFileBtn,
+html.share-mode #uploadBtn,
+html.share-mode #pathsBtn,
+html.share-mode #copyBtn,
+html.share-mode #cutBtn,
+html.share-mode #pasteBtn,
+html.share-mode #renameBtn,
+html.share-mode #shareBtn,
+html.share-mode #shareCopyBtn,
+html.share-mode #shareRevokeBtn,
+html.share-mode #shareCleanBtn,
+html.share-mode #editDeleteBtn,
+html.share-mode #trashBtn,
+html.share-mode #restoreBtn,
+html.share-mode #emptyBtn,
+html.share-mode #upCancel,
+html.share-mode #upFile{ display:none !important; }
+html.share-mode .tb .dot{ cursor:default; }
+html.share-mode .tb .dot.yellow{ pointer-events:none; }
+html.share-mode #acctBtn,
+html.share-mode #winZoom{ pointer-events:auto; cursor:pointer; }
+html.share-mode #shareExp{
+  display:inline-flex; align-items:center; gap:var(--space-1);
+  margin-left:var(--space-2); color:var(--color-text-tertiary);
+  font-size:var(--text-xs); white-space:nowrap;
+}
+html.share-mode #shareExp[hidden]{ display:none; }
+html.share-mode #shareExp b{
+  color:var(--color-accent); font-weight:400; font-variant-numeric:tabular-nums;
+}
+html.share-mode #shareExp.expired,
+html.share-mode #shareExp.expired b{ color:var(--color-danger); }
+html.share-mode .acts a.dead{ pointer-events:none; opacity:.35; }

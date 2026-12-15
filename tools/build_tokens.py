@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""把 templates/{tokens,components}.css 与 templates/js/*.js 内联进 shell.html，
+"""把 templates/{tokens,css/*}.css 与 templates/js/*.js 内联进 shell.html，
 校验 token 纪律，并生成 src/peekserver/_page.py（构建产物；由 build.sh 在合并前调用）。
 
 校验（失败即退出非 0）：
-- components.css 不得出现 #hex / rgb() / rgba()（颜色只能来自 token）；
+- components CSS 片段（templates/css/*.css）不得出现 #hex / rgb() / rgba()（颜色只能来自 token）；
 - 组件里 var(--x) 引用的 token 必须在 tokens.css 的 :root 中定义；
 - shell.html 必须带 tokens/components/js 三个注入标记；
+- templates/css/*.css 必须与 CSS_ORDER 一一对应，按顺序无分隔拼回 components 注入位；
 - templates/js/*.js 必须与 JS_ORDER 一一对应，按顺序拼回单一 <script>。
 """
 
@@ -43,6 +44,24 @@ JS_ORDER = (
     "13-resize-init.js",
 )
 
+# 组件样式拆成按序源文件；顺序即层叠顺序，构建期无分隔拼接。
+CSS_DIR = TPL / "css"
+CSS_ORDER = (
+    "01-base.css",
+    "02-topbar.css",
+    "03-layout.css",
+    "04-overlays.css",
+    "05-integration-shell.css",
+    "06-integration-list.css",
+    "07-integration-preview.css",
+    "08-integration-misc.css",
+    "09-icons.css",
+    "10-share.css",
+    "11-filter-sets.css",
+    "12-flat-shell.css",
+    "13-util-pane.css",
+)
+
 # 这些组件 token 必须真的被 components/shell 使用，防止迁移回退成裸 px。
 REQUIRED_TOKENS = (
     "--win-w", "--win-h", "--win-pad",
@@ -71,7 +90,7 @@ def strip_css(css):
     return css
 
 
-def check_no_hardcoded_color(css, label="components.css"):
+def check_no_hardcoded_color(css, label="components CSS"):
     stripped = strip_css(css)
     hits = re.findall(r"#[0-9a-fA-F]{3,8}\b", stripped)
     hits += re.findall(r"\brgba?\s*\(", stripped)
@@ -94,6 +113,32 @@ def inject(shell, name, content, source="shell.html"):
         fail("%s 缺少 %s 注入标记" % (source, name))
     pattern = re.compile(re.escape(begin) + r".*?" + re.escape(end), re.S)
     return pattern.sub(lambda _m: begin + "\n" + content + "\n" + end, shell)
+
+
+def load_css_sources():
+    """按 CSS_ORDER 读取 templates/css/*.css；缺文件/未登记/重复/空/含 </style 都失败。"""
+    if not CSS_DIR.is_dir():
+        fail("缺少 CSS 源目录: %s" % CSS_DIR)
+    if len(CSS_ORDER) != len(set(CSS_ORDER)):
+        fail("CSS_ORDER 有重复文件名")
+    present = {p.name for p in CSS_DIR.glob("*.css")}
+    missing = sorted(set(CSS_ORDER) - present)
+    extra = sorted(present - set(CSS_ORDER))
+    if missing:
+        fail("templates/css 缺少 CSS 源: %s" % ", ".join(missing))
+    if extra:
+        fail("templates/css 有未登记的 CSS 源: %s" % ", ".join(extra))
+    parts = []
+    for name in CSS_ORDER:
+        text = (CSS_DIR / name).read_text(encoding="utf-8")
+        if not text:
+            fail("CSS 源为空: %s" % name)
+        if not text.endswith("\n"):
+            fail("CSS 源必须以换行结尾: %s" % name)
+        if re.search(r"</style", text, re.I):
+            fail("CSS 源含 </style，会提前闭合样式: %s" % name)
+        parts.append(text)
+    return "".join(parts)
 
 
 def load_js_sources():
@@ -161,7 +206,7 @@ def brand_favicon(html, source):
 
 def main():
     tokens = (TPL / "tokens.css").read_text(encoding="utf-8")
-    comps = (TPL / "components.css").read_text(encoding="utf-8")
+    comps = load_css_sources()
     login_css = (TPL / "login.css").read_text(encoding="utf-8")
     shell = (TPL / "shell.html").read_text(encoding="utf-8")
     login = (TPL / "login.html").read_text(encoding="utf-8")
@@ -170,7 +215,7 @@ def main():
     check_no_hardcoded_color(login_css, "login.css")
     missing = used_tokens(comps) - defined_tokens(tokens)
     if missing:
-        fail("components.css 引用了未定义的 token: %s" % ", ".join(sorted(missing)))
+        fail("components CSS 引用了未定义的 token: %s" % ", ".join(sorted(missing)))
     missing_login = used_tokens(login_css) - defined_tokens(tokens)
     if missing_login:
         fail("login.css 引用了未定义的 token: %s" % ", ".join(sorted(missing_login)))
@@ -200,7 +245,7 @@ def main():
         fail("迁移未完成，以下组件 token 未被使用: %s" % ", ".join(not_used))
     raw_px = re.findall(r"\b\d+px\b", strip_css(comps))
     if raw_px:
-        print("[build_tokens] WARN: components.css 仍有 %d 处裸 px（一次性几何/未迁移项）" % len(raw_px))
+        print("[build_tokens] WARN: components CSS 仍有 %d 处裸 px（一次性几何/未迁移项）" % len(raw_px))
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(shell, encoding="utf-8")
@@ -235,8 +280,8 @@ def main():
         fail("__peek.css 含三引号，无法安全嵌入 Python 字符串")
     page = (
         '# peekserver/_page.py — 由 tools/build_tokens.py 从 src/peekserver/templates/ 生成，请勿手改。\n'
-        '# 改页面请编辑 templates/{shell.html,js/*.js,login.html,'
-        'tokens.css,components.css,login.css} 后重跑 ./build.sh。\n'
+        '# 改页面请编辑 templates/{shell.html,js/*.js,css/*.css,login.html,'
+        'tokens.css,login.css} 后重跑 ./build.sh。\n'
         '\n'
         '_INDEX_TEMPLATE = r"""' + shell + '"""\n'
         '\n'

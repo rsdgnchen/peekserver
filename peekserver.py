@@ -182,7 +182,7 @@ def _validate_allow_roots(paths):
 
 # === peekserver module: _page.py ===
 # peekserver/_page.py — 由 tools/build_tokens.py 从 src/peekserver/templates/ 生成，请勿手改。
-# 改页面请编辑 templates/{shell.html,js/*.js,login.html,tokens.css,components.css,login.css} 后重跑 ./build.sh。
+# 改页面请编辑 templates/{shell.html,js/*.js,css/*.css,login.html,tokens.css,login.css} 后重跑 ./build.sh。
 
 _INDEX_TEMPLATE = r"""<!doctype html>
 <html lang="zh-CN" data-theme="light" data-accent="__ACCENT__">
@@ -551,7 +551,6 @@ button,input,select{ font:inherit; color:inherit; }
 svg{ display:block; }
 [hidden]{ display:none !important; }
 :focus-visible{ outline:var(--focus-ring) solid var(--color-accent); outline-offset:var(--focus-offset); }
-
 /* ===== 舞台 =====*/
 .app{
   min-height:100%;
@@ -653,7 +652,6 @@ svg{ display:block; }
   color:var(--color-text-tertiary); font-size:var(--text-xs); line-height:1;
   margin:0 2px; user-select:none; pointer-events:none;
 }
-
 /* ===== 主体 =====*/
 .bd{
   display:grid;
@@ -844,7 +842,6 @@ svg{ display:block; }
 .dropzone{ position:fixed; inset:0; z-index:var(--z-mask); display:grid; place-items:center; background:var(--color-overlay); pointer-events:none; }
 .dropzone[hidden]{ display:none; }
 .dropzone .dz-box{ background:var(--color-surface); border:var(--border-w) solid var(--color-accent); border-radius:var(--radius-sm); padding:var(--space-5) var(--space-7); color:var(--color-text); font-size:var(--text-lg); box-shadow:var(--shadow-lightbox); }
-
 /* ===== 遮罩 =====*/
 .mask{ position:fixed; inset:0; z-index:var(--z-mask); background: var(--color-overlay); }
 
@@ -1038,7 +1035,6 @@ html.pv-full .pvh-name #lbCap.rn{ text-decoration:none; cursor:default; }
 @media (prefers-reduced-motion: reduce){
   *{ transition:none !important; animation:none !important; }
 }
-
 /* ============================================================
    生产接入：保留现有 DOM/JS 的类名，映射到终端组件
    ============================================================*/
@@ -1151,7 +1147,6 @@ html.sd-off .sd-resizer, html.pv-full .sd-resizer, html.share-mode .sd-resizer{ 
   .sd .frow .guides{ display:none; }
   .sd-resizer{ display:none; }
 }
-
 /* 面包屑（当前 renderCrumb 生成 .crumbrow/.cseg/.up）*/
 .crumbrow{ display:flex; align-items:center; gap: var(--space-1); min-width:0; overflow:hidden;
   font-size: var(--text-sm); }
@@ -1473,7 +1468,6 @@ html.sd-off .sd-resizer, html.pv-full .sd-resizer, html.share-mode .sd-resizer{ 
   #content table.filelist thead th.c-size{ display:none; }
   .sd.sheet .sdhead .x{ display:grid; place-items:center; margin-left:var(--space-1); }
 }
-
 /* 类型图标配色*/
 .ticon.t-img{ color: var(--color-info); }
 .ticon.t-video{ color: var(--color-violet); }
@@ -1518,7 +1512,6 @@ html.pv-full .app{ padding:0; }
 html.pv-full .win{ width:100%; height:100vh; height:100dvh; max-height:none; border:0; border-radius:0; box-shadow:none; }
 html.pv-full .tb, html.pv-full .cmd, html.pv-full .sd{ display:none; }
 html.pv-full .bd{ grid-template-columns:minmax(0,1fr); }
-
 /* =====  内联 SVG 图标尺寸 =====*/
 .tb .icon svg, .icon svg{ width:var(--icon-sm); height:var(--icon-sm); }
 .vbtn svg, .sortdir svg, .x svg, .acts a svg, #pager button svg, #pvActs svg{ width:var(--icon-xs); height:var(--icon-xs); }
@@ -1547,7 +1540,6 @@ td.acts a:last-child{
 /* 动作组内图标间距 token：→/↓ 共享中心，⤢ 与 ↓ 之间 12px*/
 td.acts a:last-child{ margin-right:0; }
 td.acts a:first-child:not(:last-child){ margin-right:var(--gap-icon); }
-
 /* =====  创建分享：auth 壳终端弹层（同窗创建/结果） =====*/
 .modal .sharemb{ width:min(800px,92vw); max-height:88vh; display:flex; flex-direction:column; }
 .smtb{
@@ -1867,7 +1859,6 @@ html.share-mode #shareExp b{
 html.share-mode #shareExp.expired,
 html.share-mode #shareExp.expired b{ color:var(--color-danger); }
 html.share-mode .acts a.dead{ pointer-events:none; opacity:.35; }
-
 /* =====  自定义筛选集 =====*/
 .sd h4{ display:flex; align-items:center; gap:var(--space-1); }
 .sd h4 .clr{
@@ -1918,7 +1909,6 @@ html.host-view #content .cbx{ display:none !important; }
   cursor:pointer;
 }
 .hostlist .host-cap:hover{ text-decoration-thickness:2px; }
-
 /* =====  平铺壳：树 | 列表 | 预览（桌面）；窄屏回退单列 =====*/
 .app{ display:block; padding:0; background: var(--color-canvas); }
 .win{
@@ -2071,7 +2061,6 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 .pv-pane .dirty-bar[hidden]{ display:none; }
 .pv-pane .dirty-bar .r{ margin-left:auto; display:flex; gap:var(--space-3); }
 .pv-pane .dirty-bar #pvSave{ color:var(--color-accent); }
-
 /* ===== share / hosting 创建工具 pane（替代 800×88vh 弹层） =====*/
 .mn.util-mode > .pv-pane{ display:none; }
 .util-pane{
@@ -8881,7 +8870,7 @@ html[data-theme="dark"]{
 /* ===== login:begin =====*/
 /* login.css — 登录页专用组件；只引用 tokens.css 的 token，不写死颜色。*/
 
-/* 登录页不加载 components.css 的全局 reset：必须自己清 body 默认 margin。
+/* 登录页不加载组件 CSS（templates/css/）的全局 reset：必须自己清 body 默认 margin。
    否则深色主题下 8px 边距露出浏览器默认白底，看起来像一圈莫名其妙的边框；
    100vh + margin 还会多出 16px 滚动高度。*/
 html, body{
@@ -18740,9 +18729,9 @@ def _service_counts(st):
         return zero
 
 # === peekserver module: preview.py ===
-# preview.py — 预览渲染 + 常驻服务的索引状态
-# 预览模式（serve/无参）与服务模式（run）共用同一套页面渲染器；服务模式额外用
-# _service_state/_refresh/_scan 维护根/目录索引，故这两块放同一模块避免 preview→server 环。
+# preview.py — 预览渲染 + _PreviewHandler
+# 状态/raw/pv、zip、run 索引与 serve 辅助分别在 preview_state.py / preview_zip.py /
+# preview_service.py / preview_serve.py；本模块保留 _PreviewHandler 与 serve 上传助手。
 # HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
 
 try:

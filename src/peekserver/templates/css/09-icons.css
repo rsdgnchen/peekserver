@@ -1,0 +1,28 @@
+/* =====  内联 SVG 图标尺寸 =====*/
+.tb .icon svg, .icon svg{ width:var(--icon-sm); height:var(--icon-sm); }
+.vbtn svg, .sortdir svg, .x svg, .acts a svg, #pager button svg, #pvActs svg{ width:var(--icon-xs); height:var(--icon-xs); }
+.crumbrow .up svg, .chips button svg{ width:var(--icon-xxs); height:var(--icon-xxs); }
+.tb .icon svg, .icon svg, .vbtn svg, .sortdir svg, .x svg, .acts a svg,
+#pager button svg, #pvActs svg, .crumbrow .up svg, .chips button svg{
+  display:block; pointer-events:none;
+}
+
+/* 图标容器：inline 链接/按钮里的 block SVG 不得把行撑开*/
+td.acts a{ display:inline-flex; align-items:center; justify-content:center; }
+.sortdir{ display:inline-grid; place-items:center; }
+#pager button{ display:inline-flex; align-items:center; justify-content:center; }
+.chips button{ display:inline-flex; align-items:center; justify-content:center; }
+
+/* 行内最后一个动作（下载）右侧呼吸：8px td + 4px a + 4px margin = 16px*/
+td.acts a:last-child{ margin-right: var(--space-1); }
+
+/* 行内动作正中：→ / ↓ 共享动作列中心；⤢ 靠左；右侧留空*/
+td.acts{ position:relative; display:flex; align-items:center; text-align:left; }
+td.acts a:last-child{
+  position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+  margin-right:0;
+}
+
+/* 动作组内图标间距 token：→/↓ 共享中心，⤢ 与 ↓ 之间 12px*/
+td.acts a:last-child{ margin-right:0; }
+td.acts a:first-child:not(:last-child){ margin-right:var(--gap-icon); }

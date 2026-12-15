@@ -1,6 +1,6 @@
-# preview.py — 预览渲染 + 常驻服务的索引状态
-# 预览模式（serve/无参）与服务模式（run）共用同一套页面渲染器；服务模式额外用
-# _service_state/_refresh/_scan 维护根/目录索引，故这两块放同一模块避免 preview→server 环。
+# preview.py — 预览渲染 + _PreviewHandler
+# 状态/raw/pv、zip、run 索引与 serve 辅助分别在 preview_state.py / preview_zip.py /
+# preview_service.py / preview_serve.py；本模块保留 _PreviewHandler 与 serve 上传助手。
 # HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
 
 try:

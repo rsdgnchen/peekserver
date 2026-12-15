@@ -1,0 +1,29 @@
+/* ============================================================
+   peek · components（文档版 + 接入缺口补齐）
+   ------------------------------------------------------------
+   只允许引用 tokens.css 的变量（颜色/间距/字号/圆角/阴影/动效）。
+   本文件是静态对照稿；生产接入时由 build_tokens 校验无 hex。
+   ============================================================*/
+
+*,*::before,*::after{ box-sizing:border-box; }
+html,body{ height:100%; }
+body{
+  margin:0;
+  background: var(--color-canvas);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  line-height: var(--leading-base);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+body::before{
+  content:"";
+  position:fixed; inset:0; z-index:var(--z-texture); pointer-events:none;
+  background: var(--texture-overlay);
+  opacity: var(--texture-opacity);
+}
+button,input,select{ font:inherit; color:inherit; }
+svg{ display:block; }
+[hidden]{ display:none !important; }
+:focus-visible{ outline:var(--focus-ring) solid var(--color-accent); outline-offset:var(--focus-offset); }
