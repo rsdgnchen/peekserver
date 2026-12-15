@@ -136,6 +136,110 @@ const puppeteer = require(CORE);
     await wait(100);
   }
 
+  if (SCEN === 'searchdrop') {
+    const SD = async () => p.evaluate(() => {
+      const el = document.getElementById('sdrop');
+      const qEl = document.getElementById('q');
+      const cmd = document.querySelector('.cmd').getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      return {
+        hidden: el.hidden, display: getComputedStyle(el).display,
+        drop: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+        cmd: { x: Math.round(cmd.x), y: Math.round(cmd.y), w: Math.round(cmd.width), h: Math.round(cmd.height) },
+        rows: [...el.querySelectorAll('.srow')].map(x => ({
+          text: x.querySelector('.sname').textContent,
+          kind: x.getAttribute('data-sdrop-kind'),
+          value: x.getAttribute('data-sdrop-value'),
+          sub: (x.querySelector('.ssub') || {}).textContent || '',
+          on: x.classList.contains('on'),
+          aria: x.getAttribute('aria-selected')
+        })),
+        secs: [...el.querySelectorAll('.ssec')].map(x => x.textContent),
+        empty: (el.querySelector('.sempty') || {}).textContent || '',
+        foot: (el.querySelector('.sfoot') || {}).textContent || '',
+        expanded: qEl.getAttribute('aria-expanded'),
+        active: qEl.getAttribute('aria-activedescendant'),
+        q: qEl.value,
+        focus: document.activeElement && document.activeElement.id
+      };
+    });
+    report.clear0 = await SD();
+    await p.keyboard.press('Slash'); await wait(120);
+    report.slashFocus = await SD();
+    await p.type('#q', 'search'); await wait(300);
+    report.typed = await SD();
+    await p.keyboard.press('ArrowDown'); await wait(80);
+    report.down = await SD();
+    await p.keyboard.press('ArrowUp'); await wait(80);
+    report.up = await SD();
+    await p.evaluate(() => {
+      const row = [...document.querySelectorAll('#sdrop .srow')]
+        .find(x => x.getAttribute('data-sdrop-kind') === 'file');
+      if (!row) throw new Error('file row missing');
+      row.click();
+    });
+    await wait(450);
+    report.clickFile = await SD();
+    report.preview = await p.evaluate(() => ({
+      pvMode: document.querySelector('.mn').classList.contains('pv-mode'),
+      cap: (document.getElementById('lbCap') || {}).textContent || '',
+      idx: (document.getElementById('lbIdx') || {}).textContent || ''
+    }));
+    await p.keyboard.press('Escape'); await wait(300);
+    await p.evaluate(() => {
+      const b = document.getElementById('clearFilters');
+      if (b) b.click();
+    });
+    await wait(200);
+    report.afterClear = await SD();
+    await p.reload({ waitUntil: 'networkidle0' }); await wait(250);
+    await p.type('#q', 'search'); await wait(300);
+    report.beforeDir = await SD();
+    await p.keyboard.press('Enter'); await wait(500);
+    report.dirEntered = await p.evaluate(() => ({
+      crumb: (document.querySelector('#crumb') || {}).textContent || '',
+      rows: [...document.querySelectorAll('#content .name a')].map(a => a.textContent),
+      sdrop: document.getElementById('sdrop').hidden,
+      q: document.getElementById('q').value
+    }));
+    await p.evaluate(() => {
+      const b = document.getElementById('clearFilters');
+      if (b) b.click();
+    });
+    await wait(200);
+    report.dirAfterClear = await p.evaluate(() => ({
+      rows: [...document.querySelectorAll('#content .name a')].map(a => a.textContent),
+      sdrop: document.getElementById('sdrop').hidden,
+      crumb: (document.querySelector('#crumb') || {}).textContent || ''
+    }));
+    await p.reload({ waitUntil: 'networkidle0' }); await wait(250);
+    await p.type('#q', 'zzz'); await wait(300);
+    report.noMatch = await SD();
+    await p.keyboard.press('Escape'); await wait(120);
+    report.afterEsc = await SD();
+    await p.type('#q', 'search'); await wait(300);
+    await p.keyboard.down('Control'); await p.keyboard.press('KeyA');
+    await p.keyboard.up('Control'); await p.keyboard.press('Backspace'); await wait(250);
+    report.cleared = await SD();
+    await p.type('#q', 'search'); await wait(300);
+    await p.click('#content'); await wait(180);
+    report.afterOutside = await SD();
+    await p.focus('#q'); await wait(150);
+    report.refocus = await SD();
+    await p.keyboard.press('Tab'); await wait(120);
+    report.afterTab = await SD();
+    await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await p.goto(URLV, { waitUntil: 'networkidle0' }); await wait(250);
+    await p.type('#q', 'search'); await wait(300);
+    report.mobile = await SD();
+    report.mobile.overflow = await p.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1);
+    report.errors = errs;
+    console.log(JSON.stringify(report));
+    await b.close();
+    return;
+  }
+
   if (SCEN === 'render') {
     report.href0 = await p.evaluate(() => location.href);
     report.initial = { rows: await rows(), count: await txt('#count'),
@@ -1095,6 +1199,21 @@ class TestPreviewPageBrowser(PreviewServerTestCase):
                                         extra_env={"PEEK_PROBE_DL": dl})
             TestPreviewPageBrowser.SCENARIOS[scenario] = report
             return report
+        if scenario == "searchdrop":                   # 搜索下拉（目录 + 文件）
+            d = os.path.join(self._tmp.name, "sdrop")
+            os.makedirs(os.path.join(d, "searchdir"), exist_ok=True)
+            os.makedirs(os.path.join(d, "otherdir"), exist_ok=True)
+            self._write(os.path.join("sdrop", "searchdir", "inner.txt"), b"inner")
+            self._write(os.path.join("sdrop", "search-note.txt"), b"hello search")
+            self._write(os.path.join("sdrop", "other.txt"), b"other")
+            self._write(os.path.join("sdrop", "image.png"),
+                        b"\x89PNG\r\n\x1a\n" + b"x" * 20)
+            res = ds.serve_preview_files([d], ttl_minutes=0)
+            self.assertTrue(res["success"], res)
+            report = _run_browser_probe(self, scenario, res["url"],
+                                        extra_env=_HOVER_CAPABLE)
+            TestPreviewPageBrowser.SCENARIOS[scenario] = report
+            return report
         d = os.path.join(self._tmp.name, "mix")
         os.makedirs(d, exist_ok=True)
         self._write(os.path.join("mix", "big.png"), b"\x89PNG\r\n\x1a\n" + b"x" * 400)
@@ -1160,6 +1279,81 @@ class TestPreviewPageBrowser(PreviewServerTestCase):
         self.assertTrue(r["empty"]["pagerShown"])                   # footer 常驻（0 items）
         # 清除后仍在网格视图（空态点"清除筛选"不应改变视图）
         self.assertEqual(r["afterEmptyClear"]["cards"], 6)
+
+    def test_browser_search_dropdown(self):
+        """顶部搜索下拉（主文件列表）——同宽锚定、匹配目录/文件、键盘/点击/
+        Esc/Tab/外部点击/空输入/`/` 聚焦。"""
+        r = self._probe("searchdrop")
+        self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
+        self.assertTrue(r["clear0"]["hidden"])
+        self.assertEqual(r["clear0"]["expanded"], "false")
+        self.assertEqual(r["slashFocus"]["focus"], "q")
+        self.assertTrue(r["slashFocus"]["hidden"], "空输入不应展开下拉")
+        t = r["typed"]
+        self.assertFalse(t["hidden"])
+        self.assertEqual(t["expanded"], "true")
+        self.assertEqual(t["secs"], ["dirs", "files"])
+        self.assertEqual([x["text"] for x in t["rows"]], ["searchdir", "search-note.txt"])
+        self.assertEqual([x["kind"] for x in t["rows"]], ["dir", "file"])
+        self.assertTrue(t["rows"][0]["on"])
+        self.assertEqual(t["rows"][0]["aria"], "true")
+        self.assertEqual(t["active"], "sdrop-r0")
+        self.assertEqual(t["q"], "search")
+        self.assertIn("2 results", t["foot"])
+        self.assertIn("↑↓ select", t["foot"])
+        # 锚定在命令条正下方、与条同宽，无全屏遮罩（drop 覆盖 cmd 底部 1px 边框）
+        self.assertEqual(t["drop"]["x"], t["cmd"]["x"])
+        self.assertEqual(t["drop"]["w"], t["cmd"]["w"])
+        self.assertLessEqual(abs(t["drop"]["y"] - (t["cmd"]["y"] + t["cmd"]["h"])), 2)
+        # ↑/↓ 移动选中；aria-activedescendant 同步
+        self.assertEqual([x["on"] for x in r["down"]["rows"]], [False, True])
+        self.assertEqual(r["down"]["rows"][1]["aria"], "true")
+        self.assertEqual(r["down"]["active"], "sdrop-r1")
+        self.assertEqual([x["on"] for x in r["up"]["rows"]], [True, False])
+        self.assertEqual(r["up"]["active"], "sdrop-r0")
+        # 点击文件行 → 打开预览并关闭下拉；搜索词保留（与点击过滤结果一致）
+        self.assertTrue(r["clickFile"]["hidden"])
+        self.assertEqual(r["clickFile"]["expanded"], "false")
+        self.assertEqual(r["clickFile"]["q"], "search")
+        self.assertTrue(r["preview"]["pvMode"])
+        self.assertEqual(r["preview"]["cap"], "search-note.txt")
+        self.assertTrue(r["afterClear"]["hidden"])
+        self.assertEqual(r["afterClear"]["q"], "")
+        # Enter 激活默认选中的目录行 → 进入目录；清空搜索后看到该目录内容
+        self.assertIn("searchdir", r["dirEntered"]["crumb"])
+        self.assertTrue(r["dirEntered"]["sdrop"])
+        self.assertEqual(r["dirEntered"]["rows"], [])
+        self.assertEqual(r["dirEntered"]["q"], "search")
+        self.assertTrue(r["dirAfterClear"]["sdrop"])
+        self.assertEqual(r["dirAfterClear"]["rows"], ["inner.txt"])
+        self.assertIn("searchdir", r["dirAfterClear"]["crumb"])
+        # 无匹配：显示空态行，Esc 关闭且保留搜索词
+        nm = r["noMatch"]
+        self.assertFalse(nm["hidden"])
+        self.assertEqual(nm["empty"], "no matching files")
+        self.assertEqual(nm["rows"], [])
+        self.assertEqual(nm["secs"], [])
+        self.assertEqual(nm["active"], None)
+        self.assertEqual(nm["foot"], "esc close")
+        self.assertTrue(r["afterEsc"]["hidden"])
+        self.assertEqual(r["afterEsc"]["q"], "zzz")
+        self.assertTrue(r["cleared"]["hidden"])
+        self.assertEqual(r["cleared"]["q"], "")
+        # 外部点击关闭；再次聚焦输入框重新展开；Tab 关闭
+        self.assertTrue(r["afterOutside"]["hidden"])
+        self.assertEqual(r["afterOutside"]["q"], "search")
+        self.assertFalse(r["refocus"]["hidden"])
+        self.assertEqual([x["text"] for x in r["refocus"]["rows"]],
+                         ["searchdir", "search-note.txt"])
+        self.assertTrue(r["afterTab"]["hidden"])
+        self.assertEqual(r["afterTab"]["expanded"], "false")
+        # 手机视口：下拉同宽、不横向溢出，结果仍可用
+        m = r["mobile"]
+        self.assertFalse(m["hidden"])
+        self.assertEqual(m["drop"]["w"], m["cmd"]["w"])
+        self.assertEqual([x["text"] for x in m["rows"]],
+                         ["searchdir", "search-note.txt"])
+        self.assertFalse(m["overflow"], "390px 视口不得横向溢出")
 
     def test_browser_paths_button_follows_selection(self):
         """marks 退役后，选中项出现 `paths`（复制绝对路径）入口。"""

@@ -424,6 +424,7 @@ svg{ display:block; }
 /* ===== 命令行（恢复顶栏下方；全屏圆角不再裁底部） =====*/
 .cmd{
   display:flex; align-items:center; gap: var(--space-2);
+  position:relative;
   height: var(--cmdbar-h);
   padding: 0 var(--space-3);
   flex:none;
@@ -455,6 +456,63 @@ svg{ display:block; }
   white-space:nowrap;
 }
 .cmd .k b{ color: var(--color-text); font-weight:400; }
+
+/* 搜索下拉。锚定在命令条正下方、与条同宽，无全屏遮罩；结果来自当前视图过滤。*/
+.sdrop{
+  position:absolute; left:0; right:0; top:100%;
+  z-index:var(--z-mask);
+  max-height:55vh; overflow:auto; overscroll-behavior:contain;
+  background:var(--color-surface);
+  border:var(--border-w) solid var(--color-border);
+  border-top:0;
+  box-shadow:var(--shadow-drawer);
+  font-size:var(--text-sm);
+}
+.sdrop[hidden]{ display:none; }
+.sdrop .ssec{
+  padding:var(--space-2) var(--space-3) var(--space-1);
+  color:var(--color-text-tertiary);
+  font-size:var(--text-xs); letter-spacing:.1em; text-transform:uppercase;
+}
+.sdrop .srow{
+  display:flex; align-items:center; gap:var(--space-2);
+  min-height:var(--row-h); padding:var(--space-1) var(--space-3);
+  color:var(--color-text); cursor:pointer;
+}
+.sdrop .srow:hover{ background:var(--color-surface-muted); }
+.sdrop .srow.on{ background:var(--color-accent-soft); }
+.sdrop .srow.on .sname{ color:var(--color-accent); }
+.sdrop .srow .ticon, .sdrop .srow .ficon{
+  display:inline-flex; align-items:center; justify-content:center; flex:none;
+}
+.sdrop .srow .sname{
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  flex:0 1 auto;
+}
+.sdrop .srow .ssub{
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  flex:1 1 auto; color:var(--color-text-tertiary); font-size:var(--text-xs);
+}
+.sdrop .srow .smeta{
+  margin-left:auto; flex:none; color:var(--color-text-tertiary);
+  font-size:var(--text-xs); font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.sdrop .sempty{
+  padding:var(--space-3);
+  color:var(--color-text-tertiary); font-size:var(--text-sm);
+}
+.sdrop .sfoot{
+  display:flex; flex-wrap:wrap; gap:var(--space-2);
+  border-top:var(--border-w) solid var(--color-border);
+  padding:var(--space-1) var(--space-3);
+  color:var(--color-text-tertiary); font-size:var(--text-xs);
+}
+.sdrop .sfoot .shint{ margin-left:auto; }
+@media (max-width:820px){
+  .sdrop .srow{ min-height:var(--row-h-mobile); }
+  .sdrop .srow .ssub{ display:none; }
+  .sdrop .srow .sname{ flex:1 1 auto; }
+}
 /* 命令栏 confirm 模式——问句占满输入位，右侧 cancel · confirm；沿用 .b 文本按钮*/
 #cmdAsk{
   flex:1; min-width:0; display:block;
@@ -1963,7 +2021,8 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
     <div class="cmd">
       <span class="p" aria-hidden="true">$</span>
       <span class="mode" id="cmdMode" hidden></span>
-      <input id="q" placeholder="filter files…" autocomplete="off" aria-label="过滤文件名">
+      <input id="q" placeholder="filter files…" autocomplete="off" aria-label="搜索或过滤文件"
+             role="combobox" aria-autocomplete="list" aria-controls="sdrop" aria-expanded="false">
       <!-- 命令栏 confirm 模式——短确认不再开弹层-->
       <span id="cmdAsk" role="alert" aria-live="assertive" hidden></span>
       <span id="cmdActs" hidden>
@@ -1971,6 +2030,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
         <button type="button" class="b p" id="confirmOk">confirm</button>
       </span>
       <span class="k" id="cmdHint"><b>↵</b> filter</span>
+      <div class="sdrop" id="sdrop" role="listbox" aria-label="搜索结果" hidden></div>
     </div>
 
     <div class="bd">
@@ -5689,6 +5749,117 @@ function xsheetOpen(tr){
   var c=$("xclose");if(c&&c.focus)c.focus();
 }
 
+/* ---------- 搜索下拉（主文件列表/分享页，当前视图匹配文件与目录） ----------*/
+var SDROP={open:false,rows:[],nodes:[],idx:-1,total:0},SDROP_MAX=50;
+function sdropAllowed(){
+  var q=$("q");
+  if(!q||document.activeElement!==q)return false;
+  if(CONFIRM||CMD||WCMD)return false;
+  if(PLUGIN_VIEW||TRASH_VIEW||SHARES_VIEW||EDITED_VIEW||HOSTING_VIEW||RECV_VIEW)return false;
+  if(document.querySelector(".modal.open,.xsheet.open"))return false;
+  return q.offsetParent!==null;
+}
+function sdropClose(){
+  var q=$("q"),box=$("sdrop");
+  if(!SDROP.open&&(!box||box.hidden))return;
+  SDROP.open=false;SDROP.rows=[];SDROP.nodes=[];SDROP.idx=-1;SDROP.total=0;
+  if(box){box.hidden=true;box.innerHTML="";}
+  if(q){q.setAttribute("aria-expanded","false");q.removeAttribute("aria-activedescendant");}
+}
+function sdropSelect(i){
+  if(!SDROP.nodes.length){SDROP.idx=-1;return;}
+  if(i<0)i=SDROP.nodes.length-1;
+  if(i>=SDROP.nodes.length)i=0;
+  SDROP.idx=i;
+  for(var j=0;j<SDROP.nodes.length;j++){
+    var n=SDROP.nodes[j],on=j===i;
+    n.classList.toggle("on",on);
+    n.setAttribute("aria-selected",on?"true":"false");
+  }
+  var q=$("q");
+  if(q)q.setAttribute("aria-activedescendant",SDROP.nodes[i].id);
+  try{SDROP.nodes[i].scrollIntoView({block:"nearest"});}catch(e){}
+}
+function sdropMove(d){
+  if(!SDROP.nodes.length)return;
+  sdropSelect((SDROP.idx<0?0:SDROP.idx)+d);
+}
+function sdropRow(kind,obj,box){
+  var i=SDROP.rows.length,row=el("div","srow");
+  row.id="sdrop-r"+i;
+  row.setAttribute("role","option");
+  row.setAttribute("aria-selected","false");
+  row.setAttribute("data-sdrop",String(i));
+  row.setAttribute("data-sdrop-kind",kind);
+  row.setAttribute("data-sdrop-value",kind==="dir"?obj.id:obj.k);
+  row.appendChild(kind==="dir"?folderIcon(false):typeIcon(obj));
+  var nm=kind==="dir"?obj.name:obj.n;
+  var path=kind==="dir"?disp(obj.path):disp(obj.p||"");
+  row.appendChild(el("span","sname",nm));
+  if(path)row.appendChild(el("span","ssub",path));
+  var meta=kind==="dir"?(obj.n+(obj.n===1?" item":" items")):(typeName(obj.t)+" · "+fmt(obj.s));
+  row.appendChild(el("span","smeta",meta));
+  box.appendChild(row);
+  SDROP.rows.push(kind==="dir"?{kind:"dir",dir:obj}:{kind:"file",file:obj});
+  SDROP.nodes.push(row);
+}
+function sdropBuild(){
+  var box=$("sdrop");if(!box)return;
+  var dirs=visibleDirs(),files=sorted(),total=dirs.length+files.length;
+  box.innerHTML="";
+  SDROP.open=true;SDROP.rows=[];SDROP.nodes=[];SDROP.idx=-1;SDROP.total=total;
+  var dirsShown=Math.min(dirs.length,SDROP_MAX);
+  var filesShown=Math.min(files.length,Math.max(0,SDROP_MAX-dirsShown));
+  if(dirsShown){
+    var dh=el("div","ssec","dirs");dh.setAttribute("role","presentation");box.appendChild(dh);
+    for(var di=0;di<dirsShown;di++)sdropRow("dir",dirs[di],box);
+  }
+  if(filesShown){
+    var fh=el("div","ssec","files");fh.setAttribute("role","presentation");box.appendChild(fh);
+    for(var fi=0;fi<filesShown;fi++)sdropRow("file",files[fi],box);
+  }
+  if(!SDROP.rows.length){
+    var em=el("div","sempty","no matching files");em.setAttribute("role","presentation");box.appendChild(em);
+  }
+  var foot=el("div","sfoot");foot.setAttribute("role","presentation");
+  if(total>SDROP.rows.length)foot.appendChild(el("span","scount","showing "+SDROP.rows.length+" of "+total));
+  else if(total)foot.appendChild(el("span","scount",total+" result"+(total===1?"":"s")));
+  foot.appendChild(el("span","shint",SDROP.rows.length?"↑↓ select · ↵ open · esc close":"esc close"));
+  box.appendChild(foot);
+  box.hidden=false;box.scrollTop=0;
+  var q=$("q");
+  if(q)q.setAttribute("aria-expanded","true");
+  if(SDROP.nodes.length)sdropSelect(0);
+  else if(q)q.removeAttribute("aria-activedescendant");
+}
+function sdropSync(){
+  if(!SDROP)return;
+  if(!sdropAllowed()){sdropClose();return;}
+  var q=$("q"),raw=String(q.value||"").trim(),v=raw.toLowerCase();
+  if(!v||v!==state.filters.q){sdropClose();return;}
+  sdropBuild();
+}
+function sdropActivate(i){
+  if(typeof i!=="number"||isNaN(i))i=SDROP.idx;
+  var row=SDROP.rows[i];
+  if(!row)return;
+  var q=$("q");
+  if(row.kind==="dir"){var d=row.dir;sdropClose();enterDir(d.id);}
+  else{var x=row.file;sdropClose();openLb(x.k,q);}
+}
+document.addEventListener("mousedown",function(e){
+  var t=e.target;
+  if(!SDROP.open){
+    if(t&&t.id==="q"&&document.activeElement===t){
+      setTimeout(function(){if(document.activeElement===$("q"))sdropSync();},0);
+    }
+    return;
+  }
+  if(t&&t.id==="q")return;
+  if(t&&t.closest&&t.closest("#sdrop"))return;
+  sdropClose();
+});
+
 /* ---------- 事件（委托，绑定量保持在  的上限内） ----------*/
 var qT=null;
 document.addEventListener("input",function(e){
@@ -5700,19 +5871,23 @@ document.addEventListener("input",function(e){
       var d=String(t.value||"").replace(/\D/g,"");
       if(d!==t.value)t.value=d;
     }
+    sdropClose();
     return;
   }
   var raw=t.value;
   if(webCmdAllowed()&&webCmdEligible(raw)){
+    sdropClose();
     if(!WCMD)beginWebCmd();
     clearTimeout(qT);
     return;
   }
-  if(WCMD)endWebCmd(false);
+  if(WCMD){endWebCmd(false);sdropClose();}
   var v=t.value.trim().toLowerCase();
+  if(!v)sdropClose();
   clearTimeout(qT);qT=setTimeout(function(){
     state.filters.q=v;state.page=1;
     if(TRASH_VIEW)loadTrash();else render();      /* trash 搜索走服务端*/
+    sdropSync();                                  /* 搜索下拉*/
   },120);});
 $("viewToggle").addEventListener("click",function(){
   state.view=state.view==="grid"?"list":"grid";
@@ -5964,13 +6139,15 @@ if(MQ_ZOOM){
 
 $("clearFilters").addEventListener("click",function(e){
   e.stopPropagation();   /* 别让侧栏委托把 trash 视图重置成文件视图*/
-  state.filters.q="";$("q").value="";state.page=1;
+  state.filters.q="";$("q").value="";state.page=1;sdropClose();
   if(TRASH_VIEW)loadTrash();else render();   /* 只清搜索词*/
 });
 $("q").addEventListener("focus",function(){
-  if(!PV_VIEW)return;
-  if(CMD&&CMD.fromPreview)return;             /* 预览改名不退出预览*/
-  if(!_pvKeepOnListChange()){this.blur();return;}
+  if(PV_VIEW){
+    if(CMD&&CMD.fromPreview)return;             /* 预览改名不退出预览*/
+    if(!_pvKeepOnListChange()){this.blur();return;}
+  }
+  sdropSync();
 });
 $("q").addEventListener("blur",function(){
   if(CONFIRM)return;                         /* 确认模式收起输入不结束命令态*/
@@ -6043,6 +6220,7 @@ $("crumb").addEventListener("click",function(e){
 $("chips").addEventListener("click",function(e){
   var b=e.target.closest?e.target.closest("[data-chip]"):null;if(!b)return;
   var f=b.getAttribute("data-chip");
+  sdropClose();
   if(f==="q"){state.filters.q="";$("q").value="";}
   else state.filters[f]="";
   state.page=1;
@@ -6185,6 +6363,12 @@ $("actionbar").addEventListener("change",function(e){
   if(e.target&&e.target.id==="upFile"){upStart(e.target.files);e.target.value="";}});
 document.addEventListener("click",function(e){
   var t=e.target;
+  var srow=t&&t.closest?t.closest("[data-sdrop]"):null;
+  if(srow){
+    sdropActivate(parseInt(srow.getAttribute("data-sdrop"),10));
+    return;
+  }
+  if(SDROP.open&&!(t&&t.id==="q")&&!(t&&t.closest&&t.closest("#sdrop")))sdropClose();
   if(ACCT_OPEN&&(!t||!t.closest||!t.closest("#acctBtn,#acctMenu")))acctClose(false);
   /* 命令栏确认与顶栏菜单两步都走这一条委托（不新增事件绑定）*/
   if(t&&t.id==="confirmOk"){confirmAccept(true);return;}
@@ -6337,6 +6521,19 @@ document.addEventListener("keydown",function(e){
     if(sc&&!sc.hidden&&!sc.disabled)createShare();
     return;
   }
+  /* 搜索下拉键盘操作；仅当输入框聚焦时导航，Esc 可随时关闭下拉。*/
+  if(SDROP.open&&!CMD&&!WCMD){
+    if(e.key==="Escape"){e.preventDefault();sdropClose();return;}
+    if(e.target&&e.target.id==="q"){
+      if(e.key==="ArrowDown"){e.preventDefault();sdropMove(1);return;}
+      if(e.key==="ArrowUp"){e.preventDefault();sdropMove(-1);return;}
+      if(e.key==="Tab"){sdropClose();return;}
+      if(e.key==="Enter"){
+        if(SDROP.nodes.length){e.preventDefault();sdropActivate(SDROP.idx);}
+        return;
+      }
+    }
+  }
   if(e.key==="Escape"){
     if(ACCT_OPEN){e.preventDefault();acctClose(true);return;}
     if(WCMD){e.preventDefault();endWebCmd(true);render();return;}   /* Esc 恢复搜索*/
@@ -6361,6 +6558,11 @@ document.addEventListener("keydown",function(e){
   var tag=(e.target&&e.target.tagName||"").toLowerCase();
   var typing=tag==="input"||tag==="textarea"||tag==="select";
   if(!typing&&!document.querySelector(".modal.open")){
+    if(e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey
+       &&!document.querySelector(".xsheet.open")&&!LBED.on){
+      var qs=$("q");
+      if(qs&&qs.offsetParent!==null){e.preventDefault();qs.focus();return;}
+    }
     var mod=e.ctrlKey||e.metaKey;
     if(mod&&e.key.toLowerCase()==="c"){e.preventDefault();clipSelection("copy");return;}
     if(mod&&e.key.toLowerCase()==="x"){e.preventDefault();clipSelection("cut");return;}
@@ -6510,7 +6712,7 @@ function syncPickAll(){
 function clearAllFilters(){
   /* 只清"筛选"维度：位置（f.dir）是**导航**而非筛选，清筛选不该把人弹回顶层。*/
   state.filters.q="";state.filters.type="";state.filters.set="";
-  $("q").value="";state.page=1;render();}
+  $("q").value="";state.page=1;sdropClose();render();}
 /* ---------- M5 文件管理 / 回收站 ----------*/
 var CMD=null,WCMD=null;   /* WCMD=Web 命令态（peekserver ...）*/
 /* ---------- 命令栏 confirm 模式 ----------
@@ -6551,6 +6753,7 @@ function cancelConfirm(skipCancel){
 }
 function startConfirm(opts){
   if(!opts)return;
+  sdropClose();
   if(CONFIRM)cancelConfirm();
   endCmd();
   endWebCmd(true);
@@ -6849,6 +7052,7 @@ function pasteClip(){
 }
 function startPageCmd(pages){
   /* 点 1/2 → 命令栏 `page:` 模式（沿用 startCmd 的 saved/恢复语义），只收 0-9*/
+  sdropClose();
   if(CONFIRM)cancelConfirm();                 /**/
   if(WCMD)endWebCmd(true);
   if(CMD)endCmd();
@@ -6862,6 +7066,7 @@ function startPageCmd(pages){
   $("q").focus();$("q").select();
 }
 function startCmd(kind,target){
+  sdropClose();
   if(CONFIRM)cancelConfirm();                 /* 进入 CMD 即取消确认*/
   if(TRASH_VIEW||SHARES_VIEW||!SERVICE)return;
   if(WCMD)endWebCmd(true);
@@ -6902,6 +7107,7 @@ function webCmdAllowed(){
 }
 function _webCmdHint(html){var h=$("cmdHint");if(h)h.innerHTML=html;}
 function beginWebCmd(){
+  sdropClose();
   if(CONFIRM)cancelConfirm();                 /**/
   if(WCMD||CMD)return;
   WCMD={saved:state.filters.q,busy:false};

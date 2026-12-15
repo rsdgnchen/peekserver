@@ -107,7 +107,54 @@ class TestPreviewPageContract(PreviewServerTestCase):
         self.assertIn('class="mx" data-close="conflictOv"', tpl)
         self.assertIn('class="mx" data-close="shareHistoryOv"', tpl)
         # 事件委托预算： 复用既有委托，不新增
-        self.assertLessEqual(tpl.count("addEventListener"), 67)
+        self.assertLessEqual(tpl.count("addEventListener"), 68)
+
+    def test_search_dropdown_contract(self):
+        """顶部搜索下拉是锚定在 .cmd 下方、展示当前视图匹配文件/目录的同宽下拉。"""
+        tpl = ds._INDEX_TEMPLATE
+        self.assertRegex(
+            tpl,
+            r'<input id="q"[^>]*role="combobox"[^>]*aria-autocomplete="list"'
+            r'[^>]*aria-controls="sdrop"[^>]*aria-expanded="false"')
+        self.assertRegex(
+            tpl,
+            r'<div class="sdrop" id="sdrop" role="listbox" '
+            r'aria-label="搜索结果" hidden></div>')
+        for marker in (
+                'var SDROP={open:false', 'SDROP_MAX=50',
+                'function sdropAllowed(', 'function sdropBuild(',
+                'function sdropSync(', 'function sdropActivate(',
+                'function sdropSelect(', 'function sdropMove(',
+                'if(!v||v!==state.filters.q){sdropClose();return;}',
+                'if(PLUGIN_VIEW||TRASH_VIEW||SHARES_VIEW||EDITED_VIEW||HOSTING_VIEW||RECV_VIEW)return false;',
+                'var dirs=visibleDirs(),files=sorted()',
+                'sdropClose();enterDir(d.id);', 'sdropClose();openLb(x.k,q);',
+                'setAttribute("role","option")', 'data-sdrop',
+                'aria-activedescendant', 'no matching files',
+                '↑↓ select · ↵ open · esc close',
+                'document.addEventListener("mousedown"'):
+            self.assertIn(marker, tpl, "搜索下拉契约缺少 %r" % marker)
+        rowfn = tpl[tpl.index('function sdropRow('):tpl.index('function sdropBuild(')]
+        self.assertIn('el("span","sname",nm)', rowfn)
+        self.assertNotIn('innerHTML=', rowfn)
+        for marker in (
+                'sdropRow("dir"', 'sdropRow("file"',
+                'if(e.key==="ArrowDown"){e.preventDefault();sdropMove(1);return;}',
+                'if(e.key==="ArrowUp"){e.preventDefault();sdropMove(-1);return;}',
+                'sdropActivate(SDROP.idx)',
+                'if(e.key==="Tab"){sdropClose();return;}',
+                'if(e.key==="/"'):
+            self.assertIn(marker, tpl, "搜索下拉交互缺少 %r" % marker)
+        for marker in (
+                '.cmd{\n  display:flex; align-items:center; gap: var(--space-2);\n'
+                '  position:relative;',
+                '.sdrop{\n  position:absolute; left:0; right:0; top:100%;',
+                'max-height:55vh; overflow:auto;',
+                '.sdrop .srow.on{ background:var(--color-accent-soft); }',
+                '.sdrop .srow .sname{'):
+            self.assertIn(marker, tpl, "搜索下拉样式缺少 %r" % marker)
+        self.assertEqual(tpl.count('document.addEventListener("mousedown"'), 1)
+        self.assertLessEqual(tpl.count("addEventListener"), 68)
 
     def test_marks_ui_removed_and_paths_present(self):
         """页面不再有抽屉/提交/marked only；新增 paths 复制入口。"""
@@ -328,7 +375,7 @@ class TestPreviewPageContract(PreviewServerTestCase):
         # 手机端绿点可用性需要 matchMedia change 监听（特性检测 + 绑定各含一次）；41→43。
         # 侧栏拖拽需要 pointerdown/dblclick/resize + document 的 move/up/cancel；43→49。
         # 编辑缓冲 beforeunload 守卫新增一个独立监听（64→65）。
-        self.assertLessEqual(tpl.count("addEventListener"), 67)  # resizer/sidebar + 文本预览 copy
+        self.assertLessEqual(tpl.count("addEventListener"), 68)  # resizer/sidebar/文本 copy/搜索下拉
         # 自动刷新在按钮 disabled 时排队，避免复制后丢索引
         self.assertIn("var RESCAN_PENDING=null;", tpl)
         self.assertIn("function _rescanDrain()", tpl)

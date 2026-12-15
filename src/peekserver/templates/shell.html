@@ -63,7 +63,8 @@
     <div class="cmd">
       <span class="p" aria-hidden="true">$</span>
       <span class="mode" id="cmdMode" hidden></span>
-      <input id="q" placeholder="filter files…" autocomplete="off" aria-label="过滤文件名">
+      <input id="q" placeholder="filter files…" autocomplete="off" aria-label="搜索或过滤文件"
+             role="combobox" aria-autocomplete="list" aria-controls="sdrop" aria-expanded="false">
       <!-- 命令栏 confirm 模式——短确认不再开弹层-->
       <span id="cmdAsk" role="alert" aria-live="assertive" hidden></span>
       <span id="cmdActs" hidden>
@@ -71,6 +72,7 @@
         <button type="button" class="b p" id="confirmOk">confirm</button>
       </span>
       <span class="k" id="cmdHint"><b>↵</b> filter</span>
+      <div class="sdrop" id="sdrop" role="listbox" aria-label="搜索结果" hidden></div>
     </div>
 
     <div class="bd">

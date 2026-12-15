@@ -131,4 +131,4 @@ function syncPickAll(){
 function clearAllFilters(){
   /* 只清"筛选"维度：位置（f.dir）是**导航**而非筛选，清筛选不该把人弹回顶层。*/
   state.filters.q="";state.filters.type="";state.filters.set="";
-  $("q").value="";state.page=1;render();}
+  $("q").value="";state.page=1;sdropClose();render();}

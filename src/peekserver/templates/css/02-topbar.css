@@ -54,6 +54,7 @@
 /* ===== 命令行（恢复顶栏下方；全屏圆角不再裁底部） =====*/
 .cmd{
   display:flex; align-items:center; gap: var(--space-2);
+  position:relative;
   height: var(--cmdbar-h);
   padding: 0 var(--space-3);
   flex:none;
@@ -85,6 +86,63 @@
   white-space:nowrap;
 }
 .cmd .k b{ color: var(--color-text); font-weight:400; }
+
+/* 搜索下拉。锚定在命令条正下方、与条同宽，无全屏遮罩；结果来自当前视图过滤。*/
+.sdrop{
+  position:absolute; left:0; right:0; top:100%;
+  z-index:var(--z-mask);
+  max-height:55vh; overflow:auto; overscroll-behavior:contain;
+  background:var(--color-surface);
+  border:var(--border-w) solid var(--color-border);
+  border-top:0;
+  box-shadow:var(--shadow-drawer);
+  font-size:var(--text-sm);
+}
+.sdrop[hidden]{ display:none; }
+.sdrop .ssec{
+  padding:var(--space-2) var(--space-3) var(--space-1);
+  color:var(--color-text-tertiary);
+  font-size:var(--text-xs); letter-spacing:.1em; text-transform:uppercase;
+}
+.sdrop .srow{
+  display:flex; align-items:center; gap:var(--space-2);
+  min-height:var(--row-h); padding:var(--space-1) var(--space-3);
+  color:var(--color-text); cursor:pointer;
+}
+.sdrop .srow:hover{ background:var(--color-surface-muted); }
+.sdrop .srow.on{ background:var(--color-accent-soft); }
+.sdrop .srow.on .sname{ color:var(--color-accent); }
+.sdrop .srow .ticon, .sdrop .srow .ficon{
+  display:inline-flex; align-items:center; justify-content:center; flex:none;
+}
+.sdrop .srow .sname{
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  flex:0 1 auto;
+}
+.sdrop .srow .ssub{
+  min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  flex:1 1 auto; color:var(--color-text-tertiary); font-size:var(--text-xs);
+}
+.sdrop .srow .smeta{
+  margin-left:auto; flex:none; color:var(--color-text-tertiary);
+  font-size:var(--text-xs); font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.sdrop .sempty{
+  padding:var(--space-3);
+  color:var(--color-text-tertiary); font-size:var(--text-sm);
+}
+.sdrop .sfoot{
+  display:flex; flex-wrap:wrap; gap:var(--space-2);
+  border-top:var(--border-w) solid var(--color-border);
+  padding:var(--space-1) var(--space-3);
+  color:var(--color-text-tertiary); font-size:var(--text-xs);
+}
+.sdrop .sfoot .shint{ margin-left:auto; }
+@media (max-width:__BP_MOBILE__){
+  .sdrop .srow{ min-height:var(--row-h-mobile); }
+  .sdrop .srow .ssub{ display:none; }
+  .sdrop .srow .sname{ flex:1 1 auto; }
+}
 /* 命令栏 confirm 模式——问句占满输入位，右侧 cancel · confirm；沿用 .b 文本按钮*/
 #cmdAsk{
   flex:1; min-width:0; display:block;

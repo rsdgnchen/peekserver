@@ -38,6 +38,7 @@ function cancelConfirm(skipCancel){
 }
 function startConfirm(opts){
   if(!opts)return;
+  sdropClose();
   if(CONFIRM)cancelConfirm();
   endCmd();
   endWebCmd(true);
@@ -336,6 +337,7 @@ function pasteClip(){
 }
 function startPageCmd(pages){
   /* 点 1/2 → 命令栏 `page:` 模式（沿用 startCmd 的 saved/恢复语义），只收 0-9*/
+  sdropClose();
   if(CONFIRM)cancelConfirm();                 /**/
   if(WCMD)endWebCmd(true);
   if(CMD)endCmd();
@@ -349,6 +351,7 @@ function startPageCmd(pages){
   $("q").focus();$("q").select();
 }
 function startCmd(kind,target){
+  sdropClose();
   if(CONFIRM)cancelConfirm();                 /* 进入 CMD 即取消确认*/
   if(TRASH_VIEW||SHARES_VIEW||!SERVICE)return;
   if(WCMD)endWebCmd(true);
@@ -389,6 +392,7 @@ function webCmdAllowed(){
 }
 function _webCmdHint(html){var h=$("cmdHint");if(h)h.innerHTML=html;}
 function beginWebCmd(){
+  sdropClose();
   if(CONFIRM)cancelConfirm();                 /**/
   if(WCMD||CMD)return;
   WCMD={saved:state.filters.q,busy:false};

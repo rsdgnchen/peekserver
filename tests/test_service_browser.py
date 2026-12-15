@@ -715,6 +715,55 @@ const puppeteer = require(CORE);
 })();
 """
 
+_JS_SHARE_SEARCH_PROBE = r"""
+const puppeteer = require(CORE);
+(async () => {
+  const b = await puppeteer.launch({ executablePath: EXE,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const p = await b.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push(String(e)));
+  p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+  await p.setViewport({ width: 1280, height: 900 });
+  await p.goto(URLV, { waitUntil: 'networkidle0' });
+  await p.waitForSelector('#content tbody tr', { timeout: 5000 });
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const S = () => p.evaluate(() => {
+    const el = document.getElementById('sdrop'), q = document.getElementById('q');
+    const cmd = document.querySelector('.cmd').getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return {
+      hidden: el.hidden, expanded: q.getAttribute('aria-expanded'),
+      active: q.getAttribute('aria-activedescendant'),
+      rows: [...el.querySelectorAll('.srow')].map(x => ({
+        text: x.querySelector('.sname').textContent,
+        kind: x.getAttribute('data-sdrop-kind'),
+        on: x.classList.contains('on')
+      })),
+      secs: [...el.querySelectorAll('.ssec')].map(x => x.textContent),
+      drop: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width) },
+      cmd: { x: Math.round(cmd.x), y: Math.round(cmd.y),
+             w: Math.round(cmd.width), h: Math.round(cmd.height) }
+    };
+  });
+  const out = { initial: await S() };
+  await p.type('#q', '.'); await wait(300);
+  out.typed = await S();
+  await p.keyboard.press('ArrowDown'); await wait(80);
+  out.down = await S();
+  await p.keyboard.press('Enter'); await wait(450);
+  out.afterOpen = await S();
+  out.preview = await p.evaluate(() => ({
+    pvMode: !!document.querySelector('.mn.pv-mode'),
+    cap: (document.getElementById('lbCap') || {}).textContent || '',
+    img: !!document.querySelector('#pvBody img')
+  }));
+  out.errors = errs;
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
 _JS_TASK_PROBE = r"""
 const puppeteer = require(CORE);
 (async () => {
@@ -2209,6 +2258,47 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(r["second"]["cap"], "a.txt")
         self.assertEqual(r["second"]["iframe"], 0)
         self.assertIn("hello preview", r["second"]["text"])
+
+    def test_browser_share_search_dropdown(self):
+        """分享页搜索下拉同样显示匹配文件；↑↓ + Enter 打开预览。"""
+        with open(os.path.join(self.root1, "a.txt"), "w", encoding="utf-8") as fh:
+            fh.write("hello preview")
+        with open(os.path.join(self.root1, "pic.png"), "wb") as fh:
+            fh.write(_real_png_bytes())
+        with open(os.path.join(self.root1, "x.html"), "w", encoding="utf-8") as fh:
+            fh.write("<html><body>x</body></html>")
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        keys = self._share_keys(opener, base)
+        share = self._create_share(opener, base, csrf,
+                                   [keys["a.txt"], keys["pic.png"], keys["x.html"]])
+        js = _JS_SHARE_SEARCH_PROBE.replace("URLV", json.dumps(base + share["path"]))
+        r = _run_probe_js(self, js)
+        self.assertEqual(r["errors"], [])
+        self.assertTrue(r["initial"]["hidden"])
+        self.assertEqual(r["initial"]["expanded"], "false")
+        t = r["typed"]
+        self.assertFalse(t["hidden"])
+        self.assertEqual(t["expanded"], "true")
+        self.assertEqual(t["secs"], ["files"])
+        self.assertEqual([x["text"] for x in t["rows"]], ["a.txt", "pic.png", "x.html"])
+        self.assertEqual([x["kind"] for x in t["rows"]], ["file", "file", "file"])
+        self.assertTrue(t["rows"][0]["on"])
+        self.assertEqual(t["active"], "sdrop-r0")
+        # 下拉锚定命令条正下方、同宽
+        self.assertEqual(t["drop"]["x"], t["cmd"]["x"])
+        self.assertEqual(t["drop"]["w"], t["cmd"]["w"])
+        self.assertLessEqual(abs(t["drop"]["y"] - (t["cmd"]["y"] + t["cmd"]["h"])), 2)
+        # ↓ 选中第二项 → Enter 打开 pic.png 预览
+        self.assertEqual([x["on"] for x in r["down"]["rows"]], [False, True, False])
+        self.assertEqual(r["down"]["active"], "sdrop-r1")
+        self.assertTrue(r["afterOpen"]["hidden"])
+        self.assertEqual(r["afterOpen"]["expanded"], "false")
+        self.assertTrue(r["preview"]["pvMode"])
+        self.assertEqual(r["preview"]["cap"], "pic.png")
+        self.assertTrue(r["preview"]["img"])
 
 
     def test_browser_link_receive_upload(self):
