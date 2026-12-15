@@ -172,12 +172,7 @@ const puppeteer = require(CORE);
     report.down = await SD();
     await p.keyboard.press('ArrowUp'); await wait(80);
     report.up = await SD();
-    await p.evaluate(() => {
-      const row = [...document.querySelectorAll('#sdrop .srow')]
-        .find(x => x.getAttribute('data-sdrop-kind') === 'file');
-      if (!row) throw new Error('file row missing');
-      row.click();
-    });
+    await p.click('#sdrop .srow[data-sdrop-kind="file"]');
     await wait(450);
     report.clickFile = await SD();
     report.preview = await p.evaluate(() => ({

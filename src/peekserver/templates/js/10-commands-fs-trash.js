@@ -400,6 +400,7 @@ function beginWebCmd(){
 }
 function endWebCmd(restore){
   if(!WCMD)return;
+  sdropClose();
   var saved=WCMD.saved;WCMD=null;
   _webCmdHint("<b>↵</b> filter");
   if(restore)$("q").value=saved||"";

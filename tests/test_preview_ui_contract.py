@@ -126,6 +126,9 @@ class TestPreviewPageContract(PreviewServerTestCase):
                 'function sdropSync(', 'function sdropActivate(',
                 'function sdropSelect(', 'function sdropMove(',
                 'if(!v||v!==state.filters.q){sdropClose();return;}',
+                'if(CONFIRM||CMD)return false;',
+                'if(WCMD&&(!webCmdAllowed()||WCMD.busy))return false;',
+                'if(document.querySelector(".modal.open,.xsheet.open"))return false;',
                 'if(PLUGIN_VIEW||TRASH_VIEW||SHARES_VIEW||EDITED_VIEW||HOSTING_VIEW||RECV_VIEW)return false;',
                 'var dirs=visibleDirs(),files=sorted()',
                 'sdropClose();enterDir(d.id);', 'sdropClose();openLb(x.k,q);',
@@ -142,7 +145,6 @@ class TestPreviewPageContract(PreviewServerTestCase):
                 'if(e.key==="ArrowDown"){e.preventDefault();sdropMove(1);return;}',
                 'if(e.key==="ArrowUp"){e.preventDefault();sdropMove(-1);return;}',
                 'sdropActivate(SDROP.idx)',
-                'if(e.key==="Tab"){sdropClose();return;}',
                 'if(e.key==="/"'):
             self.assertIn(marker, tpl, "搜索下拉交互缺少 %r" % marker)
         for marker in (
@@ -155,6 +157,82 @@ class TestPreviewPageContract(PreviewServerTestCase):
             self.assertIn(marker, tpl, "搜索下拉样式缺少 %r" % marker)
         self.assertEqual(tpl.count('document.addEventListener("mousedown"'), 1)
         self.assertLessEqual(tpl.count("addEventListener"), 68)
+
+    def test_command_dropdown_contract(self):
+        """peekserver 前缀下命令下拉；前缀匹配、命令优先、fill/run、Tab、blur 延后。"""
+        tpl = ds._INDEX_TEMPLATE
+        cmds = tpl[tpl.index('var SDROP_CMDS=['):tpl.index('function sdropAllowed(')]
+        self.assertEqual(re.findall(r'code:"(peekserver [^"]+)"', cmds), [
+            "peekserver accent", "peekserver accent green",
+            "peekserver accent blue", "peekserver accent violet",
+            "peekserver accent teal", "peekserver accent rose",
+            "peekserver set", "peekserver unset"])
+        for gone in ("peekserver sets", "peekserver run", "peekserver close"):
+            self.assertNotIn(gone, cmds, "命令下拉不得扩 CLI 白名单：%s" % gone)
+        self.assertIn('act:"run"', cmds)
+        self.assertIn('cat:"accent"', cmds)
+        self.assertIn('cat:"filter set"', cmds)
+        self.assertIn('fill:"peekserver set "', cmds)
+        self.assertIn('fill:"peekserver unset "', cmds)
+        for marker in (
+                'if(CONFIRM||CMD)return false;',
+                'if(WCMD&&(!webCmdAllowed()||WCMD.busy))return false;'):
+            self.assertIn(marker, tpl, "命令下拉 WCMD 允许条件缺少 %r" % marker)
+        matchfn = tpl[tpl.index('function sdropCmdMatches('):tpl.index('function sdropCollectForQuery(')]
+        self.assertIn('code.indexOf(qn)===0', matchfn)
+        self.assertNotIn('indexOf(qn)>=0', matchfn)
+        self.assertIn('replace(/[ \\t]+/g," ").toLowerCase()', tpl)
+        rowfn = tpl[tpl.index('function sdropCmdRow('):tpl.index('function sdropCmdQuery(')]
+        for marker in ('el("div","srow scmdrow")', 'setAttribute("data-sdrop-kind","cmd")',
+                       'setAttribute("data-sdrop-act",cmd.act)',
+                       'el("span","scmd","$")', 'el("span","sname",cmd.code)',
+                       'el("span","ssub",cmd.label)'):
+            self.assertIn(marker, rowfn)
+        self.assertNotIn('innerHTML=', rowfn)
+        cmdbuild = tpl[tpl.index('function sdropCommandBuild('):tpl.index('function sdropSync(')]
+        for marker in (
+                'var cmds=sdropCmdMatches(raw);',
+                'if(!cmds.length){sdropClose();return;}',
+                'var rest=qn.replace(/^peekserver(?:\\s+|$)/,"").trim();',
+                'if(rest){var m=sdropCollectForQuery(rest);dirs=m.dirs;files=m.files;}',
+                'var remaining=SDROP_MAX;',
+                'el("div","ssec","commands")',
+                '↑↓ select · ↵ run · tab complete · esc close'):
+            self.assertIn(marker, cmdbuild, "命令下拉构建缺少 %r" % marker)
+        self.assertLess(cmdbuild.index('el("div","ssec","commands")'),
+                        cmdbuild.index('el("div","ssec","files")'),
+                        "命令区必须在文件区之前")
+        self.assertIn('if(WCMD){sdropCommandBuild(raw);return;}', tpl)
+        collect = tpl[tpl.index('function sdropCollectForQuery('):tpl.index('function sdropCmdFill(')]
+        self.assertIn('f.q=String(q||"").toLowerCase();', collect)
+        self.assertIn('finally{f.q=old;}', collect)
+        fillfn = tpl[tpl.index('function sdropCmdFill('):tpl.index('function sdropCmdRun(')]
+        self.assertIn('q.value=cmd.fill||cmd.code;', fillfn)
+        self.assertIn('q.setSelectionRange(q.value.length,q.value.length)', fillfn)
+        self.assertIn('q.focus();', fillfn)
+        runfn = tpl[tpl.index('function sdropCmdRun('):tpl.index('function sdropCmdActivate(')]
+        self.assertIn('if(!WCMD||WCMD.busy)return;', runfn)
+        self.assertIn('q.value=cmd.code;', runfn)
+        self.assertIn('submitWebCmd();', runfn)
+        self.assertIn('if(row.kind==="cmd"){sdropCmdActivate(row.cmd);return;}', tpl)
+        self.assertIn('if(WCMD)endWebCmd(true);', tpl)
+        # 键盘/点击/失焦：WCMD 可展开；Tab 只补全命令行；点击行取消延后的命令态结束
+        self.assertIn('if(SDROP.open&&!CMD){', tpl)
+        self.assertNotIn('if(SDROP.open&&!CMD&&!WCMD){', tpl)
+        self.assertIn('if(srowT&&srowT.kind==="cmd"){e.preventDefault();sdropCmdFill(srowT.cmd);}', tpl)
+        self.assertIn('if(SDROP.blurT){clearTimeout(SDROP.blurT);SDROP.blurT=null;}', tpl)
+        self.assertIn('SDROP.blurT=setTimeout(function(){', tpl)
+        wcmd_branch = tpl[tpl.index(
+            'if(webCmdAllowed()&&webCmdEligible(raw)){'
+        ):tpl.index('if(WCMD){endWebCmd(false);sdropClose();}')]
+        self.assertIn('if(!WCMD)beginWebCmd();', wcmd_branch)
+        self.assertIn('sdropSync();', wcmd_branch)
+        endfn = tpl[tpl.index('function endWebCmd('):tpl.index('function submitWebCmd(')]
+        self.assertIn('sdropClose();', endfn)
+        for marker in ('.sdrop .srow .scmd{', '.sdrop .srow.scmdrow .sname{'):
+            self.assertIn(marker, tpl, "命令下拉样式缺少 %r" % marker)
+        self.assertEqual(tpl.count("addEventListener"), 68,
+                         " 不新增事件绑定（保持 68）")
 
     def test_marks_ui_removed_and_paths_present(self):
         """页面不再有抽屉/提交/marked only；新增 paths 复制入口。"""

@@ -68,12 +68,23 @@ function xsheetOpen(tr){
   var c=$("xclose");if(c&&c.focus)c.focus();
 }
 
-/* ---------- 搜索下拉（主文件列表/分享页，当前视图匹配文件与目录） ----------*/
-var SDROP={open:false,rows:[],nodes:[],idx:-1,total:0},SDROP_MAX=50;
+/* ---------- 搜索下拉（文件/目录 + peekserver Web 命令前缀建议） ----------*/
+var SDROP={open:false,rows:[],nodes:[],idx:-1,total:0,blurT:null},SDROP_MAX=50;
+var SDROP_CMDS=[
+  {code:"peekserver accent",act:"run",label:"显示当前强调色与可选值",cat:"accent"},
+  {code:"peekserver accent green",act:"run",label:"切换强调色为 green",cat:"accent"},
+  {code:"peekserver accent blue",act:"run",label:"切换强调色为 blue",cat:"accent"},
+  {code:"peekserver accent violet",act:"run",label:"切换强调色为 violet",cat:"accent"},
+  {code:"peekserver accent teal",act:"run",label:"切换强调色为 teal",cat:"accent"},
+  {code:"peekserver accent rose",act:"run",label:"切换强调色为 rose",cat:"accent"},
+  {code:"peekserver set",act:"fill",fill:"peekserver set ",label:"新建/覆盖筛选集：<name> [=] <ext>...",cat:"filter set"},
+  {code:"peekserver unset",act:"fill",fill:"peekserver unset ",label:"删除筛选集：<name>",cat:"filter set"}
+];
 function sdropAllowed(){
   var q=$("q");
   if(!q||document.activeElement!==q)return false;
-  if(CONFIRM||CMD||WCMD)return false;
+  if(CONFIRM||CMD)return false;
+  if(WCMD&&(!webCmdAllowed()||WCMD.busy))return false;
   if(PLUGIN_VIEW||TRASH_VIEW||SHARES_VIEW||EDITED_VIEW||HOSTING_VIEW||RECV_VIEW)return false;
   if(document.querySelector(".modal.open,.xsheet.open"))return false;
   return q.offsetParent!==null;
@@ -102,6 +113,61 @@ function sdropSelect(i){
 function sdropMove(d){
   if(!SDROP.nodes.length)return;
   sdropSelect((SDROP.idx<0?0:SDROP.idx)+d);
+}
+function sdropCmdRow(cmd,box){
+  var i=SDROP.rows.length,row=el("div","srow scmdrow");
+  row.id="sdrop-r"+i;
+  row.setAttribute("role","option");
+  row.setAttribute("aria-selected","false");
+  row.setAttribute("data-sdrop",String(i));
+  row.setAttribute("data-sdrop-kind","cmd");
+  row.setAttribute("data-sdrop-value",cmd.code);
+  row.setAttribute("data-sdrop-act",cmd.act);
+  row.appendChild(el("span","scmd","$"));
+  row.appendChild(el("span","sname",cmd.code));
+  row.appendChild(el("span","ssub",cmd.label));
+  row.appendChild(el("span","smeta",cmd.cat));
+  box.appendChild(row);
+  SDROP.rows.push({kind:"cmd",cmd:cmd});
+  SDROP.nodes.push(row);
+}
+function sdropCmdQuery(raw){return String(raw||"").replace(/[ \t]+/g," ").toLowerCase();}
+function sdropCmdMatches(raw){
+  var qn=sdropCmdQuery(raw),out=[];
+  if(!qn)return out;
+  for(var i=0;i<SDROP_CMDS.length;i++){
+    if(SDROP_CMDS[i].code.indexOf(qn)===0)out.push(SDROP_CMDS[i]);
+  }
+  return out;
+}
+function sdropCollectForQuery(q){
+  var f=state.filters,old=f.q;
+  f.q=String(q||"").toLowerCase();
+  var dirs,files;
+  try{dirs=visibleDirs();files=sorted();}finally{f.q=old;}
+  return {dirs:dirs,files:files};
+}
+function sdropCmdFill(cmd){
+  if(!cmd)return;
+  var q=$("q");
+  sdropClose();
+  if(!q)return;
+  q.value=cmd.fill||cmd.code;
+  try{q.setSelectionRange(q.value.length,q.value.length);}catch(e){}
+  q.focus();
+}
+function sdropCmdRun(cmd){
+  if(!cmd)return;
+  var q=$("q");
+  sdropClose();
+  if(!WCMD||WCMD.busy)return;
+  if(q)q.value=cmd.code;
+  submitWebCmd();
+}
+function sdropCmdActivate(cmd){
+  if(!cmd)return;
+  if(cmd.act==="fill")sdropCmdFill(cmd);
+  else sdropCmdRun(cmd);
 }
 function sdropRow(kind,obj,box){
   var i=SDROP.rows.length,row=el("div","srow");
@@ -151,10 +217,50 @@ function sdropBuild(){
   if(SDROP.nodes.length)sdropSelect(0);
   else if(q)q.removeAttribute("aria-activedescendant");
 }
+function sdropCommandBuild(raw){
+  var box=$("sdrop");if(!box)return;
+  var cmds=sdropCmdMatches(raw);
+  if(!cmds.length){sdropClose();return;}
+  var qn=sdropCmdQuery(raw);
+  var rest=qn.replace(/^peekserver(?:\s+|$)/,"").trim();
+  var dirs=[],files=[];
+  if(rest){var m=sdropCollectForQuery(rest);dirs=m.dirs;files=m.files;}
+  box.innerHTML="";
+  SDROP.open=true;SDROP.rows=[];SDROP.nodes=[];SDROP.idx=-1;
+  var total=cmds.length+dirs.length+files.length;SDROP.total=total;
+  var remaining=SDROP_MAX;
+  var cshow=Math.min(cmds.length,remaining);remaining-=cshow;
+  var dshow=Math.min(dirs.length,remaining);remaining-=dshow;
+  var fshow=Math.min(files.length,remaining);
+  if(cshow){
+    var ch=el("div","ssec","commands");ch.setAttribute("role","presentation");box.appendChild(ch);
+    for(var ci=0;ci<cshow;ci++)sdropCmdRow(cmds[ci],box);
+  }
+  if(dshow){
+    var dh=el("div","ssec","dirs");dh.setAttribute("role","presentation");box.appendChild(dh);
+    for(var di=0;di<dshow;di++)sdropRow("dir",dirs[di],box);
+  }
+  if(fshow){
+    var fh=el("div","ssec","files");fh.setAttribute("role","presentation");box.appendChild(fh);
+    for(var fi=0;fi<fshow;fi++)sdropRow("file",files[fi],box);
+  }
+  var foot=el("div","sfoot");foot.setAttribute("role","presentation");
+  if(total>SDROP.rows.length)foot.appendChild(el("span","scount","showing "+SDROP.rows.length+" of "+total));
+  else foot.appendChild(el("span","scount",total+" result"+(total===1?"":"s")));
+  foot.appendChild(el("span","shint","↑↓ select · ↵ run · tab complete · esc close"));
+  box.appendChild(foot);
+  box.hidden=false;box.scrollTop=0;
+  var q=$("q");
+  if(q)q.setAttribute("aria-expanded","true");
+  if(SDROP.nodes.length)sdropSelect(0);
+  else if(q)q.removeAttribute("aria-activedescendant");
+}
 function sdropSync(){
   if(!SDROP)return;
   if(!sdropAllowed()){sdropClose();return;}
-  var q=$("q"),raw=String(q.value||"").trim(),v=raw.toLowerCase();
+  var q=$("q"),raw=String(q.value||"");
+  if(WCMD){sdropCommandBuild(raw);return;}
+  var v=raw.trim().toLowerCase();
   if(!v||v!==state.filters.q){sdropClose();return;}
   sdropBuild();
 }
@@ -163,6 +269,8 @@ function sdropActivate(i){
   var row=SDROP.rows[i];
   if(!row)return;
   var q=$("q");
+  if(row.kind==="cmd"){sdropCmdActivate(row.cmd);return;}
+  if(WCMD)endWebCmd(true);
   if(row.kind==="dir"){var d=row.dir;sdropClose();enterDir(d.id);}
   else{var x=row.file;sdropClose();openLb(x.k,q);}
 }
@@ -195,9 +303,9 @@ document.addEventListener("input",function(e){
   }
   var raw=t.value;
   if(webCmdAllowed()&&webCmdEligible(raw)){
-    sdropClose();
     if(!WCMD)beginWebCmd();
     clearTimeout(qT);
+    sdropSync();                                  /* 命令前缀建议*/
     return;
   }
   if(WCMD){endWebCmd(false);sdropClose();}
@@ -471,7 +579,16 @@ $("q").addEventListener("focus",function(){
 $("q").addEventListener("blur",function(){
   if(CONFIRM)return;                         /* 确认模式收起输入不结束命令态*/
   if(CMD)endCmd();                          /* 离开输入即放弃未提交的命令*/
-  if(WCMD&&!WCMD.busy)endWebCmd(true);      /* 离开命令输入恢复原搜索*/
+  if(WCMD&&!WCMD.busy){                     /* 离开命令输入恢复原搜索*/
+    if(SDROP.open){                         /* 点下拉行会先 blur；延后一拍让 click 取消*/
+      if(SDROP.blurT)clearTimeout(SDROP.blurT);
+      SDROP.blurT=setTimeout(function(){
+        SDROP.blurT=null;
+        if(WCMD&&!WCMD.busy)endWebCmd(true);
+        sdropClose();
+      },0);
+    }else endWebCmd(true);
+  }
 });
 $("sidebar").addEventListener("click",function(e){
   if(PV_VIEW&&!_pvKeepOnListChange())return;
@@ -684,10 +801,11 @@ document.addEventListener("click",function(e){
   var t=e.target;
   var srow=t&&t.closest?t.closest("[data-sdrop]"):null;
   if(srow){
+    if(SDROP.blurT){clearTimeout(SDROP.blurT);SDROP.blurT=null;}
     sdropActivate(parseInt(srow.getAttribute("data-sdrop"),10));
     return;
   }
-  if(SDROP.open&&!(t&&t.id==="q")&&!(t&&t.closest&&t.closest("#sdrop")))sdropClose();
+  if(SDROP.open&&!(t&&t.id==="q"))sdropClose();
   if(ACCT_OPEN&&(!t||!t.closest||!t.closest("#acctBtn,#acctMenu")))acctClose(false);
   /* 命令栏确认与顶栏菜单两步都走这一条委托（不新增事件绑定）*/
   if(t&&t.id==="confirmOk"){confirmAccept(true);return;}
@@ -840,13 +958,18 @@ document.addEventListener("keydown",function(e){
     if(sc&&!sc.hidden&&!sc.disabled)createShare();
     return;
   }
-  /* 搜索下拉键盘操作；仅当输入框聚焦时导航，Esc 可随时关闭下拉。*/
-  if(SDROP.open&&!CMD&&!WCMD){
+  /* 搜索/命令下拉键盘操作；仅当输入框聚焦时导航，Esc 可随时关闭下拉。*/
+  if(SDROP.open&&!CMD){
     if(e.key==="Escape"){e.preventDefault();sdropClose();return;}
     if(e.target&&e.target.id==="q"){
       if(e.key==="ArrowDown"){e.preventDefault();sdropMove(1);return;}
       if(e.key==="ArrowUp"){e.preventDefault();sdropMove(-1);return;}
-      if(e.key==="Tab"){sdropClose();return;}
+      if(e.key==="Tab"){
+        var srowT=SDROP.rows[SDROP.idx];
+        if(srowT&&srowT.kind==="cmd"){e.preventDefault();sdropCmdFill(srowT.cmd);}
+        else sdropClose();
+        return;
+      }
       if(e.key==="Enter"){
         if(SDROP.nodes.length){e.preventDefault();sdropActivate(SDROP.idx);}
         return;

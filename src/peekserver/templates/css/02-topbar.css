@@ -115,6 +115,11 @@
 .sdrop .srow .ticon, .sdrop .srow .ficon{
   display:inline-flex; align-items:center; justify-content:center; flex:none;
 }
+.sdrop .srow .scmd{
+  display:inline-flex; align-items:center; justify-content:center; flex:none;
+  min-width:var(--space-3); color:var(--color-accent); font-family:var(--font-mono);
+}
+.sdrop .srow.scmdrow .sname{ font-family:var(--font-mono); }
 .sdrop .srow .sname{
   min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   flex:0 1 auto;

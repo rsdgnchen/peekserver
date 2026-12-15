@@ -4,7 +4,7 @@
 从 peek fork 而来，保留其终端风格与零第三方运行时依赖，把“临时只读预览”改成“常驻的可写文件服务”；
 0.69.4 起界面改为方形平铺三栏（树 | 列表 | 预览）。
 
-> 状态：内测期，版本 **0.80.0**；全量 **522 个用例**。
+> 状态：内测期，版本 **0.81.0**；全量 **524 个用例**。
 > 定位是单管理员私人文件服务：不做多用户/开放注册/WebDAV/PDF 内嵌预览，
 > 也不扩成 Filebrowser/网盘替代品。
 
@@ -98,7 +98,8 @@ peekserver serve ~/inbox --upload     # 指定目录的收发箱（默认同名 
 - **app 插件**：static 插件由主站托管 `/apps/<id>/<launch-token>/`，不启动插件进程/端口；
   iframe sandbox + storage bridge，插件数据落自己的 `data/storage.sqlite3`；大附件自动
   分片续传，首次打开可一次性导入 v1 浏览器旧数据。
-- **命令与主题**：顶栏命令行可执行 `peekserver set/unset/accent`；Paper（浅）/
+- **命令与主题**：顶栏命令行可执行 `peekserver set/unset/accent`；输入 `peekserver `
+  前缀时显示命令下拉（前缀补全、Tab 补全、`set`/`unset` 填模板）；Paper（浅）/
   Tokyo Night（深）两套底色 + 五套强调色，登录/分享/hosting/插件一起跟随。
 
 ### 界面
@@ -644,5 +645,5 @@ SQLite 新增列按需增量补齐（`ALTER TABLE`），不需要手工迁移；
 
 ## 状态
 
-内测期 **0.80.0**；全量 **522 个用例**。
+内测期 **0.81.0**；全量 **524 个用例**。
 API/CLI 与安全模型仍可能调整，尚未承诺稳定。
