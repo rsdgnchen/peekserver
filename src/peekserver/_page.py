@@ -136,6 +136,8 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
+  /* 等宽字体行盒内字形视觉中心偏低，顶栏整行文字共用的一次性补偿*/
+  --topbar-text-shift: -1.5px;
 
   /* ---------- component sizes / layout  ----------*/
   --control-xs: 18px;
@@ -1867,6 +1869,11 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 .tb .acct-item.danger{ color:var(--color-danger); }
 .tb .logo{ width:16px; height:16px; display:block; flex:none; fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
+/* 主壳顶栏整行文字一起做视觉居中（品牌文字/chevron/作用域/TTL）；图标与行高不动。*/
+.tb .brand b,
+.tb .brand .caret,
+.tb .path,
+.tb .ttl{ position:relative; top:var(--topbar-text-shift); }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/
 .pv-pane .dirty-bar{
@@ -2127,7 +2134,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
           <button type="button" class="x" id="utilClose" aria-label="close" title="close">×</button>
         </div>
 <!-- 分享创建 = auth 壳终端弹层；同窗切换创建/结果态-->
-<div class="modal" id="shareOv">
+<div class="modal" id="shareOv" role="dialog" aria-modal="true" aria-label="创建链接">
   <div class="mbox sharemb">
     <header class="smtb">
       
@@ -2161,7 +2168,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   </div>
 </div>
 <!-- hosting 发布弹层；复用分享创建弹层的终端样式-->
-<div class="modal" id="hostingOv">
+<div class="modal" id="hostingOv" role="dialog" aria-modal="true" aria-label="发布为公开链接">
   <div class="mbox sharemb">
     <header class="smtb">
       
@@ -2184,7 +2191,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
     </footer>
   </div>
 </div>
-<div class="modal" id="shareHistoryOv">
+<div class="modal" id="shareHistoryOv" role="dialog" aria-modal="true" aria-label="链接历史">
   <div class="mbox sharemb">
     <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="shareHistoryTitle">history</span><button type="button" class="mx" data-close="shareHistoryOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="smbody"><div class="smlist" id="shareHistoryList"></div></div>
@@ -2215,7 +2222,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 
 <!-- 上传同名冲突——默认 rename；overwrite 会把旧文件移到回收站。
      唯一保留的确认类弹层——四选一 + 应用到全部是选择而不是 yes/no。-->
-<div class="modal" id="conflictOv">
+<div class="modal" id="conflictOv" role="dialog" aria-modal="true" aria-label="同名文件已存在">
   <div class="mbox">
     <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>同名文件已存在<button type="button" class="mx" data-close="conflictOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="mbd"><b id="conflictName"></b> 已存在。</div>
@@ -3989,6 +3996,10 @@ document.addEventListener("paste",function(e){
        !EDITED_VIEW&&!HOSTING_VIEW&&!PLUGIN_VIEW))return;
   var t=e.target;
   if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;
+  /* 弹层/详情抽屉/确认态/命令栏/灯箱（含编辑态）中不拦截系统粘贴，避免误落盘
+     pasted-*.md；的输入框放行与文件/图片优先语义不变。*/
+  if(CONFIRM||ACCT_CONFIRM||ACCT_OPEN||WCMD||CMD||PV_VIEW||LBED.on||
+     document.querySelector(".modal.open")||document.querySelector(".xsheet.open"))return;
   var files=_clipboardFiles(e.clipboardData);
   if(!files.length){
     var text=(e.clipboardData&&e.clipboardData.getData)?
@@ -5661,6 +5672,15 @@ function closeModal(id){var el=$(id);if(!el.classList.contains("open"))return;el
   /* 详情抽屉与筛选 sheet / 清单抽屉共用一层 scrim——只在没有别的浮层时才收起它*/
   if(id==="xsheet"&&!$("sidebar").classList.contains("sheet"))
     $("scrim").classList.remove("show");}
+/* 工具 pane 弹层同一时刻只应打开一个，按 DOM 顺序取最后一个打开的 .modal；
+   conflictOv 在 Esc 分支里按既有优先级单独处理。*/
+function _topOpenModal(){
+  var ms=document.querySelectorAll(".modal.open");
+  for(var i=ms.length-1;i>=0;i--){
+    if(ms[i].id&&ms[i].id!=="conflictOv")return ms[i].id;
+  }
+  return "";
+}
 
 /* 手机详情抽屉（D2）：点列表行的**空白区**滑出——类型/大小/修改时间 + 路径 + 操作。
    只在 ≤760px 生效（桌面该浮层 display:none，且这里也按同断点守卫）。
@@ -6339,7 +6359,11 @@ document.addEventListener("keydown",function(e){
     if(CMD&&CMD.fromPreview){e.preventDefault();endCmd();return;}  /* 只取消命令*/
     endCmd();
     if($("conflictOv").classList.contains("open")){_cancelConflict();return;}
-    closeModal("xsheet");
+    if($("xsheet").classList.contains("open")){closeModal("xsheet");return;}
+    /* 浮层（.modal.open / .xsheet.open）按最上层只关一层；conflict、xsheet 已按
+       既有优先级先处理，工具 pane 弹层（link/hosting/history）之后才继续退灯箱。*/
+    var ov=_topOpenModal();
+    if(ov){closeModal(ov);return;}
     lbEsc();return;
   }
   if(WCMD&&e.target&&e.target.id==="q"){
@@ -8477,6 +8501,8 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
+  /* 等宽字体行盒内字形视觉中心偏低，顶栏整行文字共用的一次性补偿*/
+  --topbar-text-shift: -1.5px;
 
   /* ---------- component sizes / layout  ----------*/
   --control-xs: 18px;
@@ -9231,6 +9257,8 @@ _TOOL_CSS = r"""/* ============================================================
   --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
+  /* 等宽字体行盒内字形视觉中心偏低，顶栏整行文字共用的一次性补偿*/
+  --topbar-text-shift: -1.5px;
 
   /* ---------- component sizes / layout  ----------*/
   --control-xs: 18px;

@@ -46,7 +46,7 @@ try:
         _SHARE_RECV_NAME_RETRY,
         _share_recv_name,
     )
-    from .template import _INDEX_TEMPLATE, _SINGLE_MEDIA_BODY, _SINGLE_OVERLAY, _TOOL_CSS
+    from .template import _INDEX_TEMPLATE, _SINGLE_MEDIA_BODY, _SINGLE_OVERLAY, _TOOL_CSS, _render_placeholders
     from .trash import _trash_count
     from .upload import (
         _SERVE_UPLOAD_MAX_FILES,
@@ -2087,55 +2087,56 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         nonce = _csp_nonce()
         accent = (_accent_current(st.get("data_dir") or "")
                   if st.get("service") else _ACCENT_DEFAULT)
-        body = (_INDEX_TEMPLATE
-                .replace("__ACCENT__", accent)
-                .replace("__SCOPE_TITLE__", _html_escape(display_name))
-                .replace("__SCOPE_ROOTS__", _html_escape(roots_label))
-                .replace("__PAGE_TITLE__", _html_escape(page_title))
-                .replace("__TTL__", ttl_text)
-                .replace("__TTL_LEFT__", str(ttl_left))
-                .replace("__TOKEN__", st["token"])  #：标记提交 fetch 用（与 URL 路径同 token）
-                .replace("__CSRF__", st.get("csrf") or "")
-                .replace("__USERNAME__", _html_escape(st.get("username") or ""))
-                .replace("__BASE__", url_base)
-                .replace("__SERVICE__", service_flag)
-                .replace("__USB_VIEW__", "1" if st.get("usb") else "0")
-                .replace("__ADMIN_URL__", _json_for_script(st.get("usb_admin_url") or ""))
-                .replace("__UPLOAD__", "1" if (not st.get("service") and st.get("upload")) else "0")
-                .replace("__WATCH_SIG__", (_serve_watch_sig(st)
-                          if (not st.get("service") and st.get("upload")) else ""))
-                .replace("__EPOCH__", str(st.get("epoch") or ""))
-                .replace("__REV__", (str(int(st.get("index_rev") or 0))
-                                     if st.get("service") else "null"))
-                .replace("__SHOW_HIDDEN__", "1" if st.get("show_hidden") else "0")
-                .replace("__ROOT_NAMES__", root_names_json)
-                .replace("__ROOT_IDS__", root_ids_json)
-                .replace("__ROOT_READONLY__", _json_for_script(
-                    st.get("root_read_only") or {}))
-                .replace("__RECV_VIEW__", "0")
-                .replace("__RECV_CAP__", "0")
-                .replace("__RECV_BYTES__", "0")
-                .replace("__RECV_FILES__", "0")
-                .replace("__TRASH_COUNT__", str(trash_count))
-                .replace("__SHARE_COUNT__", str(share_count))
-                .replace("__HOSTING_COUNT__", str(hosting_count))
-                .replace("__HOSTING_CAP__", str(hosting_cap))
-                .replace("__PLUGINS__", plugins_json)
-                .replace("__SHARE_VIEW__", "0")
-                .replace("__HOST_VIEW__", "0")
-                .replace("__SHARE_ALLOW_EDIT__", "0")
-                .replace("__EDITED_COUNT__", str(edited_count))
-                .replace("__SHARE_EDIT_BYTES__", "0")
-                .replace("__SHARE_EDIT_CAP__", str(_SHARE_HISTORY_MAX_BYTES))
-                .replace("__SHARE_STATUS__", "read-only")
-                .replace("__SHARE_TTL__", "0")
-                .replace("__TRASH_RETENTION__", str(trash_retention))
-                .replace("__TRASH_RETENTION_SRC__", trash_retention_src)
-                .replace("__NOSCRIPT__", "\n".join(ns))
-                .replace("__ROOTS__", roots_json)
-                .replace("__DIRS__", dirs_json)
-                .replace("__FILES__", index_json)
-                .replace("__CSP_NONCE__", nonce))
+        body = _render_placeholders(_INDEX_TEMPLATE, {
+            "__ACCENT__": accent,
+            "__SCOPE_TITLE__": _html_escape(display_name),
+            "__SCOPE_ROOTS__": _html_escape(roots_label),
+            "__PAGE_TITLE__": _html_escape(page_title),
+            "__TTL__": ttl_text,
+            "__TTL_LEFT__": str(ttl_left),
+            "__TOKEN__": st["token"],  #：标记提交 fetch 用（与 URL 路径同 token）
+            "__CSRF__": st.get("csrf") or "",
+            "__USERNAME__": _html_escape(st.get("username") or ""),
+            "__BASE__": url_base,
+            "__SERVICE__": service_flag,
+            "__USB_VIEW__": "1" if st.get("usb") else "0",
+            "__ADMIN_URL__": _json_for_script(st.get("usb_admin_url") or ""),
+            "__UPLOAD__": "1" if (not st.get("service") and st.get("upload")) else "0",
+            "__WATCH_SIG__": (_serve_watch_sig(st)
+                              if (not st.get("service") and st.get("upload")) else ""),
+            "__EPOCH__": str(st.get("epoch") or ""),
+            "__REV__": (str(int(st.get("index_rev") or 0))
+                        if st.get("service") else "null"),
+            "__SHOW_HIDDEN__": "1" if st.get("show_hidden") else "0",
+            "__ROOT_NAMES__": root_names_json,
+            "__ROOT_IDS__": root_ids_json,
+            "__ROOT_READONLY__": _json_for_script(
+                st.get("root_read_only") or {}),
+            "__RECV_VIEW__": "0",
+            "__RECV_CAP__": "0",
+            "__RECV_BYTES__": "0",
+            "__RECV_FILES__": "0",
+            "__TRASH_COUNT__": str(trash_count),
+            "__SHARE_COUNT__": str(share_count),
+            "__HOSTING_COUNT__": str(hosting_count),
+            "__HOSTING_CAP__": str(hosting_cap),
+            "__PLUGINS__": plugins_json,
+            "__SHARE_VIEW__": "0",
+            "__HOST_VIEW__": "0",
+            "__SHARE_ALLOW_EDIT__": "0",
+            "__EDITED_COUNT__": str(edited_count),
+            "__SHARE_EDIT_BYTES__": "0",
+            "__SHARE_EDIT_CAP__": str(_SHARE_HISTORY_MAX_BYTES),
+            "__SHARE_STATUS__": "read-only",
+            "__SHARE_TTL__": "0",
+            "__TRASH_RETENTION__": str(trash_retention),
+            "__TRASH_RETENTION_SRC__": trash_retention_src,
+            "__NOSCRIPT__": "\n".join(ns),
+            "__ROOTS__": roots_json,
+            "__DIRS__": dirs_json,
+            "__FILES__": index_json,
+            "__CSP_NONCE__": nonce,
+        })
         self._send_bytes(body.encode("utf-8"), "text/html; charset=utf-8",
                          extra={"Cache-Control": "no-store",
                                 "Content-Security-Policy": _page_csp(nonce),
@@ -2176,11 +2177,12 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         ttl_text = "不自动关闭" if ttl_left < 0 else _fmt_ttl_left(ttl_left)
         # `__PEEK_SINGLE_BODY__` 是媒体页（_serve_media_page）的注入口，单页没有
         # 正文可填，必须替换成空串——否则裸占位符会当文本节点渲染进用户文档（真机可见）。
-        overlay = (_SINGLE_OVERLAY
-                   .replace("__PEEK_SINGLE_BODY__", "")
-                   .replace("__TTL_LEFT__", str(ttl_left))
-                   .replace("__TTL__", ttl_text)
-                   .replace("__TOKEN__", st["token"]))
+        overlay = _render_placeholders(_SINGLE_OVERLAY, {
+            "__PEEK_SINGLE_BODY__": "",
+            "__TTL_LEFT__": str(ttl_left),
+            "__TTL__": ttl_text,
+            "__TOKEN__": st["token"],
+        })
         if ext == ".svg":
             # 前导 XML 声明/DOCTYPE 在内联位置是多余的（HTML 会当 bogus comment），剥掉；
             # 只动前导，`<svg` 起始之后的原标记逐字保留。`html,body{margin:0}` 抵消
@@ -2218,21 +2220,23 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         # `video` 加 playsinline：移动端不强制全屏接管
         attrs = ' controls preload="metadata" playsinline' if tag == "video" else \
                 ' controls preload="metadata"'
-        body = (_SINGLE_MEDIA_BODY
-                .replace("__PEEK_MEDIA_TAG__",
-                         '<%s id="peekMedia" src="%s"%s></%s>' % (tag, src, attrs, tag))
-                .replace("__PEEK_MEDIA_NAME__", _html_escape(name))
-                .replace("__PEEK_MEDIA_DL__", _html_escape(_quote(
-                    "/" + st["token"] + "/dl/" + self._key_of(st, abspath), safe="/-._~")))
-                .replace("__PEEK_MEDIA_SRC__", _html_escape(src)))
+        body = _render_placeholders(_SINGLE_MEDIA_BODY, {
+            "__PEEK_MEDIA_TAG__":
+                '<%s id="peekMedia" src="%s"%s></%s>' % (tag, src, attrs, tag),
+            "__PEEK_MEDIA_NAME__": _html_escape(name),
+            "__PEEK_MEDIA_DL__": _html_escape(_quote(
+                "/" + st["token"] + "/dl/" + self._key_of(st, abspath), safe="/-._~")),
+            "__PEEK_MEDIA_SRC__": _html_escape(src),
+        })
         expires = st.get("expires")
         ttl_left = max(0, int(float(expires) - time.time())) if expires else -1
         ttl_text = "不自动关闭" if ttl_left < 0 else _fmt_ttl_left(ttl_left)
-        page = (_SINGLE_OVERLAY
-                .replace("__PEEK_SINGLE_BODY__", body)
-                .replace("__TTL_LEFT__", str(ttl_left))
-                .replace("__TTL__", ttl_text)
-                .replace("__TOKEN__", st["token"]))
+        page = _render_placeholders(_SINGLE_OVERLAY, {
+            "__PEEK_SINGLE_BODY__": body,
+            "__TTL_LEFT__": str(ttl_left),
+            "__TTL__": ttl_text,
+            "__TOKEN__": st["token"],
+        })
         self._send_bytes(page.encode("utf-8"), "text/html; charset=utf-8")
 
     @staticmethod

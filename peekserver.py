@@ -43,7 +43,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.78.0"
+_PEEK_VERSION = "0.79.1"
 
 
 def _pid_alive(pid):
@@ -319,6 +319,8 @@ _INDEX_TEMPLATE = r"""<!doctype html>
   --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
+  /* 等宽字体行盒内字形视觉中心偏低，顶栏整行文字共用的一次性补偿*/
+  --topbar-text-shift: -1.5px;
 
   /* ---------- component sizes / layout  ----------*/
   --control-xs: 18px;
@@ -2050,6 +2052,11 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 .tb .acct-item.danger{ color:var(--color-danger); }
 .tb .logo{ width:16px; height:16px; display:block; flex:none; fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
+/* 主壳顶栏整行文字一起做视觉居中（品牌文字/chevron/作用域/TTL）；图标与行高不动。*/
+.tb .brand b,
+.tb .brand .caret,
+.tb .path,
+.tb .ttl{ position:relative; top:var(--topbar-text-shift); }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/
 .pv-pane .dirty-bar{
@@ -2310,7 +2317,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
           <button type="button" class="x" id="utilClose" aria-label="close" title="close">×</button>
         </div>
 <!-- 分享创建 = auth 壳终端弹层；同窗切换创建/结果态-->
-<div class="modal" id="shareOv">
+<div class="modal" id="shareOv" role="dialog" aria-modal="true" aria-label="创建链接">
   <div class="mbox sharemb">
     <header class="smtb">
       
@@ -2344,7 +2351,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
   </div>
 </div>
 <!-- hosting 发布弹层；复用分享创建弹层的终端样式-->
-<div class="modal" id="hostingOv">
+<div class="modal" id="hostingOv" role="dialog" aria-modal="true" aria-label="发布为公开链接">
   <div class="mbox sharemb">
     <header class="smtb">
       
@@ -2367,7 +2374,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
     </footer>
   </div>
 </div>
-<div class="modal" id="shareHistoryOv">
+<div class="modal" id="shareHistoryOv" role="dialog" aria-modal="true" aria-label="链接历史">
   <div class="mbox sharemb">
     <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span><span id="shareHistoryTitle">history</span><button type="button" class="mx" data-close="shareHistoryOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="smbody"><div class="smlist" id="shareHistoryList"></div></div>
@@ -2398,7 +2405,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 
 <!-- 上传同名冲突——默认 rename；overwrite 会把旧文件移到回收站。
      唯一保留的确认类弹层——四选一 + 应用到全部是选择而不是 yes/no。-->
-<div class="modal" id="conflictOv">
+<div class="modal" id="conflictOv" role="dialog" aria-modal="true" aria-label="同名文件已存在">
   <div class="mbox">
     <div class="mhd"><span class="mhd-mark" aria-hidden="true"></span>同名文件已存在<button type="button" class="mx" data-close="conflictOv" aria-label="关闭" title="关闭">×</button></div>
     <div class="mbd"><b id="conflictName"></b> 已存在。</div>
@@ -4172,6 +4179,10 @@ document.addEventListener("paste",function(e){
        !EDITED_VIEW&&!HOSTING_VIEW&&!PLUGIN_VIEW))return;
   var t=e.target;
   if(t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable))return;
+  /* 弹层/详情抽屉/确认态/命令栏/灯箱（含编辑态）中不拦截系统粘贴，避免误落盘
+     pasted-*.md；的输入框放行与文件/图片优先语义不变。*/
+  if(CONFIRM||ACCT_CONFIRM||ACCT_OPEN||WCMD||CMD||PV_VIEW||LBED.on||
+     document.querySelector(".modal.open")||document.querySelector(".xsheet.open"))return;
   var files=_clipboardFiles(e.clipboardData);
   if(!files.length){
     var text=(e.clipboardData&&e.clipboardData.getData)?
@@ -5844,6 +5855,15 @@ function closeModal(id){var el=$(id);if(!el.classList.contains("open"))return;el
   /* 详情抽屉与筛选 sheet / 清单抽屉共用一层 scrim——只在没有别的浮层时才收起它*/
   if(id==="xsheet"&&!$("sidebar").classList.contains("sheet"))
     $("scrim").classList.remove("show");}
+/* 工具 pane 弹层同一时刻只应打开一个，按 DOM 顺序取最后一个打开的 .modal；
+   conflictOv 在 Esc 分支里按既有优先级单独处理。*/
+function _topOpenModal(){
+  var ms=document.querySelectorAll(".modal.open");
+  for(var i=ms.length-1;i>=0;i--){
+    if(ms[i].id&&ms[i].id!=="conflictOv")return ms[i].id;
+  }
+  return "";
+}
 
 /* 手机详情抽屉（D2）：点列表行的**空白区**滑出——类型/大小/修改时间 + 路径 + 操作。
    只在 ≤760px 生效（桌面该浮层 display:none，且这里也按同断点守卫）。
@@ -6522,7 +6542,11 @@ document.addEventListener("keydown",function(e){
     if(CMD&&CMD.fromPreview){e.preventDefault();endCmd();return;}  /* 只取消命令*/
     endCmd();
     if($("conflictOv").classList.contains("open")){_cancelConflict();return;}
-    closeModal("xsheet");
+    if($("xsheet").classList.contains("open")){closeModal("xsheet");return;}
+    /* 浮层（.modal.open / .xsheet.open）按最上层只关一层；conflict、xsheet 已按
+       既有优先级先处理，工具 pane 弹层（link/hosting/history）之后才继续退灯箱。*/
+    var ov=_topOpenModal();
+    if(ov){closeModal(ov);return;}
     lbEsc();return;
   }
   if(WCMD&&e.target&&e.target.id==="q"){
@@ -8660,6 +8684,8 @@ _LOGIN_TEMPLATE = r"""<!doctype html>
   --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
+  /* 等宽字体行盒内字形视觉中心偏低，顶栏整行文字共用的一次性补偿*/
+  --topbar-text-shift: -1.5px;
 
   /* ---------- component sizes / layout  ----------*/
   --control-xs: 18px;
@@ -9414,6 +9440,8 @@ _TOOL_CSS = r"""/* ============================================================
   --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
+  /* 等宽字体行盒内字形视觉中心偏低，顶栏整行文字共用的一次性补偿*/
+  --topbar-text-shift: -1.5px;
 
   /* ---------- component sizes / layout  ----------*/
   --control-xs: 18px;
@@ -9675,9 +9703,12 @@ _SHARE_UNLOCK_TEMPLATE = _LOGIN_TEMPLATE
 # 模板内长行**有意为之**（HTML/CSS/JS 单行压缩内联，防外部依赖），故 pyproject 对本文件
 # 豁免 E501；改模板后务必跑真机路由测试与真实浏览器几何回归（规格）。
 
+import re
+
 # ===== 固定模板=====
 # 壳代码写死、调用方不参与结构；零外部依赖（无 CDN / 无字体 / 无外部图片，图标内联）。
-# 占位符用 __XXX__ token（.replace 注入）。规格与验收判据。
+# 占位符用 __XXX__ token。
+# 规格与验收判据。
 #  预览形态（灯箱 iframe 内的用户文档 / 单文件页）的**根滚动条**样式：与 同款
 # （细圆角 + 悬停显形 + 触屏常显），但颜色必须**写死成中性灰**——那份文档里没有我们的
 # 主题变量 `--muted`。**它会作为 JS 字符串字面量的值插入模板，故不得含引号或换行。**
@@ -9748,11 +9779,28 @@ try:
 except ImportError:
     pass  # 合并模式：_page.py 先拼接，名字已在全局空间
 
+#  / 模板占位符统一单次扫描替换（替代链式 .replace）。
+# 只识别 `__[A-Z0-9_]+__`；mapping 缺失的 token 原样保留；值统一 str() 写入，
+# 且插入值不再参与后续替换——避免用户/目录名里的 `__FILES__` 等被二次展开。
+_PLACEHOLDER_RE = re.compile(r"__[A-Z0-9_]+__")
+
+
+def _render_placeholders(template, mapping):
+    """按 `__[A-Z0-9_]+__` 单次扫描模板并查表替换。"""
+
+    def _sub(match):
+        token = match.group(0)
+        if token in mapping:
+            return str(mapping[token])
+        return token
+    return _PLACEHOLDER_RE.sub(_sub, template)
+
+
 # 预览形态（灯箱 iframe / 单文件页）的滚动条/白底注入代码由这两份共享，
 # 模板里的 __SB_CSS__/__SB_JS__ 在这里替换掉（生成物 _page.py 只含占位符）。
-_INDEX_TEMPLATE = (_INDEX_TEMPLATE
-                   .replace("__SB_CSS__", _SB_INJECT_CSS)
-                   .replace("__SB_JS__", _SB_INJECT_JS))
+_INDEX_TEMPLATE = _render_placeholders(
+    _INDEX_TEMPLATE,
+    {"__SB_CSS__": _SB_INJECT_CSS, "__SB_JS__": _SB_INJECT_JS})
 
 #：单文件媒体（视频/音频）的**裸播放页**内容。与 HTML 的"裸 serve"同机理
 # ——单个媒体的 URL 本身就是播放器，不必先进画廊再点灯箱。
@@ -9797,8 +9845,8 @@ html,body{scrollbar-width:thin;scrollbar-color:#2a342a transparent;}
 # 终端敲 peekserver close。这里在不改变原文件渲染方式的前提下，只注入一条 fixed 胶囊：
 # 倒计时 + 点击关闭（确认后 POST /<token>/close，与模板页同一条路由）。
 # 刻意**不塞**列表/提交/主题等工具条按钮：单文件模式没有多选语义，塞进来只是噪音。
-# 占位符风格沿用模板（__XXX__ + .replace），HTML 插在 `</body>` 之后 / SVG 追加末尾。
-_SINGLE_OVERLAY = """<style>
+# 占位符风格沿用模板（__XXX__ + _render_placeholders），HTML 插在 `</body>` 之后 / SVG 追加末尾。
+_SINGLE_OVERLAY = _render_placeholders("""<style>
 #peekBar{position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;align-items:center;gap:8px;font-family:"SF Mono",Menlo,Consolas,"Cascadia Code","Courier New",monospace;font-size:11px;}
 #peekBar .pk{display:inline-flex;align-items:center;background:rgba(15,18,15,.94);color:#c6d2c6;border:1px solid #2a342a;border-radius:2px;padding:4px 9px;box-shadow:0 10px 26px -12px rgba(0,0,0,.7);backdrop-filter:blur(6px);font-variant-numeric:tabular-nums;white-space:nowrap;}
 #peekBar #peekTtl{cursor:pointer;}
@@ -9865,7 +9913,7 @@ __SB_JS__
   },1000);
 })();
 </script>
-""".replace("__SB_CSS__", _SB_INJECT_CSS).replace("__SB_JS__", _SB_INJECT_JS)
+""", {"__SB_CSS__": _SB_INJECT_CSS, "__SB_JS__": _SB_INJECT_JS})
 
 # === peekserver module: core.py ===
 # core.py — 跨域共享的低层助手
@@ -16621,7 +16669,7 @@ try:
         _PEEK_VERSION,
     )
     from .settings import _ACCENT_DEFAULT
-    from .template import _LOGIN_TEMPLATE
+    from .template import _LOGIN_TEMPLATE, _render_placeholders
 except ImportError:
     pass  # 合并模式：auth/settings 先拼接，名字已在全局空间
 
@@ -17318,24 +17366,25 @@ def _plugin_path_verify(secret, plugin_id, token):
 def _plugin_401_page(accent=None):
     """401 复用登录终端壳（static），返回 (body, nonce)。"""
     nonce = _csp_nonce()
-    page = (_LOGIN_TEMPLATE
-            .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
-            .replace("__MODE__", "login")
-            .replace("__FORM_ACTION__", "#")
-            .replace("__FORM_CLASS__", " static")
-            .replace("__VERSION__", _PEEK_VERSION)
-            .replace("__CSRF__", "")
-            .replace("__NEXT__", "")
-            .replace("__FIELD__", "login")
-            .replace("__INPUT_NAME__", "code")
-            .replace("__INPUT_ATTRS__", 'type="text" disabled')
-            .replace("__SUBMIT__", "login")
-            .replace("__ENDED__", "401")
-            .replace("__FOOTER__", "login required")
-            .replace("__HINT__", "请登录后使用")
-            .replace("__WAIT__", "0")
-            .replace("__HINT_CLASS__", " error")
-            .replace("__CSP_NONCE__", nonce))
+    page = _render_placeholders(_LOGIN_TEMPLATE, {
+        "__ACCENT__": accent or _ACCENT_DEFAULT,
+        "__MODE__": "login",
+        "__FORM_ACTION__": "#",
+        "__FORM_CLASS__": " static",
+        "__VERSION__": _PEEK_VERSION,
+        "__CSRF__": "",
+        "__NEXT__": "",
+        "__FIELD__": "login",
+        "__INPUT_NAME__": "code",
+        "__INPUT_ATTRS__": 'type="text" disabled',
+        "__SUBMIT__": "login",
+        "__ENDED__": "401",
+        "__FOOTER__": "login required",
+        "__HINT__": "请登录后使用",
+        "__WAIT__": "0",
+        "__HINT_CLASS__": " error",
+        "__CSP_NONCE__": nonce,
+    })
     return page.encode("utf-8"), nonce
 
 
@@ -17416,7 +17465,7 @@ try:
         _SHARE_RECV_NAME_RETRY,
         _share_recv_name,
     )
-    from .template import _INDEX_TEMPLATE, _SINGLE_MEDIA_BODY, _SINGLE_OVERLAY, _TOOL_CSS
+    from .template import _INDEX_TEMPLATE, _SINGLE_MEDIA_BODY, _SINGLE_OVERLAY, _TOOL_CSS, _render_placeholders
     from .trash import _trash_count
     from .upload import (
         _SERVE_UPLOAD_MAX_FILES,
@@ -19457,55 +19506,56 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         nonce = _csp_nonce()
         accent = (_accent_current(st.get("data_dir") or "")
                   if st.get("service") else _ACCENT_DEFAULT)
-        body = (_INDEX_TEMPLATE
-                .replace("__ACCENT__", accent)
-                .replace("__SCOPE_TITLE__", _html_escape(display_name))
-                .replace("__SCOPE_ROOTS__", _html_escape(roots_label))
-                .replace("__PAGE_TITLE__", _html_escape(page_title))
-                .replace("__TTL__", ttl_text)
-                .replace("__TTL_LEFT__", str(ttl_left))
-                .replace("__TOKEN__", st["token"])  #：标记提交 fetch 用（与 URL 路径同 token）
-                .replace("__CSRF__", st.get("csrf") or "")
-                .replace("__USERNAME__", _html_escape(st.get("username") or ""))
-                .replace("__BASE__", url_base)
-                .replace("__SERVICE__", service_flag)
-                .replace("__USB_VIEW__", "1" if st.get("usb") else "0")
-                .replace("__ADMIN_URL__", _json_for_script(st.get("usb_admin_url") or ""))
-                .replace("__UPLOAD__", "1" if (not st.get("service") and st.get("upload")) else "0")
-                .replace("__WATCH_SIG__", (_serve_watch_sig(st)
-                          if (not st.get("service") and st.get("upload")) else ""))
-                .replace("__EPOCH__", str(st.get("epoch") or ""))
-                .replace("__REV__", (str(int(st.get("index_rev") or 0))
-                                     if st.get("service") else "null"))
-                .replace("__SHOW_HIDDEN__", "1" if st.get("show_hidden") else "0")
-                .replace("__ROOT_NAMES__", root_names_json)
-                .replace("__ROOT_IDS__", root_ids_json)
-                .replace("__ROOT_READONLY__", _json_for_script(
-                    st.get("root_read_only") or {}))
-                .replace("__RECV_VIEW__", "0")
-                .replace("__RECV_CAP__", "0")
-                .replace("__RECV_BYTES__", "0")
-                .replace("__RECV_FILES__", "0")
-                .replace("__TRASH_COUNT__", str(trash_count))
-                .replace("__SHARE_COUNT__", str(share_count))
-                .replace("__HOSTING_COUNT__", str(hosting_count))
-                .replace("__HOSTING_CAP__", str(hosting_cap))
-                .replace("__PLUGINS__", plugins_json)
-                .replace("__SHARE_VIEW__", "0")
-                .replace("__HOST_VIEW__", "0")
-                .replace("__SHARE_ALLOW_EDIT__", "0")
-                .replace("__EDITED_COUNT__", str(edited_count))
-                .replace("__SHARE_EDIT_BYTES__", "0")
-                .replace("__SHARE_EDIT_CAP__", str(_SHARE_HISTORY_MAX_BYTES))
-                .replace("__SHARE_STATUS__", "read-only")
-                .replace("__SHARE_TTL__", "0")
-                .replace("__TRASH_RETENTION__", str(trash_retention))
-                .replace("__TRASH_RETENTION_SRC__", trash_retention_src)
-                .replace("__NOSCRIPT__", "\n".join(ns))
-                .replace("__ROOTS__", roots_json)
-                .replace("__DIRS__", dirs_json)
-                .replace("__FILES__", index_json)
-                .replace("__CSP_NONCE__", nonce))
+        body = _render_placeholders(_INDEX_TEMPLATE, {
+            "__ACCENT__": accent,
+            "__SCOPE_TITLE__": _html_escape(display_name),
+            "__SCOPE_ROOTS__": _html_escape(roots_label),
+            "__PAGE_TITLE__": _html_escape(page_title),
+            "__TTL__": ttl_text,
+            "__TTL_LEFT__": str(ttl_left),
+            "__TOKEN__": st["token"],  #：标记提交 fetch 用（与 URL 路径同 token）
+            "__CSRF__": st.get("csrf") or "",
+            "__USERNAME__": _html_escape(st.get("username") or ""),
+            "__BASE__": url_base,
+            "__SERVICE__": service_flag,
+            "__USB_VIEW__": "1" if st.get("usb") else "0",
+            "__ADMIN_URL__": _json_for_script(st.get("usb_admin_url") or ""),
+            "__UPLOAD__": "1" if (not st.get("service") and st.get("upload")) else "0",
+            "__WATCH_SIG__": (_serve_watch_sig(st)
+                              if (not st.get("service") and st.get("upload")) else ""),
+            "__EPOCH__": str(st.get("epoch") or ""),
+            "__REV__": (str(int(st.get("index_rev") or 0))
+                        if st.get("service") else "null"),
+            "__SHOW_HIDDEN__": "1" if st.get("show_hidden") else "0",
+            "__ROOT_NAMES__": root_names_json,
+            "__ROOT_IDS__": root_ids_json,
+            "__ROOT_READONLY__": _json_for_script(
+                st.get("root_read_only") or {}),
+            "__RECV_VIEW__": "0",
+            "__RECV_CAP__": "0",
+            "__RECV_BYTES__": "0",
+            "__RECV_FILES__": "0",
+            "__TRASH_COUNT__": str(trash_count),
+            "__SHARE_COUNT__": str(share_count),
+            "__HOSTING_COUNT__": str(hosting_count),
+            "__HOSTING_CAP__": str(hosting_cap),
+            "__PLUGINS__": plugins_json,
+            "__SHARE_VIEW__": "0",
+            "__HOST_VIEW__": "0",
+            "__SHARE_ALLOW_EDIT__": "0",
+            "__EDITED_COUNT__": str(edited_count),
+            "__SHARE_EDIT_BYTES__": "0",
+            "__SHARE_EDIT_CAP__": str(_SHARE_HISTORY_MAX_BYTES),
+            "__SHARE_STATUS__": "read-only",
+            "__SHARE_TTL__": "0",
+            "__TRASH_RETENTION__": str(trash_retention),
+            "__TRASH_RETENTION_SRC__": trash_retention_src,
+            "__NOSCRIPT__": "\n".join(ns),
+            "__ROOTS__": roots_json,
+            "__DIRS__": dirs_json,
+            "__FILES__": index_json,
+            "__CSP_NONCE__": nonce,
+        })
         self._send_bytes(body.encode("utf-8"), "text/html; charset=utf-8",
                          extra={"Cache-Control": "no-store",
                                 "Content-Security-Policy": _page_csp(nonce),
@@ -19546,11 +19596,12 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         ttl_text = "不自动关闭" if ttl_left < 0 else _fmt_ttl_left(ttl_left)
         # `__PEEK_SINGLE_BODY__` 是媒体页（_serve_media_page）的注入口，单页没有
         # 正文可填，必须替换成空串——否则裸占位符会当文本节点渲染进用户文档（真机可见）。
-        overlay = (_SINGLE_OVERLAY
-                   .replace("__PEEK_SINGLE_BODY__", "")
-                   .replace("__TTL_LEFT__", str(ttl_left))
-                   .replace("__TTL__", ttl_text)
-                   .replace("__TOKEN__", st["token"]))
+        overlay = _render_placeholders(_SINGLE_OVERLAY, {
+            "__PEEK_SINGLE_BODY__": "",
+            "__TTL_LEFT__": str(ttl_left),
+            "__TTL__": ttl_text,
+            "__TOKEN__": st["token"],
+        })
         if ext == ".svg":
             # 前导 XML 声明/DOCTYPE 在内联位置是多余的（HTML 会当 bogus comment），剥掉；
             # 只动前导，`<svg` 起始之后的原标记逐字保留。`html,body{margin:0}` 抵消
@@ -19588,21 +19639,23 @@ class _PreviewHandler(http.server.BaseHTTPRequestHandler):
         # `video` 加 playsinline：移动端不强制全屏接管
         attrs = ' controls preload="metadata" playsinline' if tag == "video" else \
                 ' controls preload="metadata"'
-        body = (_SINGLE_MEDIA_BODY
-                .replace("__PEEK_MEDIA_TAG__",
-                         '<%s id="peekMedia" src="%s"%s></%s>' % (tag, src, attrs, tag))
-                .replace("__PEEK_MEDIA_NAME__", _html_escape(name))
-                .replace("__PEEK_MEDIA_DL__", _html_escape(_quote(
-                    "/" + st["token"] + "/dl/" + self._key_of(st, abspath), safe="/-._~")))
-                .replace("__PEEK_MEDIA_SRC__", _html_escape(src)))
+        body = _render_placeholders(_SINGLE_MEDIA_BODY, {
+            "__PEEK_MEDIA_TAG__":
+                '<%s id="peekMedia" src="%s"%s></%s>' % (tag, src, attrs, tag),
+            "__PEEK_MEDIA_NAME__": _html_escape(name),
+            "__PEEK_MEDIA_DL__": _html_escape(_quote(
+                "/" + st["token"] + "/dl/" + self._key_of(st, abspath), safe="/-._~")),
+            "__PEEK_MEDIA_SRC__": _html_escape(src),
+        })
         expires = st.get("expires")
         ttl_left = max(0, int(float(expires) - time.time())) if expires else -1
         ttl_text = "不自动关闭" if ttl_left < 0 else _fmt_ttl_left(ttl_left)
-        page = (_SINGLE_OVERLAY
-                .replace("__PEEK_SINGLE_BODY__", body)
-                .replace("__TTL_LEFT__", str(ttl_left))
-                .replace("__TTL__", ttl_text)
-                .replace("__TOKEN__", st["token"]))
+        page = _render_placeholders(_SINGLE_OVERLAY, {
+            "__PEEK_SINGLE_BODY__": body,
+            "__TTL_LEFT__": str(ttl_left),
+            "__TTL__": ttl_text,
+            "__TOKEN__": st["token"],
+        })
         self._send_bytes(page.encode("utf-8"), "text/html; charset=utf-8")
 
     @staticmethod
@@ -21785,6 +21838,7 @@ try:
     from .template import (
         _INDEX_TEMPLATE,
         _SHARE_UNLOCK_TEMPLATE,
+        _render_placeholders,
     )
     from .upload import (
         _ContentLengthReader,
@@ -21828,24 +21882,25 @@ class _ShareRoutes:
         direction = "receive" if mode == "receive" else "send"
         hint_html = _html_escape(hint or "链接已不可用")
         nonce = _csp_nonce()
-        page = (_SHARE_UNLOCK_TEMPLATE
-                .replace("__ACCENT__", _ACCENT_DEFAULT)
-                .replace("__MODE__", "receive" if mode == "receive" else "share")
-                .replace("__FORM_ACTION__", "#")
-                .replace("__FORM_CLASS__", " static")
-                .replace("__VERSION__", _PEEK_VERSION)
-                .replace("__CSRF__", "")
-                .replace("__NEXT__", "")
-                .replace("__FIELD__", direction)
-                .replace("__INPUT_NAME__", "code")
-                .replace("__INPUT_ATTRS__", 'type="text" disabled')
-                .replace("__SUBMIT__", "open")
-                .replace("__ENDED__", _html_escape(state))
-                .replace("__FOOTER__", "upload only" if mode == "receive" else "read-only")
-                .replace("__HINT__", hint_html)
-                .replace("__WAIT__", "0")
-                .replace("__HINT_CLASS__", " error")
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_SHARE_UNLOCK_TEMPLATE, {
+            "__ACCENT__": _ACCENT_DEFAULT,
+            "__MODE__": "receive" if mode == "receive" else "share",
+            "__FORM_ACTION__": "#",
+            "__FORM_CLASS__": " static",
+            "__VERSION__": _PEEK_VERSION,
+            "__CSRF__": "",
+            "__NEXT__": "",
+            "__FIELD__": direction,
+            "__INPUT_NAME__": "code",
+            "__INPUT_ATTRS__": 'type="text" disabled',
+            "__SUBMIT__": "open",
+            "__ENDED__": _html_escape(state),
+            "__FOOTER__": "upload only" if mode == "receive" else "read-only",
+            "__HINT__": hint_html,
+            "__WAIT__": "0",
+            "__HINT_CLASS__": " error",
+            "__CSP_NONCE__": nonce,
+        })
         self._share_send_html(page, status=status, nonce=nonce, login=True)
 
     def _handle_share_manifest(self, base, share):
@@ -21895,54 +21950,55 @@ class _ShareRoutes:
         ns_note = _noscript_note(len(items))
         if ns_note:
             share_ns += "\n" + ns_note
-        page = (_INDEX_TEMPLATE
-                .replace("__ACCENT__", accent)
-                .replace("__SCOPE_TITLE__", _html_escape(scope_name))
-                .replace("__SCOPE_ROOTS__", "")
-                .replace("__PAGE_TITLE__", _html_escape("PeekServer · " + scope_name))
-                .replace("__TTL__", _fmt_ttl_left(ttl_left))
-                .replace("__TTL_LEFT__", str(ttl_left))
-                .replace("__TOKEN__", token)
-                .replace("__CSRF__", "")
-                .replace("__USERNAME__", "share")
-                .replace("__BASE__", "/s/" + token)
-                .replace("__SERVICE__", "0")
-                .replace("__UPLOAD__", "0")
-                .replace("__WATCH_SIG__", "")
-                .replace("__EPOCH__", "")
-                .replace("__REV__", "null")
-                .replace("__SHOW_HIDDEN__", "0")
-                .replace("__ROOT_NAMES__", "{}")
-                .replace("__ROOT_IDS__", "{}")
-                .replace("__ROOT_READONLY__", "{}")
-                .replace("__RECV_VIEW__", "0")
-                .replace("__RECV_CAP__", "0")
-                .replace("__RECV_BYTES__", "0")
-                .replace("__RECV_FILES__", "0")
-                .replace("__TRASH_COUNT__", "0")
-                .replace("__SHARE_COUNT__", "0")
-                .replace("__HOSTING_COUNT__", "0")
-                .replace("__HOSTING_CAP__", "0")
-                .replace("__PLUGINS__", "[]")
-                .replace("__SHARE_VIEW__", "1")
-                .replace("__USB_VIEW__", "0")
-                .replace("__ADMIN_URL__", '""')
-                .replace("__HOST_VIEW__", "0")
-                .replace("__SHARE_ALLOW_EDIT__", "1" if share_editable else "0")
-                .replace("__EDITED_COUNT__", "0")
-                .replace("__SHARE_EDIT_BYTES__", str(_share_history_bytes(
-                    base.get("data_dir") or "", int(share["id"]))))
-                .replace("__SHARE_EDIT_CAP__", str(_SHARE_HISTORY_MAX_BYTES))
-                .replace("__SHARE_STATUS__", "editable" if share_editable else "read-only")
-                .replace("__SHARE_TTL__", str(ttl_left))
-                .replace("__TRASH_RETENTION__", "0")
-                .replace("__TRASH_RETENTION_SRC__", "default")
-                .replace("__NOSCRIPT__", share_ns)
-                .replace("__ROOTS__", "[]")
-                .replace("__DIRS__", "[]")
-                .replace("__DIRMAP__", "{}")
-                .replace("__FILES__", _json_for_script(files))
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_INDEX_TEMPLATE, {
+            "__ACCENT__": accent,
+            "__SCOPE_TITLE__": _html_escape(scope_name),
+            "__SCOPE_ROOTS__": "",
+            "__PAGE_TITLE__": _html_escape("PeekServer · " + scope_name),
+            "__TTL__": _fmt_ttl_left(ttl_left),
+            "__TTL_LEFT__": str(ttl_left),
+            "__TOKEN__": token,
+            "__CSRF__": "",
+            "__USERNAME__": "share",
+            "__BASE__": "/s/" + token,
+            "__SERVICE__": "0",
+            "__UPLOAD__": "0",
+            "__WATCH_SIG__": "",
+            "__EPOCH__": "",
+            "__REV__": "null",
+            "__SHOW_HIDDEN__": "0",
+            "__ROOT_NAMES__": "{}",
+            "__ROOT_IDS__": "{}",
+            "__ROOT_READONLY__": "{}",
+            "__RECV_VIEW__": "0",
+            "__RECV_CAP__": "0",
+            "__RECV_BYTES__": "0",
+            "__RECV_FILES__": "0",
+            "__TRASH_COUNT__": "0",
+            "__SHARE_COUNT__": "0",
+            "__HOSTING_COUNT__": "0",
+            "__HOSTING_CAP__": "0",
+            "__PLUGINS__": "[]",
+            "__SHARE_VIEW__": "1",
+            "__USB_VIEW__": "0",
+            "__ADMIN_URL__": '""',
+            "__HOST_VIEW__": "0",
+            "__SHARE_ALLOW_EDIT__": "1" if share_editable else "0",
+            "__EDITED_COUNT__": "0",
+            "__SHARE_EDIT_BYTES__": str(_share_history_bytes(
+                base.get("data_dir") or "", int(share["id"]))),
+            "__SHARE_EDIT_CAP__": str(_SHARE_HISTORY_MAX_BYTES),
+            "__SHARE_STATUS__": "editable" if share_editable else "read-only",
+            "__SHARE_TTL__": str(ttl_left),
+            "__TRASH_RETENTION__": "0",
+            "__TRASH_RETENTION_SRC__": "default",
+            "__NOSCRIPT__": share_ns,
+            "__ROOTS__": "[]",
+            "__DIRS__": "[]",
+            "__DIRMAP__": "{}",
+            "__FILES__": _json_for_script(files),
+            "__CSP_NONCE__": nonce,
+        })
         self._share_send_html(page, nonce=nonce)
         _share_touch(base.get("data_dir") or "", share["id"])
 
@@ -21956,53 +22012,54 @@ class _ShareRoutes:
         recv_bytes = int(share.get("recv_bytes") or 0)
         recv_files = int(share.get("recv_files") or 0)
         accent = _accent_current(base.get("data_dir") or "")
-        page = (_INDEX_TEMPLATE
-                .replace("__ACCENT__", accent)
-                .replace("__SCOPE_TITLE__", _html_escape(title))
-                .replace("__SCOPE_ROOTS__", "")
-                .replace("__PAGE_TITLE__", _html_escape("PeekServer · " + title))
-                .replace("__TTL__", _fmt_ttl_left(ttl_left))
-                .replace("__TTL_LEFT__", str(ttl_left))
-                .replace("__TOKEN__", share["token"])
-                .replace("__CSRF__", "")
-                .replace("__USERNAME__", "receive")
-                .replace("__BASE__", "/s/" + share["token"])
-                .replace("__SERVICE__", "0")
-                .replace("__UPLOAD__", "0")
-                .replace("__WATCH_SIG__", "")
-                .replace("__EPOCH__", "")
-                .replace("__REV__", "null")
-                .replace("__SHOW_HIDDEN__", "0")
-                .replace("__ROOT_NAMES__", "{}")
-                .replace("__ROOT_IDS__", "{}")
-                .replace("__ROOT_READONLY__", "{}")
-                .replace("__TRASH_COUNT__", "0")
-                .replace("__SHARE_COUNT__", "0")
-                .replace("__HOSTING_COUNT__", "0")
-                .replace("__HOSTING_CAP__", "0")
-                .replace("__PLUGINS__", "[]")
-                .replace("__SHARE_VIEW__", "1")
-                .replace("__USB_VIEW__", "0")
-                .replace("__ADMIN_URL__", '""')
-                .replace("__HOST_VIEW__", "0")
-                .replace("__SHARE_ALLOW_EDIT__", "0")
-                .replace("__EDITED_COUNT__", "0")
-                .replace("__SHARE_EDIT_BYTES__", "0")
-                .replace("__SHARE_EDIT_CAP__", str(_SHARE_HISTORY_MAX_BYTES))
-                .replace("__SHARE_STATUS__", "upload only")
-                .replace("__SHARE_TTL__", str(ttl_left))
-                .replace("__TRASH_RETENTION__", "0")
-                .replace("__TRASH_RETENTION_SRC__", "default")
-                .replace("__NOSCRIPT__", "<li>receive only — enable JavaScript to upload</li>")
-                .replace("__ROOTS__", "[]")
-                .replace("__DIRS__", "[]")
-                .replace("__DIRMAP__", "{}")
-                .replace("__FILES__", "[]")
-                .replace("__RECV_VIEW__", "1")
-                .replace("__RECV_CAP__", str(recv_cap))
-                .replace("__RECV_BYTES__", str(recv_bytes))
-                .replace("__RECV_FILES__", str(recv_files))
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_INDEX_TEMPLATE, {
+            "__ACCENT__": accent,
+            "__SCOPE_TITLE__": _html_escape(title),
+            "__SCOPE_ROOTS__": "",
+            "__PAGE_TITLE__": _html_escape("PeekServer · " + title),
+            "__TTL__": _fmt_ttl_left(ttl_left),
+            "__TTL_LEFT__": str(ttl_left),
+            "__TOKEN__": share["token"],
+            "__CSRF__": "",
+            "__USERNAME__": "receive",
+            "__BASE__": "/s/" + share["token"],
+            "__SERVICE__": "0",
+            "__UPLOAD__": "0",
+            "__WATCH_SIG__": "",
+            "__EPOCH__": "",
+            "__REV__": "null",
+            "__SHOW_HIDDEN__": "0",
+            "__ROOT_NAMES__": "{}",
+            "__ROOT_IDS__": "{}",
+            "__ROOT_READONLY__": "{}",
+            "__TRASH_COUNT__": "0",
+            "__SHARE_COUNT__": "0",
+            "__HOSTING_COUNT__": "0",
+            "__HOSTING_CAP__": "0",
+            "__PLUGINS__": "[]",
+            "__SHARE_VIEW__": "1",
+            "__USB_VIEW__": "0",
+            "__ADMIN_URL__": '""',
+            "__HOST_VIEW__": "0",
+            "__SHARE_ALLOW_EDIT__": "0",
+            "__EDITED_COUNT__": "0",
+            "__SHARE_EDIT_BYTES__": "0",
+            "__SHARE_EDIT_CAP__": str(_SHARE_HISTORY_MAX_BYTES),
+            "__SHARE_STATUS__": "upload only",
+            "__SHARE_TTL__": str(ttl_left),
+            "__TRASH_RETENTION__": "0",
+            "__TRASH_RETENTION_SRC__": "default",
+            "__NOSCRIPT__": "<li>receive only — enable JavaScript to upload</li>",
+            "__ROOTS__": "[]",
+            "__DIRS__": "[]",
+            "__DIRMAP__": "{}",
+            "__FILES__": "[]",
+            "__RECV_VIEW__": "1",
+            "__RECV_CAP__": str(recv_cap),
+            "__RECV_BYTES__": str(recv_bytes),
+            "__RECV_FILES__": str(recv_files),
+            "__CSP_NONCE__": nonce,
+        })
         self._share_send_html(page, nonce=nonce)
         _share_touch(base.get("data_dir") or "", share["id"])
 
@@ -24122,6 +24179,7 @@ try:
     from .template import (
         _INDEX_TEMPLATE,
         _LOGIN_TEMPLATE,
+        _render_placeholders,
     )
     from .trash import (
         _trash_count_invalidate,
@@ -24269,52 +24327,53 @@ class _ServiceBase(_PreviewHandler):
         ns_note = _noscript_note(len(items))
         if ns_note:
             noscript += "\n" + ns_note
-        page = (_INDEX_TEMPLATE
-                .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
-                .replace("__SCOPE_TITLE__", _html_escape(name))
-                .replace("__SCOPE_ROOTS__", "")
-                .replace("__PAGE_TITLE__", _html_escape("PeekServer · " + name))
-                .replace("__TTL__", "—")
-                .replace("__TTL_LEFT__", "0")
-                .replace("__TOKEN__", token)
-                .replace("__CSRF__", "")
-                .replace("__USERNAME__", "public")
-                .replace("__BASE__", "/h/" + token)
-                .replace("__SERVICE__", "0")
-                .replace("__UPLOAD__", "0")
-                .replace("__WATCH_SIG__", "")
-                .replace("__EPOCH__", "")
-                .replace("__REV__", "null")
-                .replace("__SHOW_HIDDEN__", "0")
-                .replace("__ROOT_NAMES__", "{}")
-                .replace("__ROOT_IDS__", "{}")
-                .replace("__ROOT_READONLY__", "{}")
-                .replace("__RECV_VIEW__", "0")
-                .replace("__RECV_CAP__", "0")
-                .replace("__RECV_BYTES__", "0")
-                .replace("__RECV_FILES__", "0")
-                .replace("__TRASH_COUNT__", "0")
-                .replace("__SHARE_COUNT__", "0")
-                .replace("__HOSTING_COUNT__", "0")
-                .replace("__HOSTING_CAP__", "0")
-                .replace("__PLUGINS__", "[]")
-                .replace("__SHARE_VIEW__", "1")
-                .replace("__USB_VIEW__", "0")
-                .replace("__ADMIN_URL__", '""')
-                .replace("__HOST_VIEW__", "1")
-                .replace("__SHARE_ALLOW_EDIT__", "0")
-                .replace("__EDITED_COUNT__", "0")
-                .replace("__SHARE_EDIT_BYTES__", "0")
-                .replace("__SHARE_EDIT_CAP__", str(_SHARE_HISTORY_MAX_BYTES))
-                .replace("__SHARE_STATUS__", "read-only")
-                .replace("__SHARE_TTL__", "0")
-                .replace("__TRASH_RETENTION__", "0")
-                .replace("__TRASH_RETENTION_SRC__", "default")
-                .replace("__NOSCRIPT__", noscript)
-                .replace("__ROOTS__", "[]")
-                .replace("__DIRS__", "[]")
-                .replace("__FILES__", _json_for_script(files))
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_INDEX_TEMPLATE, {
+            "__ACCENT__": accent or _ACCENT_DEFAULT,
+            "__SCOPE_TITLE__": _html_escape(name),
+            "__SCOPE_ROOTS__": "",
+            "__PAGE_TITLE__": _html_escape("PeekServer · " + name),
+            "__TTL__": "—",
+            "__TTL_LEFT__": "0",
+            "__TOKEN__": token,
+            "__CSRF__": "",
+            "__USERNAME__": "public",
+            "__BASE__": "/h/" + token,
+            "__SERVICE__": "0",
+            "__UPLOAD__": "0",
+            "__WATCH_SIG__": "",
+            "__EPOCH__": "",
+            "__REV__": "null",
+            "__SHOW_HIDDEN__": "0",
+            "__ROOT_NAMES__": "{}",
+            "__ROOT_IDS__": "{}",
+            "__ROOT_READONLY__": "{}",
+            "__RECV_VIEW__": "0",
+            "__RECV_CAP__": "0",
+            "__RECV_BYTES__": "0",
+            "__RECV_FILES__": "0",
+            "__TRASH_COUNT__": "0",
+            "__SHARE_COUNT__": "0",
+            "__HOSTING_COUNT__": "0",
+            "__HOSTING_CAP__": "0",
+            "__PLUGINS__": "[]",
+            "__SHARE_VIEW__": "1",
+            "__USB_VIEW__": "0",
+            "__ADMIN_URL__": '""',
+            "__HOST_VIEW__": "1",
+            "__SHARE_ALLOW_EDIT__": "0",
+            "__EDITED_COUNT__": "0",
+            "__SHARE_EDIT_BYTES__": "0",
+            "__SHARE_EDIT_CAP__": str(_SHARE_HISTORY_MAX_BYTES),
+            "__SHARE_STATUS__": "read-only",
+            "__SHARE_TTL__": "0",
+            "__TRASH_RETENTION__": "0",
+            "__TRASH_RETENTION_SRC__": "default",
+            "__NOSCRIPT__": noscript,
+            "__ROOTS__": "[]",
+            "__DIRS__": "[]",
+            "__FILES__": _json_for_script(files),
+            "__CSP_NONCE__": nonce,
+        })
         self._share_send_html(page, nonce=nonce)
 
     def _handle_hosting_publish(self, st):
@@ -24439,25 +24498,26 @@ class _ServiceBase(_PreviewHandler):
     def _render_login(self, csrf, hint=None, next_path="/", cookies=(), wait=0,
                       error=False, accent=None):
         nonce = _csp_nonce()
-        page = (_LOGIN_TEMPLATE
-                .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
-                .replace("__MODE__", "login")
-                .replace("__FORM_ACTION__", "/login")
-                .replace("__FORM_CLASS__", "")
-                .replace("__VERSION__", _PEEK_VERSION)
-                .replace("__CSRF__", _html_escape(csrf))
-                .replace("__NEXT__", _html_escape(next_path))
-                .replace("__FIELD__", "password")
-                .replace("__INPUT_NAME__", "password")
-                .replace("__INPUT_ATTRS__",
-                         'type="password" autocomplete="current-password" aria-label="密码"')
-                .replace("__SUBMIT__", "login")
-                .replace("__ENDED__", "")
-                .replace("__FOOTER__", "ready")
-                .replace("__HINT__", _html_escape(hint or "登录后访问允许根目录"))
-                .replace("__WAIT__", str(max(0, int(wait))))
-                .replace("__HINT_CLASS__", " error" if error else "")
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_LOGIN_TEMPLATE, {
+            "__ACCENT__": accent or _ACCENT_DEFAULT,
+            "__MODE__": "login",
+            "__FORM_ACTION__": "/login",
+            "__FORM_CLASS__": "",
+            "__VERSION__": _PEEK_VERSION,
+            "__CSRF__": _html_escape(csrf),
+            "__NEXT__": _html_escape(next_path),
+            "__FIELD__": "password",
+            "__INPUT_NAME__": "password",
+            "__INPUT_ATTRS__":
+                'type="password" autocomplete="current-password" aria-label="密码"',
+            "__SUBMIT__": "login",
+            "__ENDED__": "",
+            "__FOOTER__": "ready",
+            "__HINT__": _html_escape(hint or "登录后访问允许根目录"),
+            "__WAIT__": str(max(0, int(wait))),
+            "__HINT_CLASS__": " error" if error else "",
+            "__CSP_NONCE__": nonce,
+        })
         extra = {"Cache-Control": "no-store",
                  "Content-Security-Policy": _login_csp(nonce),
                  "X-Frame-Options": "DENY"}
@@ -25472,7 +25532,7 @@ try:
     from .routes_base import _ServiceBase
     from .routes_files import _FileRoutes
     from .settings import _ACCENT_DEFAULT, _accent_current
-    from .template import _SHARE_UNLOCK_TEMPLATE
+    from .template import _SHARE_UNLOCK_TEMPLATE, _render_placeholders
 except ImportError:
     pass  # 合并模式：名字由先前拼接的模块提供
 
@@ -25913,24 +25973,25 @@ def _usb_absent_page(st):
     data_dir = (st or {}).get("data_dir") or ""
     accent = _accent_current(data_dir) if data_dir else _ACCENT_DEFAULT
     hint = "USB 未插入，插入后自动刷新"
-    page = (_SHARE_UNLOCK_TEMPLATE
-            .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
-            .replace("__MODE__", "share")
-            .replace("__FORM_ACTION__", "#")
-            .replace("__FORM_CLASS__", " static")
-            .replace("__VERSION__", _PEEK_VERSION)
-            .replace("__CSRF__", "")
-            .replace("__NEXT__", "")
-            .replace("__FIELD__", "usb")
-            .replace("__INPUT_NAME__", "code")
-            .replace("__INPUT_ATTRS__", 'type="text" disabled')
-            .replace("__SUBMIT__", "open")
-            .replace("__ENDED__", "absent")
-            .replace("__FOOTER__", "no device")
-            .replace("__HINT__", hint)
-            .replace("__WAIT__", "0")
-            .replace("__HINT_CLASS__", " error")
-            .replace("__CSP_NONCE__", nonce))
+    page = _render_placeholders(_SHARE_UNLOCK_TEMPLATE, {
+        "__ACCENT__": accent or _ACCENT_DEFAULT,
+        "__MODE__": "share",
+        "__FORM_ACTION__": "#",
+        "__FORM_CLASS__": " static",
+        "__VERSION__": _PEEK_VERSION,
+        "__CSRF__": "",
+        "__NEXT__": "",
+        "__FIELD__": "usb",
+        "__INPUT_NAME__": "code",
+        "__INPUT_ATTRS__": 'type="text" disabled',
+        "__SUBMIT__": "open",
+        "__ENDED__": "absent",
+        "__FOOTER__": "no device",
+        "__HINT__": hint,
+        "__WAIT__": "0",
+        "__HINT_CLASS__": " error",
+        "__CSP_NONCE__": nonce,
+    })
     return page.encode("utf-8"), nonce
 
 

@@ -430,6 +430,8 @@ class UsbHardeningTest(_UsbHarness):
         csp = _header(headers, "Content-Security-Policy")
         self.assertIn("sandbox allow-scripts", csp,
                       "/pv CSP 缺 sandbox allow-scripts：%r" % csp)
+        self.assertNotIn("allow-same-origin", csp,
+                         "/pv CSP 不得含 allow-same-origin：%r" % csp)
         self.assertIn("frame-ancestors 'self'", csp,
                       "/pv CSP 缺 frame-ancestors 'self'：%r" % csp)
 

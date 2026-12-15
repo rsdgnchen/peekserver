@@ -5,9 +5,12 @@
 # 模板内长行**有意为之**（HTML/CSS/JS 单行压缩内联，防外部依赖），故 pyproject 对本文件
 # 豁免 E501；改模板后务必跑真机路由测试与真实浏览器几何回归（规格）。
 
+import re
+
 # ===== 固定模板=====
 # 壳代码写死、调用方不参与结构；零外部依赖（无 CDN / 无字体 / 无外部图片，图标内联）。
-# 占位符用 __XXX__ token（.replace 注入）。规格与验收判据。
+# 占位符用 __XXX__ token。
+# 规格与验收判据。
 #  预览形态（灯箱 iframe 内的用户文档 / 单文件页）的**根滚动条**样式：与 同款
 # （细圆角 + 悬停显形 + 触屏常显），但颜色必须**写死成中性灰**——那份文档里没有我们的
 # 主题变量 `--muted`。**它会作为 JS 字符串字面量的值插入模板，故不得含引号或换行。**
@@ -78,11 +81,28 @@ try:
 except ImportError:
     pass  # 合并模式：_page.py 先拼接，名字已在全局空间
 
+#  / 模板占位符统一单次扫描替换（替代链式 .replace）。
+# 只识别 `__[A-Z0-9_]+__`；mapping 缺失的 token 原样保留；值统一 str() 写入，
+# 且插入值不再参与后续替换——避免用户/目录名里的 `__FILES__` 等被二次展开。
+_PLACEHOLDER_RE = re.compile(r"__[A-Z0-9_]+__")
+
+
+def _render_placeholders(template, mapping):
+    """按 `__[A-Z0-9_]+__` 单次扫描模板并查表替换。"""
+
+    def _sub(match):
+        token = match.group(0)
+        if token in mapping:
+            return str(mapping[token])
+        return token
+    return _PLACEHOLDER_RE.sub(_sub, template)
+
+
 # 预览形态（灯箱 iframe / 单文件页）的滚动条/白底注入代码由这两份共享，
 # 模板里的 __SB_CSS__/__SB_JS__ 在这里替换掉（生成物 _page.py 只含占位符）。
-_INDEX_TEMPLATE = (_INDEX_TEMPLATE
-                   .replace("__SB_CSS__", _SB_INJECT_CSS)
-                   .replace("__SB_JS__", _SB_INJECT_JS))
+_INDEX_TEMPLATE = _render_placeholders(
+    _INDEX_TEMPLATE,
+    {"__SB_CSS__": _SB_INJECT_CSS, "__SB_JS__": _SB_INJECT_JS})
 
 #：单文件媒体（视频/音频）的**裸播放页**内容。与 HTML 的"裸 serve"同机理
 # ——单个媒体的 URL 本身就是播放器，不必先进画廊再点灯箱。
@@ -127,8 +147,8 @@ html,body{scrollbar-width:thin;scrollbar-color:#2a342a transparent;}
 # 终端敲 peekserver close。这里在不改变原文件渲染方式的前提下，只注入一条 fixed 胶囊：
 # 倒计时 + 点击关闭（确认后 POST /<token>/close，与模板页同一条路由）。
 # 刻意**不塞**列表/提交/主题等工具条按钮：单文件模式没有多选语义，塞进来只是噪音。
-# 占位符风格沿用模板（__XXX__ + .replace），HTML 插在 `</body>` 之后 / SVG 追加末尾。
-_SINGLE_OVERLAY = """<style>
+# 占位符风格沿用模板（__XXX__ + _render_placeholders），HTML 插在 `</body>` 之后 / SVG 追加末尾。
+_SINGLE_OVERLAY = _render_placeholders("""<style>
 #peekBar{position:fixed;right:16px;bottom:16px;z-index:2147483647;display:flex;align-items:center;gap:8px;font-family:"SF Mono",Menlo,Consolas,"Cascadia Code","Courier New",monospace;font-size:11px;}
 #peekBar .pk{display:inline-flex;align-items:center;background:rgba(15,18,15,.94);color:#c6d2c6;border:1px solid #2a342a;border-radius:2px;padding:4px 9px;box-shadow:0 10px 26px -12px rgba(0,0,0,.7);backdrop-filter:blur(6px);font-variant-numeric:tabular-nums;white-space:nowrap;}
 #peekBar #peekTtl{cursor:pointer;}
@@ -195,4 +215,4 @@ __SB_JS__
   },1000);
 })();
 </script>
-""".replace("__SB_CSS__", _SB_INJECT_CSS).replace("__SB_JS__", _SB_INJECT_JS)
+""", {"__SB_CSS__": _SB_INJECT_CSS, "__SB_JS__": _SB_INJECT_JS})

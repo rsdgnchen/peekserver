@@ -3390,6 +3390,10 @@ class TestPreviewPageContract(PreviewTestBase):
         self.assertIn('.app{ display:block; padding:0; background: var(--color-canvas); }', tpl)
         self.assertIn('width:100%; height:100vh; height:100dvh;', tpl)
         self.assertIn('.tb .brand{', tpl)
+        # 主壳顶栏整行文字用同一 compensation 上移 1.5px；图标/行高不动
+        self.assertIn("--topbar-text-shift: -1.5px;", tpl)
+        self.assertIn(".tb .brand b,\n.tb .brand .caret,\n.tb .path,\n.tb .ttl{"
+                      " position:relative; top:var(--topbar-text-shift); }", tpl)
         self.assertIn('id="pvResizer"', tpl)
         # 复选框仍手绘、无字体字形
         self.assertNotIn('content:"✓"', tpl)
@@ -3723,6 +3727,55 @@ const puppeteer = require(CORE);
                border: cs.borderTopColor, background: cs.backgroundColor,
                themePath: document.querySelector('#theme svg path').getAttribute('d') };
     });
+    /* 顶栏整行文字视觉居中。`.tb` 用 align-items:center 对齐的是字体行盒，
+       等宽字形的墨迹中心在不同字体下偏移不同（用户真机量算约 1.5px）；因此不做
+       绝对像素断言，而是在同浏览器里把补偿 token 置 0 再恢复，验证整行文字都由
+       同一条规则上移 1.5px（旧 CSS 没有这条规则 → 差值 0，应 FAIL）。*/
+    report.topbarText = await (async () => {
+      const targets = { brand: '#acctBtn b', path: '.tb .path', ttl: '#ttl' };
+      const measure = async sel => {
+        const box = await p.$eval(sel, e => {
+          const r = e.getBoundingClientRect();
+          return { on: r.width > 0 && r.height > 0,
+                   x: Math.round(r.x), y: Math.round(r.y),
+                   width: Math.ceil(r.width), height: Math.ceil(r.height) };
+        }).catch(() => null);
+        if (!box || !box.on) return null;
+        const pad = 4;
+        const clip = { x: Math.max(0, box.x - pad), y: Math.max(0, box.y - pad),
+                       width: box.width + pad * 2, height: box.height + pad * 2 };
+        const b64 = await p.screenshot({ clip, encoding: 'base64' });
+        return await p.evaluate(async (b64, clip) => {
+          const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+          const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+          const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+          const d = x.getImageData(0, 0, img.width, img.height).data;
+          const bg = [d[0], d[1], d[2]];
+          let top = null, bottom = null;
+          for (let yy = 0; yy < img.height; yy++) {
+            for (let xx = 0; xx < img.width; xx++) {
+              const i = (yy * img.width + xx) * 4;
+              const dist = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1])
+                         + Math.abs(d[i + 2] - bg[2]);
+              if (dist > 60) { if (top === null) top = yy; bottom = yy; }
+            }
+          }
+          return top === null ? null : clip.y + (top + bottom + 1) / 2;
+        }, b64, clip);
+      };
+      const shifted = {}, zero = {};
+      for (const [key, sel] of Object.entries(targets)) shifted[key] = await measure(sel);
+      await p.evaluate(() => document.documentElement.style.setProperty('--topbar-text-shift', '0px'));
+      await wait(50);
+      for (const [key, sel] of Object.entries(targets)) zero[key] = await measure(sel);
+      await p.evaluate(() => document.documentElement.style.removeProperty('--topbar-text-shift'));
+      const out = {};
+      for (const key of Object.keys(targets)) {
+        out[key] = (shifted[key] === null || zero[key] === null)
+          ? null : +(shifted[key] - zero[key]).toFixed(2);
+      }
+      return out;
+    })();
     // 前导图标列 + 名称左对齐（文件夹名与文件名同一起点）
     report.iconCells = await p.$$eval('#content tbody td.c-icon svg', a => a.length);
     report.nameAligned = await p.evaluate(() => new Set(
@@ -6924,7 +6977,8 @@ class TestPreviewPageBrowser(PreviewTestBase):
         """顶栏 refresh/theme 去框扁平；按钮间距 4px、字形边缘 12px；theme 为线稿对比圆。
 
         缺陷态（0.6.4）：两个 24px 按钮各带边框/底色、flex gap 12px → 字形边缘 20px；
-        theme 是唯一实心半圆。修复后按钮间距 4px（32px 命中区恰好相接不重叠）。"""
+        theme 是唯一实心半圆。修复后按钮间距 4px（32px 命中区恰好相接不重叠）。
+        顶栏整行文字由同一条规则上移 1.5px（测试用 token 置 0/恢复对照）。"""
         r = self._probe("render")
         self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
         icons = r["topbarIcons"]
@@ -6935,6 +6989,12 @@ class TestPreviewPageBrowser(PreviewTestBase):
         self.assertEqual(icons["border"], "rgba(0, 0, 0, 0)", "图标按钮不得有边框: %s" % icons)
         self.assertEqual(icons["background"], "rgba(0, 0, 0, 0)", "图标按钮不得有底色: %s" % icons)
         self.assertEqual(icons["themePath"], "M12 4v16", "theme 应为线稿对比圆: %s" % icons)
+        text = r["topbarText"]
+        for key in ("brand", "path", "ttl"):
+            self.assertIsNotNone(text[key], "顶栏 %s 文字应可量测: %s" % (key, text))
+            self.assertLessEqual(abs(text[key] + 1.5), 0.75,
+                                 "顶栏 %s 文字应由整行规则上移 1.5px: %s"
+                                 % (key, text))
 
 
     def test_browser_batch_zip_download(self):
@@ -7915,6 +7975,7 @@ class TestServiceRun(unittest.TestCase):
             self.assertIn("demo", body)
             pcsp = resp.headers.get("Content-Security-Policy", "")
             self.assertIn("sandbox allow-scripts", pcsp)
+            self.assertNotIn("allow-same-origin", pcsp)
             self.assertIn("frame-ancestors 'self'", pcsp)
             self.assertIn("img-src 'self' data: blob: https://api.deepseek.com;", pcsp)
             self.assertNotIn("img-src 'self' data: blob: https:;", pcsp)
@@ -9309,6 +9370,7 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             self.assertEqual(resp.headers.get("Content-Disposition"), "inline")
             csp = resp.headers.get("Content-Security-Policy", "")
             self.assertIn("sandbox allow-scripts", csp)
+            self.assertNotIn("allow-same-origin", csp)
             self.assertIn("connect-src 'none'", csp)
             self.assertNotIn("X-Frame-Options", resp.headers)   # /pv 要被 iframe 嵌入
             self.assertIn("<h1>hi</h1>", resp.read().decode("utf-8"))
@@ -9342,8 +9404,10 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
             on = resp.headers.get("Content-Security-Policy", "")
             self.assertEqual(resp.status, 200)
         self.assertIn("sandbox allow-scripts", off)
+        self.assertNotIn("allow-same-origin", off)
         self.assertIn("connect-src 'none'", off)
         self.assertIn("sandbox allow-scripts", on)
+        self.assertNotIn("allow-same-origin", on)
         self.assertIn("connect-src 'self' https: http: ws: wss:", on)
         self.assertIn("script-src 'self' 'unsafe-inline' https: http:", on)
         for keep in ("frame-src 'none'", "object-src 'none'", "base-uri 'none'",
@@ -11124,13 +11188,15 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
 
     # ---- M5 文件管理 + 回收站 ----
 
-    def _api(self, opener, base, path, payload, csrf):
+    def _api(self, opener, base, path, payload, csrf, headers=None):
         req = urllib.request.Request(base + path,
                                      data=json.dumps(payload).encode("utf-8"),
                                      method="POST")
         req.add_header("Content-Type", "application/json")
         if csrf:
             req.add_header("X-CSRF-Token", csrf)
+        for key, value in (headers or {}).items():
+            req.add_header(key, value)
         try:
             with opener.open(req, timeout=10) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
@@ -17021,6 +17087,90 @@ const puppeteer = require(CORE);
         with self.assertRaises(ValueError):
             ds._config_plugins_dir({"plugins": {"dir": link}},
                                    self.data, self._tmp.name)
+
+    def test_session_cookie_attributes(self):
+        """/真实登录响应的 session cookie 与安全属性。"""
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._opener_no_redirect()
+        with opener.open(base + "/login", timeout=3) as resp:
+            page = resp.read().decode("utf-8")
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+        data = urllib.parse.urlencode({
+            "csrf": csrf, "username": "admin", "password": "test-password",
+            "next": "/",
+        }).encode("utf-8")
+        req = urllib.request.Request(base + "/login", data=data, method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            opener.open(req, timeout=3)
+        self.assertEqual(ctx.exception.code, 303)
+        cookies = ctx.exception.headers.get_all("Set-Cookie") or []
+        session = next((c for c in cookies
+                        if c.startswith(ds._SERVICE_SESSION_COOKIE + "=")), "")
+        self.assertTrue(session, cookies)
+        self.assertIn("HttpOnly", session)
+        self.assertIn("SameSite=Strict", session)
+        # HTTP 本机登录不带 Secure；HTTPS 判定走 cookie header helper。
+        secure = ds._auth_cookie_header(
+            ds._SERVICE_SESSION_COOKIE, "tok", 3600, True)
+        insecure = ds._auth_cookie_header(
+            ds._SERVICE_SESSION_COOKIE, "tok", 3600, False)
+        self.assertIn("Secure", secure)
+        self.assertNotIn("Secure", insecure)
+        self.assertIn("HttpOnly", secure)
+        self.assertIn("SameSite=Strict", secure)
+
+    def test_write_routes_reject_foreign_origin(self):
+        """/主服务写面统一拒绝跨源 Origin，而非只覆盖两条路由。"""
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        opener = self._login(port)
+        csrf = self._csrf(opener, base)
+        for path in ("/hidden", "/refresh", "/fs/mkdir", "/upload", "/share",
+                     "/hosting/publish", "/trash/retention",
+                     "/api/plugins/demo/storage", "/logout"):
+            status, body = self._api(
+                opener, base, path, {}, csrf,
+                headers={"Origin": "https://evil.example"})
+            self.assertEqual(status, 403, (path, body))
+
+    def test_render_placeholders_single_pass(self):
+        """/插入值里的占位符不得被后续替换再次展开。"""
+        rendered = ds._render_placeholders(
+            "a=__A__ b=__B__ c=__MISSING__",
+            {"__A__": "__B__", "__B__": "X"})
+        self.assertEqual(rendered, "a=__B__ b=X c=__MISSING__")
+        self.assertEqual(ds._render_placeholders("__A__", {"__A__": 5}), "5")
+
+    def test_service_page_does_not_expand_placeholder_names(self):
+        """/目录名含 __FILES__/__CSP_NONCE__ 时页面数据不得被二次替换。"""
+        os.makedirs(os.path.join(self.root1, "__FILES__"))
+        os.makedirs(os.path.join(self.root1, "__CSP_NONCE__"))
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        page = self._page(self._login(port), base)
+        names = {rec.get("name") for rec in self._js_array(page, "DS_DIRS")}
+        self.assertIn("__FILES__", names)
+        self.assertIn("__CSP_NONCE__", names)
+
+    def test_modal_dialog_semantics_and_paste_gate_contract(self):
+        """/四个弹层有对话框语义，网格/弹层上下文纳入粘贴门控。"""
+        _proc, port = self._start()
+        base = "http://127.0.0.1:%d" % port
+        page = self._page(self._login(port), base)
+        for mid in ("shareOv", "hostingOv", "shareHistoryOv", "conflictOv"):
+            match = re.search(r'<[^>]*\bid="%s"[^>]*>' % mid, page)
+            self.assertIsNotNone(match, mid)
+            tag = match.group(0)
+            self.assertIn('role="dialog"', tag, mid)
+            self.assertIn('aria-modal="true"', tag, mid)
+            self.assertIn("aria-label=", tag, mid)
+        self.assertIn("function _topOpenModal()", page)
+        self.assertIn('document.querySelector(".modal.open")', page)
+        self.assertIn('document.querySelector(".xsheet.open")', page)
+        self.assertIn(
+            "CONFIRM||ACCT_CONFIRM||ACCT_OPEN||WCMD||CMD||PV_VIEW||LBED.on",
+            page)
 
 
 if __name__ == "__main__":

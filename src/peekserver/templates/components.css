@@ -1528,6 +1528,11 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
 .tb .acct-item.danger{ color:var(--color-danger); }
 .tb .logo{ width:16px; height:16px; display:block; flex:none; fill: var(--color-accent); }
 .tb .path{ margin-left:0; color: var(--color-text-secondary); min-width:0; }
+/* 主壳顶栏整行文字一起做视觉居中（品牌文字/chevron/作用域/TTL）；图标与行高不动。*/
+.tb .brand b,
+.tb .brand .caret,
+.tb .path,
+.tb .ttl{ position:relative; top:var(--topbar-text-shift); }
 
 /* 未保存编辑的 pane 内确认条（替代 discard 弹窗）*/
 .pv-pane .dirty-bar{

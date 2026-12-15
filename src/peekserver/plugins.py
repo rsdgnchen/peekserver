@@ -9,7 +9,7 @@ try:
         _PEEK_VERSION,
     )
     from .settings import _ACCENT_DEFAULT
-    from .template import _LOGIN_TEMPLATE
+    from .template import _LOGIN_TEMPLATE, _render_placeholders
 except ImportError:
     pass  # 合并模式：auth/settings 先拼接，名字已在全局空间
 
@@ -706,24 +706,25 @@ def _plugin_path_verify(secret, plugin_id, token):
 def _plugin_401_page(accent=None):
     """401 复用登录终端壳（static），返回 (body, nonce)。"""
     nonce = _csp_nonce()
-    page = (_LOGIN_TEMPLATE
-            .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
-            .replace("__MODE__", "login")
-            .replace("__FORM_ACTION__", "#")
-            .replace("__FORM_CLASS__", " static")
-            .replace("__VERSION__", _PEEK_VERSION)
-            .replace("__CSRF__", "")
-            .replace("__NEXT__", "")
-            .replace("__FIELD__", "login")
-            .replace("__INPUT_NAME__", "code")
-            .replace("__INPUT_ATTRS__", 'type="text" disabled')
-            .replace("__SUBMIT__", "login")
-            .replace("__ENDED__", "401")
-            .replace("__FOOTER__", "login required")
-            .replace("__HINT__", "请登录后使用")
-            .replace("__WAIT__", "0")
-            .replace("__HINT_CLASS__", " error")
-            .replace("__CSP_NONCE__", nonce))
+    page = _render_placeholders(_LOGIN_TEMPLATE, {
+        "__ACCENT__": accent or _ACCENT_DEFAULT,
+        "__MODE__": "login",
+        "__FORM_ACTION__": "#",
+        "__FORM_CLASS__": " static",
+        "__VERSION__": _PEEK_VERSION,
+        "__CSRF__": "",
+        "__NEXT__": "",
+        "__FIELD__": "login",
+        "__INPUT_NAME__": "code",
+        "__INPUT_ATTRS__": 'type="text" disabled',
+        "__SUBMIT__": "login",
+        "__ENDED__": "401",
+        "__FOOTER__": "login required",
+        "__HINT__": "请登录后使用",
+        "__WAIT__": "0",
+        "__HINT_CLASS__": " error",
+        "__CSP_NONCE__": nonce,
+    })
     return page.encode("utf-8"), nonce
 
 

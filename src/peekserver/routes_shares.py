@@ -100,6 +100,7 @@ try:
     from .template import (
         _INDEX_TEMPLATE,
         _SHARE_UNLOCK_TEMPLATE,
+        _render_placeholders,
     )
     from .upload import (
         _ContentLengthReader,
@@ -143,24 +144,25 @@ class _ShareRoutes:
         direction = "receive" if mode == "receive" else "send"
         hint_html = _html_escape(hint or "链接已不可用")
         nonce = _csp_nonce()
-        page = (_SHARE_UNLOCK_TEMPLATE
-                .replace("__ACCENT__", _ACCENT_DEFAULT)
-                .replace("__MODE__", "receive" if mode == "receive" else "share")
-                .replace("__FORM_ACTION__", "#")
-                .replace("__FORM_CLASS__", " static")
-                .replace("__VERSION__", _PEEK_VERSION)
-                .replace("__CSRF__", "")
-                .replace("__NEXT__", "")
-                .replace("__FIELD__", direction)
-                .replace("__INPUT_NAME__", "code")
-                .replace("__INPUT_ATTRS__", 'type="text" disabled')
-                .replace("__SUBMIT__", "open")
-                .replace("__ENDED__", _html_escape(state))
-                .replace("__FOOTER__", "upload only" if mode == "receive" else "read-only")
-                .replace("__HINT__", hint_html)
-                .replace("__WAIT__", "0")
-                .replace("__HINT_CLASS__", " error")
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_SHARE_UNLOCK_TEMPLATE, {
+            "__ACCENT__": _ACCENT_DEFAULT,
+            "__MODE__": "receive" if mode == "receive" else "share",
+            "__FORM_ACTION__": "#",
+            "__FORM_CLASS__": " static",
+            "__VERSION__": _PEEK_VERSION,
+            "__CSRF__": "",
+            "__NEXT__": "",
+            "__FIELD__": direction,
+            "__INPUT_NAME__": "code",
+            "__INPUT_ATTRS__": 'type="text" disabled',
+            "__SUBMIT__": "open",
+            "__ENDED__": _html_escape(state),
+            "__FOOTER__": "upload only" if mode == "receive" else "read-only",
+            "__HINT__": hint_html,
+            "__WAIT__": "0",
+            "__HINT_CLASS__": " error",
+            "__CSP_NONCE__": nonce,
+        })
         self._share_send_html(page, status=status, nonce=nonce, login=True)
 
     def _handle_share_manifest(self, base, share):
@@ -210,54 +212,55 @@ class _ShareRoutes:
         ns_note = _noscript_note(len(items))
         if ns_note:
             share_ns += "\n" + ns_note
-        page = (_INDEX_TEMPLATE
-                .replace("__ACCENT__", accent)
-                .replace("__SCOPE_TITLE__", _html_escape(scope_name))
-                .replace("__SCOPE_ROOTS__", "")
-                .replace("__PAGE_TITLE__", _html_escape("PeekServer · " + scope_name))
-                .replace("__TTL__", _fmt_ttl_left(ttl_left))
-                .replace("__TTL_LEFT__", str(ttl_left))
-                .replace("__TOKEN__", token)
-                .replace("__CSRF__", "")
-                .replace("__USERNAME__", "share")
-                .replace("__BASE__", "/s/" + token)
-                .replace("__SERVICE__", "0")
-                .replace("__UPLOAD__", "0")
-                .replace("__WATCH_SIG__", "")
-                .replace("__EPOCH__", "")
-                .replace("__REV__", "null")
-                .replace("__SHOW_HIDDEN__", "0")
-                .replace("__ROOT_NAMES__", "{}")
-                .replace("__ROOT_IDS__", "{}")
-                .replace("__ROOT_READONLY__", "{}")
-                .replace("__RECV_VIEW__", "0")
-                .replace("__RECV_CAP__", "0")
-                .replace("__RECV_BYTES__", "0")
-                .replace("__RECV_FILES__", "0")
-                .replace("__TRASH_COUNT__", "0")
-                .replace("__SHARE_COUNT__", "0")
-                .replace("__HOSTING_COUNT__", "0")
-                .replace("__HOSTING_CAP__", "0")
-                .replace("__PLUGINS__", "[]")
-                .replace("__SHARE_VIEW__", "1")
-                .replace("__USB_VIEW__", "0")
-                .replace("__ADMIN_URL__", '""')
-                .replace("__HOST_VIEW__", "0")
-                .replace("__SHARE_ALLOW_EDIT__", "1" if share_editable else "0")
-                .replace("__EDITED_COUNT__", "0")
-                .replace("__SHARE_EDIT_BYTES__", str(_share_history_bytes(
-                    base.get("data_dir") or "", int(share["id"]))))
-                .replace("__SHARE_EDIT_CAP__", str(_SHARE_HISTORY_MAX_BYTES))
-                .replace("__SHARE_STATUS__", "editable" if share_editable else "read-only")
-                .replace("__SHARE_TTL__", str(ttl_left))
-                .replace("__TRASH_RETENTION__", "0")
-                .replace("__TRASH_RETENTION_SRC__", "default")
-                .replace("__NOSCRIPT__", share_ns)
-                .replace("__ROOTS__", "[]")
-                .replace("__DIRS__", "[]")
-                .replace("__DIRMAP__", "{}")
-                .replace("__FILES__", _json_for_script(files))
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_INDEX_TEMPLATE, {
+            "__ACCENT__": accent,
+            "__SCOPE_TITLE__": _html_escape(scope_name),
+            "__SCOPE_ROOTS__": "",
+            "__PAGE_TITLE__": _html_escape("PeekServer · " + scope_name),
+            "__TTL__": _fmt_ttl_left(ttl_left),
+            "__TTL_LEFT__": str(ttl_left),
+            "__TOKEN__": token,
+            "__CSRF__": "",
+            "__USERNAME__": "share",
+            "__BASE__": "/s/" + token,
+            "__SERVICE__": "0",
+            "__UPLOAD__": "0",
+            "__WATCH_SIG__": "",
+            "__EPOCH__": "",
+            "__REV__": "null",
+            "__SHOW_HIDDEN__": "0",
+            "__ROOT_NAMES__": "{}",
+            "__ROOT_IDS__": "{}",
+            "__ROOT_READONLY__": "{}",
+            "__RECV_VIEW__": "0",
+            "__RECV_CAP__": "0",
+            "__RECV_BYTES__": "0",
+            "__RECV_FILES__": "0",
+            "__TRASH_COUNT__": "0",
+            "__SHARE_COUNT__": "0",
+            "__HOSTING_COUNT__": "0",
+            "__HOSTING_CAP__": "0",
+            "__PLUGINS__": "[]",
+            "__SHARE_VIEW__": "1",
+            "__USB_VIEW__": "0",
+            "__ADMIN_URL__": '""',
+            "__HOST_VIEW__": "0",
+            "__SHARE_ALLOW_EDIT__": "1" if share_editable else "0",
+            "__EDITED_COUNT__": "0",
+            "__SHARE_EDIT_BYTES__": str(_share_history_bytes(
+                base.get("data_dir") or "", int(share["id"]))),
+            "__SHARE_EDIT_CAP__": str(_SHARE_HISTORY_MAX_BYTES),
+            "__SHARE_STATUS__": "editable" if share_editable else "read-only",
+            "__SHARE_TTL__": str(ttl_left),
+            "__TRASH_RETENTION__": "0",
+            "__TRASH_RETENTION_SRC__": "default",
+            "__NOSCRIPT__": share_ns,
+            "__ROOTS__": "[]",
+            "__DIRS__": "[]",
+            "__DIRMAP__": "{}",
+            "__FILES__": _json_for_script(files),
+            "__CSP_NONCE__": nonce,
+        })
         self._share_send_html(page, nonce=nonce)
         _share_touch(base.get("data_dir") or "", share["id"])
 
@@ -271,53 +274,54 @@ class _ShareRoutes:
         recv_bytes = int(share.get("recv_bytes") or 0)
         recv_files = int(share.get("recv_files") or 0)
         accent = _accent_current(base.get("data_dir") or "")
-        page = (_INDEX_TEMPLATE
-                .replace("__ACCENT__", accent)
-                .replace("__SCOPE_TITLE__", _html_escape(title))
-                .replace("__SCOPE_ROOTS__", "")
-                .replace("__PAGE_TITLE__", _html_escape("PeekServer · " + title))
-                .replace("__TTL__", _fmt_ttl_left(ttl_left))
-                .replace("__TTL_LEFT__", str(ttl_left))
-                .replace("__TOKEN__", share["token"])
-                .replace("__CSRF__", "")
-                .replace("__USERNAME__", "receive")
-                .replace("__BASE__", "/s/" + share["token"])
-                .replace("__SERVICE__", "0")
-                .replace("__UPLOAD__", "0")
-                .replace("__WATCH_SIG__", "")
-                .replace("__EPOCH__", "")
-                .replace("__REV__", "null")
-                .replace("__SHOW_HIDDEN__", "0")
-                .replace("__ROOT_NAMES__", "{}")
-                .replace("__ROOT_IDS__", "{}")
-                .replace("__ROOT_READONLY__", "{}")
-                .replace("__TRASH_COUNT__", "0")
-                .replace("__SHARE_COUNT__", "0")
-                .replace("__HOSTING_COUNT__", "0")
-                .replace("__HOSTING_CAP__", "0")
-                .replace("__PLUGINS__", "[]")
-                .replace("__SHARE_VIEW__", "1")
-                .replace("__USB_VIEW__", "0")
-                .replace("__ADMIN_URL__", '""')
-                .replace("__HOST_VIEW__", "0")
-                .replace("__SHARE_ALLOW_EDIT__", "0")
-                .replace("__EDITED_COUNT__", "0")
-                .replace("__SHARE_EDIT_BYTES__", "0")
-                .replace("__SHARE_EDIT_CAP__", str(_SHARE_HISTORY_MAX_BYTES))
-                .replace("__SHARE_STATUS__", "upload only")
-                .replace("__SHARE_TTL__", str(ttl_left))
-                .replace("__TRASH_RETENTION__", "0")
-                .replace("__TRASH_RETENTION_SRC__", "default")
-                .replace("__NOSCRIPT__", "<li>receive only — enable JavaScript to upload</li>")
-                .replace("__ROOTS__", "[]")
-                .replace("__DIRS__", "[]")
-                .replace("__DIRMAP__", "{}")
-                .replace("__FILES__", "[]")
-                .replace("__RECV_VIEW__", "1")
-                .replace("__RECV_CAP__", str(recv_cap))
-                .replace("__RECV_BYTES__", str(recv_bytes))
-                .replace("__RECV_FILES__", str(recv_files))
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_INDEX_TEMPLATE, {
+            "__ACCENT__": accent,
+            "__SCOPE_TITLE__": _html_escape(title),
+            "__SCOPE_ROOTS__": "",
+            "__PAGE_TITLE__": _html_escape("PeekServer · " + title),
+            "__TTL__": _fmt_ttl_left(ttl_left),
+            "__TTL_LEFT__": str(ttl_left),
+            "__TOKEN__": share["token"],
+            "__CSRF__": "",
+            "__USERNAME__": "receive",
+            "__BASE__": "/s/" + share["token"],
+            "__SERVICE__": "0",
+            "__UPLOAD__": "0",
+            "__WATCH_SIG__": "",
+            "__EPOCH__": "",
+            "__REV__": "null",
+            "__SHOW_HIDDEN__": "0",
+            "__ROOT_NAMES__": "{}",
+            "__ROOT_IDS__": "{}",
+            "__ROOT_READONLY__": "{}",
+            "__TRASH_COUNT__": "0",
+            "__SHARE_COUNT__": "0",
+            "__HOSTING_COUNT__": "0",
+            "__HOSTING_CAP__": "0",
+            "__PLUGINS__": "[]",
+            "__SHARE_VIEW__": "1",
+            "__USB_VIEW__": "0",
+            "__ADMIN_URL__": '""',
+            "__HOST_VIEW__": "0",
+            "__SHARE_ALLOW_EDIT__": "0",
+            "__EDITED_COUNT__": "0",
+            "__SHARE_EDIT_BYTES__": "0",
+            "__SHARE_EDIT_CAP__": str(_SHARE_HISTORY_MAX_BYTES),
+            "__SHARE_STATUS__": "upload only",
+            "__SHARE_TTL__": str(ttl_left),
+            "__TRASH_RETENTION__": "0",
+            "__TRASH_RETENTION_SRC__": "default",
+            "__NOSCRIPT__": "<li>receive only — enable JavaScript to upload</li>",
+            "__ROOTS__": "[]",
+            "__DIRS__": "[]",
+            "__DIRMAP__": "{}",
+            "__FILES__": "[]",
+            "__RECV_VIEW__": "1",
+            "__RECV_CAP__": str(recv_cap),
+            "__RECV_BYTES__": str(recv_bytes),
+            "__RECV_FILES__": str(recv_files),
+            "__CSP_NONCE__": nonce,
+        })
         self._share_send_html(page, nonce=nonce)
         _share_touch(base.get("data_dir") or "", share["id"])
 

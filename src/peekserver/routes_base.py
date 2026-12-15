@@ -112,6 +112,7 @@ try:
     from .template import (
         _INDEX_TEMPLATE,
         _LOGIN_TEMPLATE,
+        _render_placeholders,
     )
     from .trash import (
         _trash_count_invalidate,
@@ -259,52 +260,53 @@ class _ServiceBase(_PreviewHandler):
         ns_note = _noscript_note(len(items))
         if ns_note:
             noscript += "\n" + ns_note
-        page = (_INDEX_TEMPLATE
-                .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
-                .replace("__SCOPE_TITLE__", _html_escape(name))
-                .replace("__SCOPE_ROOTS__", "")
-                .replace("__PAGE_TITLE__", _html_escape("PeekServer · " + name))
-                .replace("__TTL__", "—")
-                .replace("__TTL_LEFT__", "0")
-                .replace("__TOKEN__", token)
-                .replace("__CSRF__", "")
-                .replace("__USERNAME__", "public")
-                .replace("__BASE__", "/h/" + token)
-                .replace("__SERVICE__", "0")
-                .replace("__UPLOAD__", "0")
-                .replace("__WATCH_SIG__", "")
-                .replace("__EPOCH__", "")
-                .replace("__REV__", "null")
-                .replace("__SHOW_HIDDEN__", "0")
-                .replace("__ROOT_NAMES__", "{}")
-                .replace("__ROOT_IDS__", "{}")
-                .replace("__ROOT_READONLY__", "{}")
-                .replace("__RECV_VIEW__", "0")
-                .replace("__RECV_CAP__", "0")
-                .replace("__RECV_BYTES__", "0")
-                .replace("__RECV_FILES__", "0")
-                .replace("__TRASH_COUNT__", "0")
-                .replace("__SHARE_COUNT__", "0")
-                .replace("__HOSTING_COUNT__", "0")
-                .replace("__HOSTING_CAP__", "0")
-                .replace("__PLUGINS__", "[]")
-                .replace("__SHARE_VIEW__", "1")
-                .replace("__USB_VIEW__", "0")
-                .replace("__ADMIN_URL__", '""')
-                .replace("__HOST_VIEW__", "1")
-                .replace("__SHARE_ALLOW_EDIT__", "0")
-                .replace("__EDITED_COUNT__", "0")
-                .replace("__SHARE_EDIT_BYTES__", "0")
-                .replace("__SHARE_EDIT_CAP__", str(_SHARE_HISTORY_MAX_BYTES))
-                .replace("__SHARE_STATUS__", "read-only")
-                .replace("__SHARE_TTL__", "0")
-                .replace("__TRASH_RETENTION__", "0")
-                .replace("__TRASH_RETENTION_SRC__", "default")
-                .replace("__NOSCRIPT__", noscript)
-                .replace("__ROOTS__", "[]")
-                .replace("__DIRS__", "[]")
-                .replace("__FILES__", _json_for_script(files))
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_INDEX_TEMPLATE, {
+            "__ACCENT__": accent or _ACCENT_DEFAULT,
+            "__SCOPE_TITLE__": _html_escape(name),
+            "__SCOPE_ROOTS__": "",
+            "__PAGE_TITLE__": _html_escape("PeekServer · " + name),
+            "__TTL__": "—",
+            "__TTL_LEFT__": "0",
+            "__TOKEN__": token,
+            "__CSRF__": "",
+            "__USERNAME__": "public",
+            "__BASE__": "/h/" + token,
+            "__SERVICE__": "0",
+            "__UPLOAD__": "0",
+            "__WATCH_SIG__": "",
+            "__EPOCH__": "",
+            "__REV__": "null",
+            "__SHOW_HIDDEN__": "0",
+            "__ROOT_NAMES__": "{}",
+            "__ROOT_IDS__": "{}",
+            "__ROOT_READONLY__": "{}",
+            "__RECV_VIEW__": "0",
+            "__RECV_CAP__": "0",
+            "__RECV_BYTES__": "0",
+            "__RECV_FILES__": "0",
+            "__TRASH_COUNT__": "0",
+            "__SHARE_COUNT__": "0",
+            "__HOSTING_COUNT__": "0",
+            "__HOSTING_CAP__": "0",
+            "__PLUGINS__": "[]",
+            "__SHARE_VIEW__": "1",
+            "__USB_VIEW__": "0",
+            "__ADMIN_URL__": '""',
+            "__HOST_VIEW__": "1",
+            "__SHARE_ALLOW_EDIT__": "0",
+            "__EDITED_COUNT__": "0",
+            "__SHARE_EDIT_BYTES__": "0",
+            "__SHARE_EDIT_CAP__": str(_SHARE_HISTORY_MAX_BYTES),
+            "__SHARE_STATUS__": "read-only",
+            "__SHARE_TTL__": "0",
+            "__TRASH_RETENTION__": "0",
+            "__TRASH_RETENTION_SRC__": "default",
+            "__NOSCRIPT__": noscript,
+            "__ROOTS__": "[]",
+            "__DIRS__": "[]",
+            "__FILES__": _json_for_script(files),
+            "__CSP_NONCE__": nonce,
+        })
         self._share_send_html(page, nonce=nonce)
 
     def _handle_hosting_publish(self, st):
@@ -429,25 +431,26 @@ class _ServiceBase(_PreviewHandler):
     def _render_login(self, csrf, hint=None, next_path="/", cookies=(), wait=0,
                       error=False, accent=None):
         nonce = _csp_nonce()
-        page = (_LOGIN_TEMPLATE
-                .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
-                .replace("__MODE__", "login")
-                .replace("__FORM_ACTION__", "/login")
-                .replace("__FORM_CLASS__", "")
-                .replace("__VERSION__", _PEEK_VERSION)
-                .replace("__CSRF__", _html_escape(csrf))
-                .replace("__NEXT__", _html_escape(next_path))
-                .replace("__FIELD__", "password")
-                .replace("__INPUT_NAME__", "password")
-                .replace("__INPUT_ATTRS__",
-                         'type="password" autocomplete="current-password" aria-label="密码"')
-                .replace("__SUBMIT__", "login")
-                .replace("__ENDED__", "")
-                .replace("__FOOTER__", "ready")
-                .replace("__HINT__", _html_escape(hint or "登录后访问允许根目录"))
-                .replace("__WAIT__", str(max(0, int(wait))))
-                .replace("__HINT_CLASS__", " error" if error else "")
-                .replace("__CSP_NONCE__", nonce))
+        page = _render_placeholders(_LOGIN_TEMPLATE, {
+            "__ACCENT__": accent or _ACCENT_DEFAULT,
+            "__MODE__": "login",
+            "__FORM_ACTION__": "/login",
+            "__FORM_CLASS__": "",
+            "__VERSION__": _PEEK_VERSION,
+            "__CSRF__": _html_escape(csrf),
+            "__NEXT__": _html_escape(next_path),
+            "__FIELD__": "password",
+            "__INPUT_NAME__": "password",
+            "__INPUT_ATTRS__":
+                'type="password" autocomplete="current-password" aria-label="密码"',
+            "__SUBMIT__": "login",
+            "__ENDED__": "",
+            "__FOOTER__": "ready",
+            "__HINT__": _html_escape(hint or "登录后访问允许根目录"),
+            "__WAIT__": str(max(0, int(wait))),
+            "__HINT_CLASS__": " error" if error else "",
+            "__CSP_NONCE__": nonce,
+        })
         extra = {"Cache-Control": "no-store",
                  "Content-Security-Policy": _login_csp(nonce),
                  "X-Frame-Options": "DENY"}

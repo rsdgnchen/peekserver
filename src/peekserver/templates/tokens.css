@@ -105,6 +105,8 @@
   --pv-resizer-w: 6px;
   --topbar-h: 38px;
   --cmdbar-h: 38px;
+  /* 等宽字体行盒内字形视觉中心偏低，顶栏整行文字共用的一次性补偿*/
+  --topbar-text-shift: -1.5px;
 
   /* ---------- component sizes / layout  ----------*/
   --control-xs: 18px;

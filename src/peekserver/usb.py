@@ -40,7 +40,7 @@ try:
     from .routes_base import _ServiceBase
     from .routes_files import _FileRoutes
     from .settings import _ACCENT_DEFAULT, _accent_current
-    from .template import _SHARE_UNLOCK_TEMPLATE
+    from .template import _SHARE_UNLOCK_TEMPLATE, _render_placeholders
 except ImportError:
     pass  # 合并模式：名字由先前拼接的模块提供
 
@@ -481,24 +481,25 @@ def _usb_absent_page(st):
     data_dir = (st or {}).get("data_dir") or ""
     accent = _accent_current(data_dir) if data_dir else _ACCENT_DEFAULT
     hint = "USB 未插入，插入后自动刷新"
-    page = (_SHARE_UNLOCK_TEMPLATE
-            .replace("__ACCENT__", accent or _ACCENT_DEFAULT)
-            .replace("__MODE__", "share")
-            .replace("__FORM_ACTION__", "#")
-            .replace("__FORM_CLASS__", " static")
-            .replace("__VERSION__", _PEEK_VERSION)
-            .replace("__CSRF__", "")
-            .replace("__NEXT__", "")
-            .replace("__FIELD__", "usb")
-            .replace("__INPUT_NAME__", "code")
-            .replace("__INPUT_ATTRS__", 'type="text" disabled')
-            .replace("__SUBMIT__", "open")
-            .replace("__ENDED__", "absent")
-            .replace("__FOOTER__", "no device")
-            .replace("__HINT__", hint)
-            .replace("__WAIT__", "0")
-            .replace("__HINT_CLASS__", " error")
-            .replace("__CSP_NONCE__", nonce))
+    page = _render_placeholders(_SHARE_UNLOCK_TEMPLATE, {
+        "__ACCENT__": accent or _ACCENT_DEFAULT,
+        "__MODE__": "share",
+        "__FORM_ACTION__": "#",
+        "__FORM_CLASS__": " static",
+        "__VERSION__": _PEEK_VERSION,
+        "__CSRF__": "",
+        "__NEXT__": "",
+        "__FIELD__": "usb",
+        "__INPUT_NAME__": "code",
+        "__INPUT_ATTRS__": 'type="text" disabled',
+        "__SUBMIT__": "open",
+        "__ENDED__": "absent",
+        "__FOOTER__": "no device",
+        "__HINT__": hint,
+        "__WAIT__": "0",
+        "__HINT_CLASS__": " error",
+        "__CSP_NONCE__": nonce,
+    })
     return page.encode("utf-8"), nonce
 
 
