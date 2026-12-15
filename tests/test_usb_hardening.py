@@ -11,7 +11,7 @@
   Host 缺失/空/多冒号/重复一律拒绝；`/pv` CSP 带 `frame-ancestors 'self'` 与
   `sandbox allow-scripts`。
 
-启动/请求模式复用 `tests/test_server.py::TestUsbMode`：真起
+启动/请求模式复用 `tests/test_usb_mode.py::TestUsbMode`：真起
 `peekserver.py usb ... --allow-plain-dir` 子进程 + 真 HTTP。每个用例独立临时目录与
 端口、结束清理子进程。旧代码（0.71.3）上这些用例应 FAIL，修复后 PASS。
 """

@@ -1,4 +1,4 @@
-"""tests/test_server.py 拆分后的公共底座。
+"""测试公共底座（原 tests/test_server.py 按域拆分后的共享部分）。
 
 本模块不是 test_*.py，`unittest discover tests/` 不会收集它：这里只放共享 fixture、
 两个 TestCase 基类（不含 test 方法）和浏览器/节点探针执行器。测试文件用
