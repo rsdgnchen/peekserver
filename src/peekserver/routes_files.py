@@ -35,7 +35,7 @@ try:
         _fs_restore,
         _fs_transfer_plan,
     )
-    from .preview import (
+    from .preview_state import (
         _editable_file,
         _register_files,
         _renamable_file,

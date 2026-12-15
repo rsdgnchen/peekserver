@@ -17408,96 +17408,35 @@ def _plugin_path_csp(plugin, html=False, nonce=None):
         csp += "; sandbox allow-scripts allow-forms allow-downloads allow-popups"
     return csp
 
-# === peekserver module: preview.py ===
-# preview.py — 预览渲染 + 常驻服务的索引状态
-# 预览模式（serve/无参）与服务模式（run）共用同一套页面渲染器；服务模式额外用
-# _service_state/_refresh/_scan 维护根/目录索引，故这两块放同一模块避免 preview→server 环。
-# HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
+# === peekserver module: preview_state.py ===
+# preview_state.py — 预览/服务共享的状态与文件条目助手
+# raw key/map、目录遍历、条目/登记、/pv token/CSP 与小工具；_PreviewHandler 仍在 preview.py。
+# 依赖方向：core 在前；preview.py 从本模块导入。
 
 try:
-    from .auth import _auth_connect, _auth_const_eq, _csp_nonce, _page_csp
-    from .config import PEEK_HOST, PEEK_PORT, PEEK_TTL
     from .core import (
-        _AUDIO_EXTS,
-        _CONTENT_TYPES,
         _DISK_EXTS,
         _EDIT_EXTS,
         _PV_DATA_DIRNAME,
         _STATE_LOCK,
         _TRASH_DIR,
-        _USB_MARKER,
-        _VIDEO_EXTS,
-        _ZIP_TEXT_EXTS,
-        _BoundedThreadingHTTPServer,
         _bump_index_rev,
-        _cached_target_ok,
-        _detect_lan_ip,
-        _display_path,
-        _expand_paths,
         _index_type,
-        _is_protected,
         _raw_parts,
-        _read_state_at,
-        _root_alias,
-        _sniff_text,
-        _temp_unmark,
         _within_roots,
-        _write_state_at,
-    )
-    from .hosting import (
-        _HOSTING_ACTIVE_CSP,
-        _hosting_cap_mode,
-        _hosting_reserve,
-        _hosting_settle,
-    )
-    from .plugins import _resolve_plugins
-    from .settings import _ACCENT_DEFAULT, _accent_current
-    from .shares import (
-        _SHARE_HISTORY_MAX_BYTES,
-        _SHARE_RECV_NAME_RETRY,
-        _share_recv_name,
-    )
-    from .template import _INDEX_TEMPLATE, _SINGLE_MEDIA_BODY, _SINGLE_OVERLAY, _TOOL_CSS, _render_placeholders
-    from .trash import _trash_count
-    from .upload import (
-        _SERVE_UPLOAD_MAX_FILES,
-        _SERVE_UPLOAD_RESERVE,
-        _ContentLengthReader,
-        _upload_boundary,
-        _upload_publish,
-        _upload_receive,
-        _upload_rel_parts,
-        _upload_sanitize_name,
-        _UploadError,
     )
 except ImportError:
-    pass  # 合并模式：auth/config/core/... 先拼接，名字已在全局空间
+    pass  # 合并模式：core 先拼接，名字已在全局空间
 
 import base64
-import errno
-import getpass
 import hashlib
 import hmac
-import http.cookies
-import http.server
-import ipaddress
 import json
 import os
-import re
-import secrets
-import shutil
-import socket
-import sqlite3
 import stat
-import sys
 import threading
 import time
-import zipfile
-from html import escape as _html_escape
-from urllib.parse import parse_qs as _parse_qs
 from urllib.parse import quote as _quote
-from urllib.parse import unquote as _unquote
-from urllib.parse import urlsplit as _urlsplit
 
 _PER_PAGE = 100  # 客户端默认每页条数；serve 返回的 pages 按它估算，仅供参考
 # 单次预览文件数硬保护（防病态输入；正常集合由分页承载，不再设小上限）
@@ -18040,35 +17979,6 @@ def _client_files_snapshot(st):
         return files, int(st.get("index_rev") or 0)
 
 
-def _zip_compress_type(path):
-    """批量下载里单个条目的压缩方式。
-
-    只对**文本类**用 `ZIP_DEFLATED`（含无扩展名但头部无 NUL 的嗅探文本，同），其余一律
-    `ZIP_STORED`：ROM/视频/图片/归档本身已压缩或致密，deflate 收益≈0 却要白烧 CPU。
-    """
-    ext = os.path.splitext(path)[1].lower()
-    if ext in _ZIP_TEXT_EXTS:
-        return zipfile.ZIP_DEFLATED
-    if not ext and _sniff_text(path):
-        return zipfile.ZIP_DEFLATED
-    return zipfile.ZIP_STORED
-
-
-# 文件夹打包下载的安全边界。页面分页只是显示，不构成递归上限；缓存目录
-# （node_modules/venv 等）可以远超一页，所以必须在服务端收集阶段设硬边界。
-_ZIP_MAX_FILES = 10000
-_ZIP_MAX_DIRS = 20000
-_ZIP_MAX_BYTES = 10 * 1024 ** 3
-_ZIP_WARN_FILES = 1000
-_ZIP_WARN_BYTES = 2 * 1024 ** 3
-_ZIP_MAX_DEPTH = 32
-_ZIP_LOCK = threading.Lock()          # 同一时间只跑一个实际打包，防多标签/连点叠 IO
-_ZIP_PLAN_TTL = 120                   # plan 结果缓存：提交时不再重走目录，下载能立刻开始
-_ZIP_PLAN_MAX = 4
-_ZIP_PLANS = {}
-_ZIP_PLANS_LOCK = threading.Lock()
-
-
 # 服务模式 HTML/SVG 的沙箱预览。CSP sandbox 与 iframe sandbox 双保险；
 # connect/form/base/frame/object 全部关掉，脚本仍可执行但拿不到父页/cookie。
 _PV_CSP = (
@@ -18161,6 +18071,83 @@ def _pv_verify(st, token, sub):
     expected = hmac.new(secret, ("%s\0%s\0%d\0%d" % (alias, rel, flag, exp)).encode("utf-8"),
                         hashlib.sha256).digest()
     return (alias, rel, bool(flag)) if hmac.compare_digest(sig, expected) else None
+
+def _fmt_ttl_left(seconds):
+    """剩余秒数 → mm:ss（≥1 小时为 h:mm:ss）；页面 TTL 倒计时初值。"""
+    seconds = max(0, int(seconds))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return ("%d:%02d:%02d" % (h, m, s)) if h else ("%d:%02d" % (m, s))
+
+
+def _json_for_script(obj):
+    """内联 <script> 用的 JSON（B46，评审）。
+
+    `json.dumps` 不转义 `<`/`>`/`&`——目录里一个名为
+    `a</script><script>…</script>` 的文件就能闭合模板里的 `<script>` 标签并注入
+    JS（可读走 URL 里的 token 并外发预览文件），与"固定模板防 XSS"的承诺相反。
+    这里把三个字符转成 \\u 形式（JSON 与 JS 字符串字面量都合法）。
+    """
+    return (json.dumps(obj, ensure_ascii=True)
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026"))
+
+# === peekserver module: preview_zip.py ===
+# preview_zip.py — 批量打包下载/计划/压缩边界
+# 只放 zip 相关的收集与 plan 辅助；HTTP 分发、_handle_zip/_write_zip 仍在 preview.py。
+# 依赖方向：core/auth 在前；preview.py 从本模块导入。
+
+try:
+    from .auth import _auth_const_eq
+    from .core import (
+        _STATE_LOCK,
+        _ZIP_TEXT_EXTS,
+        _is_protected,
+        _raw_parts,
+        _sniff_text,
+        _within_roots,
+    )
+except ImportError:
+    pass  # 合并模式：auth/core 先拼接，名字已在全局空间
+
+import hashlib
+import os
+import re
+import secrets
+import stat
+import threading
+import time
+import zipfile
+
+
+def _zip_compress_type(path):
+    """批量下载里单个条目的压缩方式。
+
+    只对**文本类**用 `ZIP_DEFLATED`（含无扩展名但头部无 NUL 的嗅探文本，同），其余一律
+    `ZIP_STORED`：ROM/视频/图片/归档本身已压缩或致密，deflate 收益≈0 却要白烧 CPU。
+    """
+    ext = os.path.splitext(path)[1].lower()
+    if ext in _ZIP_TEXT_EXTS:
+        return zipfile.ZIP_DEFLATED
+    if not ext and _sniff_text(path):
+        return zipfile.ZIP_DEFLATED
+    return zipfile.ZIP_STORED
+
+
+# 文件夹打包下载的安全边界。页面分页只是显示，不构成递归上限；缓存目录
+# （node_modules/venv 等）可以远超一页，所以必须在服务端收集阶段设硬边界。
+_ZIP_MAX_FILES = 10000
+_ZIP_MAX_DIRS = 20000
+_ZIP_MAX_BYTES = 10 * 1024 ** 3
+_ZIP_WARN_FILES = 1000
+_ZIP_WARN_BYTES = 2 * 1024 ** 3
+_ZIP_MAX_DEPTH = 32
+_ZIP_LOCK = threading.Lock()          # 同一时间只跑一个实际打包，防多标签/连点叠 IO
+_ZIP_PLAN_TTL = 120                   # plan 结果缓存：提交时不再重走目录，下载能立刻开始
+_ZIP_PLAN_MAX = 4
+_ZIP_PLANS = {}
+_ZIP_PLANS_LOCK = threading.Lock()
 
 
 def _zip_arcnames(st, paths):
@@ -18430,213 +18417,443 @@ def _zip_limit_error(picked):
         return "目录过大：目录数量超过上限，请缩小选择范围"
     return None
 
+# === peekserver module: preview_service.py ===
+# preview_service.py — run 模式的根/目录索引与刷新
+# _service_state/_refresh/_scan 等索引状态；_PreviewHandler 仍在 preview.py。
+# 依赖方向：preview_state 在前；preview.py 从本模块导入。
 
-def _is_ssh_session():
-    """SSH 会话判定：SSH_CONNECTION（sshd/dropbear 均设置）或 SSH_TTY。"""
-    return bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
+try:
+    from .auth import _auth_connect
+    from .core import (
+        _PV_DATA_DIRNAME,
+        _STATE_LOCK,
+        _USB_MARKER,
+        _bump_index_rev,
+        _is_protected,
+        _root_alias,
+        _within_roots,
+    )
+    from .preview_state import _register_files, _subdirs_of
+except ImportError:
+    pass  # 合并模式：auth/core/preview_state 先拼接，名字已在全局空间
+
+import hashlib
+import os
+import secrets
+import sqlite3
+import time
 
 
-def _usable_tunnel_addr(ip):
-    """该地址能否作为 ssh 转发目标：排除回环/链路本地/未指定/组播/保留。
-
-    与 `_usable_lan_ip` 的差别：这里**不排除公网地址**——正相反，公网/VPS 地址才是
-    `ssh -L` 的主场景；而被排除的是"转发过去也没有意义"的回环（含 `::1`）与
-    "客户端不可能路由到"的链路本地/未指定。
-    """
+def _service_publish_dirs(st, root):
+    """发布某个根的直接子目录（服务模式：跳软链；隐藏项目默认跳过， 可开）。"""
     try:
-        a = ipaddress.ip_address(ip)
-    except ValueError:
-        return False
-    return not (a.is_loopback or a.is_link_local or a.is_unspecified
-                or a.is_multicast or a.is_reserved)
+        real = os.path.realpath(root)
+    except OSError:
+        return []
+    if (os.path.islink(root) or real != root
+            or not _within_roots(real, st.get("roots_real") or [])):
+        return []
+    with _STATE_LOCK:
+
+        recs = [rec for rec in _subdirs_of(
+            root, st["roots_real"], no_symlink=True,
+            show_hidden=bool(st.get("show_hidden")))
+            if not _is_protected(st, rec["path"])]
+        out = []
+        for rec in recs:
+            did = st["dir_ids"].get(rec["path"])
+            if did is None:
+                did = "d%d" % st["next_dir"]
+                st["next_dir"] += 1
+                st["dir_ids"][rec["path"]] = did
+            st["dir_paths"][did] = rec["path"]
+            out.append(dict(rec, id=did))
+        st["dirs"][root] = out
+        return out
 
 
-def _ssh_connection_addr():
-    """从 `SSH_CONNECTION` 取**服务端地址**（第 3 字段）——ssh 转发目标的首选。
+def _service_scan_dir(st, path):
+    """扫描一个目录的直属普通文件（跳过隐藏项与软链），登记进状态。
 
-    格式 `<客户端IP> <客户端端口> <服务端IP> <服务端端口>`（未知字段为 `UNKNOWN`）。
-    取第 3 字段的理由：它是**客户端当初连通的那个地址**，必然可达；而本机网卡探测
-    在"公网进、NIC 只有私网"（云主机 / 1:1 NAT / 容器，见  边界）时会给出一个
-    客户端根本够不到的地址。第 1 字段是客户端地址，对"连回来"没有意义，故不用。
+    返回 `(entries, 新增数)`；失败分支也返回 `([], 0)`（调用方 `_handle_ls` 会直接
+    解包，旧版 `return 0` 在目录消失时抛 TypeError 断连）。
 
-    **`SSH_CONNECTION` 是不可信输入**（由环境注入，可被设成任意串），故这里只接受
-    严格合法的 IP；任何异常/非法/回环/`UNKNOWN` 一律返回 None——调用方回退网卡探测。
-    永不抛异常。
+    `os.scandir` 的 DirEntry 缓存 `is_file/stat`，并把 stat 直接交给
+    `_register_files`，避免 listdir + 逐项 islink/isfile/stat 的重复系统调用。
+    入口复查 realpath/归属，缓存目录被换成根外软链时不再扫描。
     """
-    raw = os.environ.get("SSH_CONNECTION", "")
-    if not raw.strip():
-        return None
-    parts = raw.split()
-    cand = parts[2] if len(parts) >= 3 else ""
-    if cand and _usable_tunnel_addr(cand):
-        return cand
-    return None
-
-
-def _ssh_connection_port():
-    """从 `SSH_CONNECTION` 取**客户端源端口**（第 2 字段，非 sshd 监听端口）。
-
-    只是给客户端 `-p` 补一条可选提示——sshd 的监听端口从环境里拿不到。
-    非法/未知 → None。
-    """
-    parts = os.environ.get("SSH_CONNECTION", "").split()
-    if len(parts) < 2:
-        return None
+    roots = st.get("roots_real") or []
     try:
-        port = int(parts[1])
-    except (TypeError, ValueError):
-        return None
-    return port if 0 < port < 65536 else None
+        real = os.path.realpath(path)
+    except OSError:
+        return [], 0
+    if (os.path.islink(path) or real != path or not _within_roots(real, roots)
+            or _is_protected(st, real)):
+        return [], 0
+    paths = []
+    try:
+        with os.scandir(path) as it:
+            for entry in sorted(it, key=lambda e: e.name):
+                if entry.name == _PV_DATA_DIRNAME or _is_protected(st, entry.path):
+                    continue
+                # USB 寻盘标记是保留名，不进 files/raw_map（隐藏开关也不发布）。
+                if st.get("usb") and entry.name == _USB_MARKER:
+                    continue
+                if entry.name.startswith(".") and not st.get("show_hidden"):
+                    continue
+                try:
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        continue
+                    stat_result = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                paths.append((entry.path, stat_result))
+    except OSError:
+        return [], 0
+    entries, count = _register_files(st, paths, no_symlink=True, trusted=True)
+    return entries, count
 
 
-def _suggested_login_user():
-    """隧道命令里建议的登录名：`SUDO_USER` → `getpass.getuser()` → `$USER`。
+def _service_scan_top_files(st):
+    """扫描每个允许根的直属普通文件（启动时用）。"""
+    total = 0
+    for root in st["roots_real"]:
+        result = _service_scan_dir(st, root)
+        if isinstance(result, tuple):
+            total += result[1]
+    return total
 
-    **为什么不用 `whoami`**（实测否决）：`whoami` 回答"进程有效 UID 叫什么"，而这里是
-    "你当初用哪个账号 SSH 登进来的"——`user` 登入后 `sudo peek` 时 `whoami` 给 **root**、
-    `SUDO_USER` 给 **user**（`getpass` 也跟着 `USER=root` 走），两者在 `sudo`/服务账号下
-    **必然分叉**；且外部命令还要吃"缺命令优雅降级"与 **PATH 劫持**（输出直接进一条给人
-    复制执行的命令）两条纪律。故这里纯 stdlib、零子进程。
 
-    返回值只放宽到 shell 安全字符集（`[A-Za-z0-9._-]`，不以 `-` 开头）：它会被拼进一条
-    **用户会直接执行**的命令，域/反斜杠账号名宁可退回 None（命令仍打印，冒号前留空由用户补），
-    也不冒险拼出可被 shell 解析成别的东西的串。定位是**建议值**，必要时用户改一个词。
+def _service_state(roots, show_hidden=False, protected_paths=(), usb=False):
+    """构建常驻服务的可浏览状态：每个允许根的直属文件/目录，按需再展开。
+
+    `usb=True` 让扫描在首轮就把 `_USB_MARKER` 当保留名跳过（隐藏开关重建索引时
+    USB 标志还没机会后置，必须在构建期带上）。
     """
-    name = ""
-    if hasattr(os, "getuid") and os.getuid() != 0:
-        name = os.environ.get("SUDO_USER", "").strip()
-    if not name:
+    roots_real = [root["path"] for root in roots]
+    protected = []
+    for raw in protected_paths or ():
+        if not raw:
+            continue
         try:
-            name = (getpass.getuser() or "").strip()
-        except (ImportError, KeyError, OSError):
-            name = ""
-    if not name:
-        name = os.environ.get("USER", "").strip()
-    if not re.match(r"^[A-Za-z0-9._][A-Za-z0-9._-]*$", name):
-        return None
-    return name
+            path = os.path.realpath(str(raw))
+        except OSError:
+            continue
+        if not _within_roots(path, roots_real):
+            continue
+        if path not in protected:
+            protected.append(path)
+    st = {
+        "service": True,
+        # USB 面标记，构建期就要参与扫描过滤（见 docstring）。
+        "usb": bool(usb),
+        "show_hidden": bool(show_hidden),
+        # 服务自身数据/配置/插件目录；即使 show_hidden 也不发布/不写。
+        "protected_paths": protected,
+        # 0.41.1：索引代数。每次重建（隐藏开关）或重启都换新值；页面随写请求回传，
+        # 不匹配即 409「索引已过期」——防止旧标签页的 key/dir_id 落到重建后的另一份索引。
+        "epoch": secrets.token_hex(8),
+        # 索引修订号；写路径单调递增，`/refresh?since=` 用它判变更。
+        "index_rev": 0,
+        "prefix": "/",
+        "token": "",
+        "single": None,
+        "single_media": False,
+        "files": {},
+        "names": {},
+        "raw_map": {},
+        "raw_aliases": [_root_alias(roots_real, root) for root in roots_real],
+        "roots_real": roots_real,
+        "roots": list(roots_real),
+        "root_names": {root["path"]: root["name"] for root in roots},
+        # 只读根与上传目标 id——浏览器只能传 id，不能传路径。
+        "root_read_only": {root["path"]: bool(root.get("read_only")) for root in roots},
+        "root_ids": {},
+        "upload": {},
+        # 真正"打开过"的目录（`/ls` 成功列过）；刷新只重扫这些 + 根，
+        # 否则会把仅发布给树的目录也递归扫下去——用户连点刷新会一层层冒出新文件。
+        "loaded_dirs": {},
+        "dir_ids": {},
+        "dir_paths": {},
+        "dirs": {},
+        "next_dir": 1,
+        "next_key": 1,
+        "by_abspath": {},
+        "expand": {},
+        "ttl_note": "",
+        "expires": None,
+        "no_symlink": True,
+        "force_download_html": True,
+        # trash 计数与完整 items 缓存。
+        "trash_count_cache": None,
+        "trash_items_cache": None,
+        # 目录 mtime 签名；未变化时 /refresh 不再重扫/回全量。
+        "dir_sig": {},
+        "last_full_refresh": 0.0,
+        # 扫描时缓存的 root/rel/alias/size/mt；页面每文件只 stat 一次。
+        "file_meta": {},
+    }
+    root_sigs = {}
+    for root in roots_real:
+        try:
+            root_sigs[root] = os.stat(root).st_mtime_ns
+        except OSError:
+            pass
+    for root in roots_real:
+        _service_publish_dirs(st, root)
+        # 根自身也要有一个 dir_id：上传接口只收 id，顶层（未进入子目录）也要能定位。
+        rid = "d%d" % st["next_dir"]
+        st["next_dir"] += 1
+        st["root_ids"][root] = rid
+        st["dir_paths"][rid] = root
+    _service_scan_top_files(st)
+    st["dir_sig"] = root_sigs
+    st["last_full_refresh"] = time.time()
+    return st
 
 
-def _tunnel_hint(bind_host, addr, user, port, token=""):
-    """服务端侧能拼出的 `ssh -L` 转发命令；不适用时返回 None。
+def _index_sig(st):
+    """当前索引的轻量签名（file_meta 的 path/size/mt_ns + 目录 id/path）。
 
-    只在"**绑定回环**、且能确定一个非回环地址"时给——那正是浏览器在本机、而服务在
-    远端/回环的场景（SSH×非私网 / 探测失败 / NAT 主机）。局域网直连（`0.0.0.0` + 私网）
-    与本机会话**不给**：前者的 URL 已经直接可达，后者浏览器就在同一台机器（避免噪音、
-    不与既有提示抢注意力）。
-
-    命令里的两个刻意选择：
-    - 端口用**真实随机端口**（`<port>`），不是模板值；
-    - `-o ExitOnForwardFailure=yes`：客户端那个监听口被占时 ssh **立刻失败**，而不是
-      "登录成功却没转发"——那会又造出一条"看着像可用"的假链接（本项目已踩过同类）。
-    `user` 为 None 时冒号前留空（`@addr` 仍合法、可执行，用户补一个词即可）。
+    只在 full scan 前后比较；不 stat 文件，不参与页面输出。
     """
-    try:
-        port = int(port)
-    except (TypeError, ValueError):
-        return None
-    if not (0 < port < 65536):
-        return None
-    if (bind_host or "") not in ("127.0.0.1", "::1", "localhost"):
-        return None
-    if not addr or not _usable_tunnel_addr(addr):
-        return None
-    cmd = ("ssh -N -o ExitOnForwardFailure=yes -L %d:localhost:%d %s@%s"
-           % (port, port, user or "", addr))
-    if token:
-        cmd += "   # 然后浏览器打开 http://127.0.0.1:%d/%s/" % (port, token)
-    port_hint = _ssh_connection_port()
-    if port_hint and port_hint != 22:
-        cmd += "（若 sshd 非 22 端口，自行加 -p：本次 SSH 客户端源端口 %d 仅供参考）" % port_hint
-    return cmd
+    h = hashlib.sha256()
+    h.update(b"1" if st.get("show_hidden") else b"0")
+    meta = st.get("file_meta") or {}
+    # 读侧在 _STATE_LOCK 内快照，避免迭代 dict 视图时被写侧改大小（RLock 可重入）。
+    with _STATE_LOCK:
+        file_paths = list((st.get("files") or {}).values())
+        dir_items = [(parent, list(recs)) for parent, recs in
+                     list((st.get("dirs") or {}).items())]
+    for path in sorted(file_paths):
+        m = meta.get(path) or {}
+        h.update(("%s\0%d\0%d\n" % (
+            path, int(m.get("size") or 0), int(m.get("mt_ns") or 0))
+        ).encode("utf-8", "replace"))
+    for parent, recs in dir_items:
+        for rec in recs:
+            h.update(("%s\0%s\n" % (rec.get("id", ""), rec.get("path", ""))
+                      ).encode("utf-8", "replace"))
+    return h.hexdigest()
 
 
-def _resolve_serve_port(explicit=None):
-    """监听端口：`--port` > `PEEK_PORT` > 0（内核在系统临时端口范围内分配）。
+def _service_refresh_files(st, force=False):
+    """常驻服务刷新：重扫**根 + 用户真正打开过的目录**，并补发新子目录。
 
-    **越界/非数字一律报错，绝不静默退回随机口**：静默换口会让云安全组那类"按端口放行"
-    的规则再次悄悄失效——那正是本能力要消灭的失败模式。故这里与 `_resolve_preview_host`
-    的"尽力而为、永不抛"**刻意相反**：端口是用户显式意图，模糊不得。
+     只重扫根直属文件太窄； 改成扫"所有已发布目录"又太宽——`dir_paths` 里有大量
+    仅用于画树的目录，每刷新一次就往下多扫一层，用户连点刷新会不断冒出"新文件"（真机
+    实测：35→55→19→5→0）。现在只扫 `loaded_dirs`（`/ls` 成功列过的目录）+ 根；新子目录
+    照旧发布进树，但内容等真正打开再登记（保持懒加载，也避免一次刷新爬完整棵树）。
 
-    0 是合法值（= 交给内核，行为同旧版）；范围 1–65535。无效显式值（TypeError/非法
-    字符串/空白）同样报错，不做猜测。
+    每轮先 stat 目录 mtime；未变化且未到 60s full reconcile 时直接跳过重扫。
+    返回 `(added, changed)`；`changed=False` 时调用方只回小响应，不传全量索引。
     """
-    raw = explicit if explicit is not None else PEEK_PORT
-    try:
-        port = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError("无效端口: %r（应为 1-65535 的整数，或 0=自动分配）" % (raw,))
-    if port != 0 and not (1 <= port <= 65535):
-        raise ValueError("无效端口: %s（应为 1-65535，或 0=自动分配）" % port)
-    return port
-
-
-def _bind_error_detail(host, port, exc):
-    """监听失败的可操作文案：别让用户面对裸 `Address already in use` 去猜。
-
-    三种最常见病因分开说：端口被占（固定口下**必须**点明"可能是另一个 peek 实例"）、
-    地址不属于本机（云主机公网 IP 不在网卡上的典型报错，见）、其余原样回传。
-    """
-    detail = " %s" % (exc or "")
-    if getattr(exc, "errno", None) == errno.EADDRINUSE:
-        return ("端口 %s 已被占用（可能是另一个 peek 实例，或其他服务占用了该端口）——"
-                "换一个 --port，或先 `peekserver close --all`" % port)
-    if getattr(exc, "errno", None) == errno.EADDRNOTAVAIL:
-        return ("地址 %s 不属于本机（云主机的公网 IP 常不在网卡上，见 README「云主机」）%s"
-                % (host, detail))
-    return detail.strip()
-
-
-def _resolve_preview_host(explicit=None):
-    """预览监听地址解析：显式参数 > PEEK_HOST env > SSH×私网 → 0.0.0.0 > 127.0.0.1。
-
-    - explicit：调用方显式指定（AI 工具 host 参数 / ds -P --host）——永远最高优先；
-    - env：PEEK_HOST 已设置（shell profile 钉死机器策略）→ 直接采用；
-    - SSH 会话 × 默认路由私网 IP → 0.0.0.0：无头盒子的主场景（本机无浏览器、
-      暴露面=局域网），返回的 URL 即局域网地址——**打印即披露**，不存在暗地暴露；
-    - 其余（本机会话有浏览器不需要 / 公网 IP VPS 不安全 / 探测失败）→ 127.0.0.1（最小暴露）。
-
-    已知误判（文档写明，env/旗标兜底）：云上 1:1 NAT（网卡私网实际半公开 VPC）
-    会判"私网"；多宿主只按默认路由判。永不抛异常。
-    """
-    if explicit:
-        if not isinstance(explicit, str) or not explicit.strip():
-            return explicit  # 非字符串/空白显式值：原样交回调用方类型校验（保留无效监听地址报错）
-        return explicit.strip()
-    if os.environ.get("PEEK_HOST"):
-        return os.environ["PEEK_HOST"].strip()
-    if _is_ssh_session():
-        ip = _detect_lan_ip()
-        if ip:
+    with _STATE_LOCK:
+        now = time.time()
+        full = bool(force) or (now - float(st.get("last_full_refresh") or 0) >= 60)
+        sig_before = _index_sig(st) if full else None
+        added = 0
+        changed = False
+        sigs = st.setdefault("dir_sig", {})
+        paths = set(st.get("roots_real") or []) | set((st.get("loaded_dirs") or {}).keys())
+        for path in sorted(paths):
+            if not os.path.isdir(path):
+                continue
             try:
-                if not ipaddress.ip_address(ip).is_private:
-                    return PEEK_HOST  # 公网 IP（VPS 类）：回环保守
-                return "0.0.0.0"
-            except ValueError:
-                pass  # 非法 IP 形态：保守回环
-    return PEEK_HOST
+                real = os.path.realpath(path)
+            except OSError:
+                continue
+            if (os.path.islink(path) or real != path
+                    or not _within_roots(real, st.get("roots_real") or [])):
+                continue
+            try:
+                sig = os.stat(path).st_mtime_ns
+            except OSError:
+                continue
+            dir_changed = sigs.get(path) != sig
+            if not full and not dir_changed:
+                continue
+            # 先取 sig 再扫描：扫描期间的新增会让下一轮看到新 mtime，不会漏。
+            _service_publish_dirs(st, path)     # 新子目录补发 id（已存在的不换号）
+            added += _service_scan_dir(st, path)[1]
+            sigs[path] = sig
+            if dir_changed:
+                changed = True
+        if full:
+            # full 只用来兜内容-only 修改；签名没变就不回 1.2MB 全量。
+            if _index_sig(st) != sig_before:
+                changed = True
+            st["last_full_refresh"] = now
+        if changed:
+            _bump_index_rev(st)      # 外部改动也要让其他客户端看到
+            return added, changed
+        return added, changed
 
 
-def _fmt_ttl_left(seconds):
-    """剩余秒数 → mm:ss（≥1 小时为 h:mm:ss）；页面 TTL 倒计时初值。"""
-    seconds = max(0, int(seconds))
-    h, rem = divmod(seconds, 3600)
-    m, s = divmod(rem, 60)
-    return ("%d:%02d:%02d" % (h, m, s)) if h else ("%d:%02d" % (m, s))
+def _service_rebuild_index(st, show_hidden):
+    """切换隐藏文件显示后**从根重建服务索引**（页面随后 reload）。
 
-
-def _json_for_script(obj):
-    """内联 <script> 用的 JSON（B46，评审）。
-
-    `json.dumps` 不转义 `<`/`>`/`&`——目录里一个名为
-    `a</script><script>…</script>` 的文件就能闭合模板里的 `<script>` 标签并注入
-    JS（可读走 URL 里的 token 并外发预览文件），与"固定模板防 XSS"的承诺相反。
-    这里把三个字符转成 \\u 形式（JSON 与 JS 字符串字面量都合法）。
+    只替换可浏览字段，保留 auth/data_dir/upload/trash 等运行时配置；`loaded_dirs`
+    一并清空——隐藏项变化后重新进入目录即可，避免半新半旧的目录状态。
     """
-    return (json.dumps(obj, ensure_ascii=True)
-            .replace("<", "\\u003c")
-            .replace(">", "\\u003e")
-            .replace("&", "\\u0026"))
+    with _STATE_LOCK:
+        roots = [{"path": p,
+                  "name": (st.get("root_names") or {}).get(p, os.path.basename(p)),
+                  "read_only": bool((st.get("root_read_only") or {}).get(p))}
+                 for p in (st.get("roots_real") or [])]
+        fresh = _service_state(roots, show_hidden=bool(show_hidden),
+                               protected_paths=st.get("protected_paths") or [],
+                               usb=bool(st.get("usb")))
+        for key in ("files", "names", "raw_map", "raw_aliases", "roots_real", "roots",
+                    "root_names", "root_read_only", "root_ids", "dir_ids", "dir_paths",
+                    "dirs", "next_dir", "next_key", "by_abspath", "loaded_dirs",
+                    "show_hidden", "epoch", "protected_paths",
+                    "trash_count_cache", "trash_items_cache", "dir_sig",
+                    "last_full_refresh", "file_meta"):
+            st[key] = fresh[key]
+        _bump_index_rev(st)          # 重建索引（隐藏开关）也必须让旧 rev 失效
+        return st
+
+
+def _service_counts(st):
+    """索引/管理页的三个角标一次连接取齐（shares / hosting / edited）。"""
+    data_dir = st.get("data_dir")
+    zero = {"shares": 0, "hosting": 0, "edited": 0}
+    if not data_dir:
+        return zero
+    try:
+        conn = _auth_connect(data_dir)
+        try:
+            now = time.time()
+            shares = conn.execute(
+                "SELECT COUNT(*) FROM shares WHERE revoked_at=0 AND expires_at>?",
+                (now,)).fetchone()[0]
+            hosting = conn.execute("SELECT COUNT(*) FROM hosting").fetchone()[0]
+            edited = conn.execute(
+                "SELECT COUNT(*) FROM (SELECT 1 FROM share_revisions"
+                " GROUP BY share_id, ord)").fetchone()[0]
+            return {"shares": int(shares or 0), "hosting": int(hosting or 0),
+                    "edited": int(edited or 0)}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return zero
+
+# === peekserver module: preview.py ===
+# preview.py — 预览渲染 + 常驻服务的索引状态
+# 预览模式（serve/无参）与服务模式（run）共用同一套页面渲染器；服务模式额外用
+# _service_state/_refresh/_scan 维护根/目录索引，故这两块放同一模块避免 preview→server 环。
+# HTTP 路由分派与 _ServiceHandler 在 routes_base.py。
+
+try:
+    from .auth import _auth_const_eq, _csp_nonce, _page_csp
+    from .core import (
+        _AUDIO_EXTS,
+        _CONTENT_TYPES,
+        _STATE_LOCK,
+        _cached_target_ok,
+        _display_path,
+        _expand_paths,
+        _is_protected,
+        _raw_parts,
+        _read_state_at,
+        _temp_unmark,
+        _within_roots,
+        _write_state_at,
+    )
+    from .hosting import (
+        _HOSTING_ACTIVE_CSP,
+        _hosting_cap_mode,
+        _hosting_reserve,
+        _hosting_settle,
+    )
+    from .plugins import _resolve_plugins
+    from .preview_service import (
+        _service_counts,
+        _service_refresh_files,
+        _service_scan_dir,
+    )
+    from .preview_state import (
+        _HTTP_TIMEOUT,
+        _NOSCRIPT_MAX,
+        _PV_CSP,
+        _PV_CSP_ONLINE,
+        _SINGLE_INJECT_MAX,
+        _client_files,
+        _client_files_snapshot,
+        _download_ascii_name,
+        _editable_file,
+        _file_entry,
+        _fmt_ttl_left,
+        _force_download_html,
+        _json_for_script,
+        _noscript_note,
+        _preview_stderr_allowed,
+        _pv_request_allowed,
+        _pv_verify,
+        _raw_key,
+        _raw_lookup,
+        _register_files,
+        _renamable_file,
+        _state_base,
+        _state_prefix,
+        _subdirs_of,
+    )
+    from .preview_zip import (
+        _ZIP_LOCK,
+        _ZIP_MAX_BYTES,
+        _ZIP_MAX_FILES,
+        _ZIP_WARN_BYTES,
+        _ZIP_WARN_FILES,
+        _zip_arcnames,
+        _zip_collect,
+        _zip_compress_type,
+        _zip_dir_arcnames,
+        _zip_filename,
+        _zip_limit_error,
+        _zip_open_checked,
+        _zip_plan_store,
+        _zip_plan_take,
+    )
+    from .settings import _ACCENT_DEFAULT, _accent_current
+    from .shares import (
+        _SHARE_HISTORY_MAX_BYTES,
+        _SHARE_RECV_NAME_RETRY,
+        _share_recv_name,
+    )
+    from .template import _INDEX_TEMPLATE, _SINGLE_MEDIA_BODY, _SINGLE_OVERLAY, _TOOL_CSS, _render_placeholders
+    from .trash import _trash_count
+    from .upload import (
+        _SERVE_UPLOAD_MAX_FILES,
+        _SERVE_UPLOAD_RESERVE,
+        _ContentLengthReader,
+        _upload_boundary,
+        _upload_publish,
+        _upload_receive,
+        _upload_rel_parts,
+        _upload_sanitize_name,
+        _UploadError,
+    )
+except ImportError:
+    pass  # 合并模式：auth/config/core/... 先拼接，名字已在全局空间
+
+import hashlib
+import http.cookies
+import http.server
+import json
+import os
+import re
+import shutil
+import socket
+import stat
+import sys
+import time
+import zipfile
+from html import escape as _html_escape
+from urllib.parse import parse_qs as _parse_qs
+from urllib.parse import quote as _quote
+from urllib.parse import unquote as _unquote
+from urllib.parse import urlsplit as _urlsplit
 
 
 class _BodyError(Exception):
@@ -19973,6 +20190,227 @@ def _serve_watch_sig(st):
     blob = json.dumps(sorted(rows), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
 
+# === peekserver module: preview_serve.py ===
+# preview_serve.py — serve 预览服务、SSH/端口解析与服务锁
+# _PreviewServer 与 SSH/隧道/端口小工具；_PreviewHandler 仍在 preview.py。
+# 依赖方向：preview_state/preview 在前；preview_daemon 从本模块导入。
+
+try:
+    from .config import PEEK_HOST, PEEK_PORT, PEEK_TTL
+    from .core import (
+        _AUDIO_EXTS,
+        _VIDEO_EXTS,
+        _BoundedThreadingHTTPServer,
+        _detect_lan_ip,
+        _root_alias,
+    )
+    from .preview import _PreviewHandler
+    from .preview_state import (
+        _PER_PAGE,
+        _SINGLE_ASSET_MAX,
+        NO_SERVABLE_FILES_MSG,
+        _navigable_subdirs,
+        _raw_map_build,
+        _subdirs_of,
+    )
+    from .upload import _SERVE_UPLOAD_MAX_FILES
+except ImportError:
+    pass  # 合并模式：config/core/preview/preview_state/upload 先拼接，名字已在全局空间
+
+import errno
+import getpass
+import ipaddress
+import os
+import re
+import secrets
+import threading
+import time
+
+
+def _is_ssh_session():
+    """SSH 会话判定：SSH_CONNECTION（sshd/dropbear 均设置）或 SSH_TTY。"""
+    return bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
+
+
+def _usable_tunnel_addr(ip):
+    """该地址能否作为 ssh 转发目标：排除回环/链路本地/未指定/组播/保留。
+
+    与 `_usable_lan_ip` 的差别：这里**不排除公网地址**——正相反，公网/VPS 地址才是
+    `ssh -L` 的主场景；而被排除的是"转发过去也没有意义"的回环（含 `::1`）与
+    "客户端不可能路由到"的链路本地/未指定。
+    """
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return not (a.is_loopback or a.is_link_local or a.is_unspecified
+                or a.is_multicast or a.is_reserved)
+
+
+def _ssh_connection_addr():
+    """从 `SSH_CONNECTION` 取**服务端地址**（第 3 字段）——ssh 转发目标的首选。
+
+    格式 `<客户端IP> <客户端端口> <服务端IP> <服务端端口>`（未知字段为 `UNKNOWN`）。
+    取第 3 字段的理由：它是**客户端当初连通的那个地址**，必然可达；而本机网卡探测
+    在"公网进、NIC 只有私网"（云主机 / 1:1 NAT / 容器，见  边界）时会给出一个
+    客户端根本够不到的地址。第 1 字段是客户端地址，对"连回来"没有意义，故不用。
+
+    **`SSH_CONNECTION` 是不可信输入**（由环境注入，可被设成任意串），故这里只接受
+    严格合法的 IP；任何异常/非法/回环/`UNKNOWN` 一律返回 None——调用方回退网卡探测。
+    永不抛异常。
+    """
+    raw = os.environ.get("SSH_CONNECTION", "")
+    if not raw.strip():
+        return None
+    parts = raw.split()
+    cand = parts[2] if len(parts) >= 3 else ""
+    if cand and _usable_tunnel_addr(cand):
+        return cand
+    return None
+
+
+def _ssh_connection_port():
+    """从 `SSH_CONNECTION` 取**客户端源端口**（第 2 字段，非 sshd 监听端口）。
+
+    只是给客户端 `-p` 补一条可选提示——sshd 的监听端口从环境里拿不到。
+    非法/未知 → None。
+    """
+    parts = os.environ.get("SSH_CONNECTION", "").split()
+    if len(parts) < 2:
+        return None
+    try:
+        port = int(parts[1])
+    except (TypeError, ValueError):
+        return None
+    return port if 0 < port < 65536 else None
+
+
+def _suggested_login_user():
+    """隧道命令里建议的登录名：`SUDO_USER` → `getpass.getuser()` → `$USER`。
+
+    **为什么不用 `whoami`**（实测否决）：`whoami` 回答"进程有效 UID 叫什么"，而这里是
+    "你当初用哪个账号 SSH 登进来的"——`user` 登入后 `sudo peek` 时 `whoami` 给 **root**、
+    `SUDO_USER` 给 **user**（`getpass` 也跟着 `USER=root` 走），两者在 `sudo`/服务账号下
+    **必然分叉**；且外部命令还要吃"缺命令优雅降级"与 **PATH 劫持**（输出直接进一条给人
+    复制执行的命令）两条纪律。故这里纯 stdlib、零子进程。
+
+    返回值只放宽到 shell 安全字符集（`[A-Za-z0-9._-]`，不以 `-` 开头）：它会被拼进一条
+    **用户会直接执行**的命令，域/反斜杠账号名宁可退回 None（命令仍打印，冒号前留空由用户补），
+    也不冒险拼出可被 shell 解析成别的东西的串。定位是**建议值**，必要时用户改一个词。
+    """
+    name = ""
+    if hasattr(os, "getuid") and os.getuid() != 0:
+        name = os.environ.get("SUDO_USER", "").strip()
+    if not name:
+        try:
+            name = (getpass.getuser() or "").strip()
+        except (ImportError, KeyError, OSError):
+            name = ""
+    if not name:
+        name = os.environ.get("USER", "").strip()
+    if not re.match(r"^[A-Za-z0-9._][A-Za-z0-9._-]*$", name):
+        return None
+    return name
+
+
+def _tunnel_hint(bind_host, addr, user, port, token=""):
+    """服务端侧能拼出的 `ssh -L` 转发命令；不适用时返回 None。
+
+    只在"**绑定回环**、且能确定一个非回环地址"时给——那正是浏览器在本机、而服务在
+    远端/回环的场景（SSH×非私网 / 探测失败 / NAT 主机）。局域网直连（`0.0.0.0` + 私网）
+    与本机会话**不给**：前者的 URL 已经直接可达，后者浏览器就在同一台机器（避免噪音、
+    不与既有提示抢注意力）。
+
+    命令里的两个刻意选择：
+    - 端口用**真实随机端口**（`<port>`），不是模板值；
+    - `-o ExitOnForwardFailure=yes`：客户端那个监听口被占时 ssh **立刻失败**，而不是
+      "登录成功却没转发"——那会又造出一条"看着像可用"的假链接（本项目已踩过同类）。
+    `user` 为 None 时冒号前留空（`@addr` 仍合法、可执行，用户补一个词即可）。
+    """
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return None
+    if not (0 < port < 65536):
+        return None
+    if (bind_host or "") not in ("127.0.0.1", "::1", "localhost"):
+        return None
+    if not addr or not _usable_tunnel_addr(addr):
+        return None
+    cmd = ("ssh -N -o ExitOnForwardFailure=yes -L %d:localhost:%d %s@%s"
+           % (port, port, user or "", addr))
+    if token:
+        cmd += "   # 然后浏览器打开 http://127.0.0.1:%d/%s/" % (port, token)
+    port_hint = _ssh_connection_port()
+    if port_hint and port_hint != 22:
+        cmd += "（若 sshd 非 22 端口，自行加 -p：本次 SSH 客户端源端口 %d 仅供参考）" % port_hint
+    return cmd
+
+
+def _resolve_serve_port(explicit=None):
+    """监听端口：`--port` > `PEEK_PORT` > 0（内核在系统临时端口范围内分配）。
+
+    **越界/非数字一律报错，绝不静默退回随机口**：静默换口会让云安全组那类"按端口放行"
+    的规则再次悄悄失效——那正是本能力要消灭的失败模式。故这里与 `_resolve_preview_host`
+    的"尽力而为、永不抛"**刻意相反**：端口是用户显式意图，模糊不得。
+
+    0 是合法值（= 交给内核，行为同旧版）；范围 1–65535。无效显式值（TypeError/非法
+    字符串/空白）同样报错，不做猜测。
+    """
+    raw = explicit if explicit is not None else PEEK_PORT
+    try:
+        port = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError("无效端口: %r（应为 1-65535 的整数，或 0=自动分配）" % (raw,))
+    if port != 0 and not (1 <= port <= 65535):
+        raise ValueError("无效端口: %s（应为 1-65535，或 0=自动分配）" % port)
+    return port
+
+
+def _bind_error_detail(host, port, exc):
+    """监听失败的可操作文案：别让用户面对裸 `Address already in use` 去猜。
+
+    三种最常见病因分开说：端口被占（固定口下**必须**点明"可能是另一个 peek 实例"）、
+    地址不属于本机（云主机公网 IP 不在网卡上的典型报错，见）、其余原样回传。
+    """
+    detail = " %s" % (exc or "")
+    if getattr(exc, "errno", None) == errno.EADDRINUSE:
+        return ("端口 %s 已被占用（可能是另一个 peek 实例，或其他服务占用了该端口）——"
+                "换一个 --port，或先 `peekserver close --all`" % port)
+    if getattr(exc, "errno", None) == errno.EADDRNOTAVAIL:
+        return ("地址 %s 不属于本机（云主机的公网 IP 常不在网卡上，见 README「云主机」）%s"
+                % (host, detail))
+    return detail.strip()
+
+
+def _resolve_preview_host(explicit=None):
+    """预览监听地址解析：显式参数 > PEEK_HOST env > SSH×私网 → 0.0.0.0 > 127.0.0.1。
+
+    - explicit：调用方显式指定（AI 工具 host 参数 / ds -P --host）——永远最高优先；
+    - env：PEEK_HOST 已设置（shell profile 钉死机器策略）→ 直接采用；
+    - SSH 会话 × 默认路由私网 IP → 0.0.0.0：无头盒子的主场景（本机无浏览器、
+      暴露面=局域网），返回的 URL 即局域网地址——**打印即披露**，不存在暗地暴露；
+    - 其余（本机会话有浏览器不需要 / 公网 IP VPS 不安全 / 探测失败）→ 127.0.0.1（最小暴露）。
+
+    已知误判（文档写明，env/旗标兜底）：云上 1:1 NAT（网卡私网实际半公开 VPC）
+    会判"私网"；多宿主只按默认路由判。永不抛异常。
+    """
+    if explicit:
+        if not isinstance(explicit, str) or not explicit.strip():
+            return explicit  # 非字符串/空白显式值：原样交回调用方类型校验（保留无效监听地址报错）
+        return explicit.strip()
+    if os.environ.get("PEEK_HOST"):
+        return os.environ["PEEK_HOST"].strip()
+    if _is_ssh_session():
+        ip = _detect_lan_ip()
+        if ip:
+            try:
+                if not ipaddress.ip_address(ip).is_private:
+                    return PEEK_HOST  # 公网 IP（VPS 类）：回环保守
+                return "0.0.0.0"
+            except ValueError:
+                pass  # 非法 IP 形态：保守回环
+    return PEEK_HOST
 
 def _serve_upload_count(root):
     """临时收发箱已存在的文件数（跳过隐藏目录；1000 硬顶的近似计数）。"""
@@ -20196,302 +20634,6 @@ class _PreviewServer:
         self.state = None
         self.token = ""
 
-
-def _service_publish_dirs(st, root):
-    """发布某个根的直接子目录（服务模式：跳软链；隐藏项目默认跳过， 可开）。"""
-    try:
-        real = os.path.realpath(root)
-    except OSError:
-        return []
-    if (os.path.islink(root) or real != root
-            or not _within_roots(real, st.get("roots_real") or [])):
-        return []
-    with _STATE_LOCK:
-
-        recs = [rec for rec in _subdirs_of(
-            root, st["roots_real"], no_symlink=True,
-            show_hidden=bool(st.get("show_hidden")))
-            if not _is_protected(st, rec["path"])]
-        out = []
-        for rec in recs:
-            did = st["dir_ids"].get(rec["path"])
-            if did is None:
-                did = "d%d" % st["next_dir"]
-                st["next_dir"] += 1
-                st["dir_ids"][rec["path"]] = did
-            st["dir_paths"][did] = rec["path"]
-            out.append(dict(rec, id=did))
-        st["dirs"][root] = out
-        return out
-
-
-def _service_scan_dir(st, path):
-    """扫描一个目录的直属普通文件（跳过隐藏项与软链），登记进状态。
-
-    返回 `(entries, 新增数)`；失败分支也返回 `([], 0)`（调用方 `_handle_ls` 会直接
-    解包，旧版 `return 0` 在目录消失时抛 TypeError 断连）。
-
-    `os.scandir` 的 DirEntry 缓存 `is_file/stat`，并把 stat 直接交给
-    `_register_files`，避免 listdir + 逐项 islink/isfile/stat 的重复系统调用。
-    入口复查 realpath/归属，缓存目录被换成根外软链时不再扫描。
-    """
-    roots = st.get("roots_real") or []
-    try:
-        real = os.path.realpath(path)
-    except OSError:
-        return [], 0
-    if (os.path.islink(path) or real != path or not _within_roots(real, roots)
-            or _is_protected(st, real)):
-        return [], 0
-    paths = []
-    try:
-        with os.scandir(path) as it:
-            for entry in sorted(it, key=lambda e: e.name):
-                if entry.name == _PV_DATA_DIRNAME or _is_protected(st, entry.path):
-                    continue
-                # USB 寻盘标记是保留名，不进 files/raw_map（隐藏开关也不发布）。
-                if st.get("usb") and entry.name == _USB_MARKER:
-                    continue
-                if entry.name.startswith(".") and not st.get("show_hidden"):
-                    continue
-                try:
-                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
-                        continue
-                    stat_result = entry.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                paths.append((entry.path, stat_result))
-    except OSError:
-        return [], 0
-    entries, count = _register_files(st, paths, no_symlink=True, trusted=True)
-    return entries, count
-
-
-def _service_scan_top_files(st):
-    """扫描每个允许根的直属普通文件（启动时用）。"""
-    total = 0
-    for root in st["roots_real"]:
-        result = _service_scan_dir(st, root)
-        if isinstance(result, tuple):
-            total += result[1]
-    return total
-
-
-def _service_state(roots, show_hidden=False, protected_paths=(), usb=False):
-    """构建常驻服务的可浏览状态：每个允许根的直属文件/目录，按需再展开。
-
-    `usb=True` 让扫描在首轮就把 `_USB_MARKER` 当保留名跳过（隐藏开关重建索引时
-    USB 标志还没机会后置，必须在构建期带上）。
-    """
-    roots_real = [root["path"] for root in roots]
-    protected = []
-    for raw in protected_paths or ():
-        if not raw:
-            continue
-        try:
-            path = os.path.realpath(str(raw))
-        except OSError:
-            continue
-        if not _within_roots(path, roots_real):
-            continue
-        if path not in protected:
-            protected.append(path)
-    st = {
-        "service": True,
-        # USB 面标记，构建期就要参与扫描过滤（见 docstring）。
-        "usb": bool(usb),
-        "show_hidden": bool(show_hidden),
-        # 服务自身数据/配置/插件目录；即使 show_hidden 也不发布/不写。
-        "protected_paths": protected,
-        # 0.41.1：索引代数。每次重建（隐藏开关）或重启都换新值；页面随写请求回传，
-        # 不匹配即 409「索引已过期」——防止旧标签页的 key/dir_id 落到重建后的另一份索引。
-        "epoch": secrets.token_hex(8),
-        # 索引修订号；写路径单调递增，`/refresh?since=` 用它判变更。
-        "index_rev": 0,
-        "prefix": "/",
-        "token": "",
-        "single": None,
-        "single_media": False,
-        "files": {},
-        "names": {},
-        "raw_map": {},
-        "raw_aliases": [_root_alias(roots_real, root) for root in roots_real],
-        "roots_real": roots_real,
-        "roots": list(roots_real),
-        "root_names": {root["path"]: root["name"] for root in roots},
-        # 只读根与上传目标 id——浏览器只能传 id，不能传路径。
-        "root_read_only": {root["path"]: bool(root.get("read_only")) for root in roots},
-        "root_ids": {},
-        "upload": {},
-        # 真正"打开过"的目录（`/ls` 成功列过）；刷新只重扫这些 + 根，
-        # 否则会把仅发布给树的目录也递归扫下去——用户连点刷新会一层层冒出新文件。
-        "loaded_dirs": {},
-        "dir_ids": {},
-        "dir_paths": {},
-        "dirs": {},
-        "next_dir": 1,
-        "next_key": 1,
-        "by_abspath": {},
-        "expand": {},
-        "ttl_note": "",
-        "expires": None,
-        "no_symlink": True,
-        "force_download_html": True,
-        # trash 计数与完整 items 缓存。
-        "trash_count_cache": None,
-        "trash_items_cache": None,
-        # 目录 mtime 签名；未变化时 /refresh 不再重扫/回全量。
-        "dir_sig": {},
-        "last_full_refresh": 0.0,
-        # 扫描时缓存的 root/rel/alias/size/mt；页面每文件只 stat 一次。
-        "file_meta": {},
-    }
-    root_sigs = {}
-    for root in roots_real:
-        try:
-            root_sigs[root] = os.stat(root).st_mtime_ns
-        except OSError:
-            pass
-    for root in roots_real:
-        _service_publish_dirs(st, root)
-        # 根自身也要有一个 dir_id：上传接口只收 id，顶层（未进入子目录）也要能定位。
-        rid = "d%d" % st["next_dir"]
-        st["next_dir"] += 1
-        st["root_ids"][root] = rid
-        st["dir_paths"][rid] = root
-    _service_scan_top_files(st)
-    st["dir_sig"] = root_sigs
-    st["last_full_refresh"] = time.time()
-    return st
-
-
-def _index_sig(st):
-    """当前索引的轻量签名（file_meta 的 path/size/mt_ns + 目录 id/path）。
-
-    只在 full scan 前后比较；不 stat 文件，不参与页面输出。
-    """
-    h = hashlib.sha256()
-    h.update(b"1" if st.get("show_hidden") else b"0")
-    meta = st.get("file_meta") or {}
-    # 读侧在 _STATE_LOCK 内快照，避免迭代 dict 视图时被写侧改大小（RLock 可重入）。
-    with _STATE_LOCK:
-        file_paths = list((st.get("files") or {}).values())
-        dir_items = [(parent, list(recs)) for parent, recs in
-                     list((st.get("dirs") or {}).items())]
-    for path in sorted(file_paths):
-        m = meta.get(path) or {}
-        h.update(("%s\0%d\0%d\n" % (
-            path, int(m.get("size") or 0), int(m.get("mt_ns") or 0))
-        ).encode("utf-8", "replace"))
-    for parent, recs in dir_items:
-        for rec in recs:
-            h.update(("%s\0%s\n" % (rec.get("id", ""), rec.get("path", ""))
-                      ).encode("utf-8", "replace"))
-    return h.hexdigest()
-
-
-def _service_refresh_files(st, force=False):
-    """常驻服务刷新：重扫**根 + 用户真正打开过的目录**，并补发新子目录。
-
-     只重扫根直属文件太窄； 改成扫"所有已发布目录"又太宽——`dir_paths` 里有大量
-    仅用于画树的目录，每刷新一次就往下多扫一层，用户连点刷新会不断冒出"新文件"（真机
-    实测：35→55→19→5→0）。现在只扫 `loaded_dirs`（`/ls` 成功列过的目录）+ 根；新子目录
-    照旧发布进树，但内容等真正打开再登记（保持懒加载，也避免一次刷新爬完整棵树）。
-
-    每轮先 stat 目录 mtime；未变化且未到 60s full reconcile 时直接跳过重扫。
-    返回 `(added, changed)`；`changed=False` 时调用方只回小响应，不传全量索引。
-    """
-    with _STATE_LOCK:
-        now = time.time()
-        full = bool(force) or (now - float(st.get("last_full_refresh") or 0) >= 60)
-        sig_before = _index_sig(st) if full else None
-        added = 0
-        changed = False
-        sigs = st.setdefault("dir_sig", {})
-        paths = set(st.get("roots_real") or []) | set((st.get("loaded_dirs") or {}).keys())
-        for path in sorted(paths):
-            if not os.path.isdir(path):
-                continue
-            try:
-                real = os.path.realpath(path)
-            except OSError:
-                continue
-            if (os.path.islink(path) or real != path
-                    or not _within_roots(real, st.get("roots_real") or [])):
-                continue
-            try:
-                sig = os.stat(path).st_mtime_ns
-            except OSError:
-                continue
-            dir_changed = sigs.get(path) != sig
-            if not full and not dir_changed:
-                continue
-            # 先取 sig 再扫描：扫描期间的新增会让下一轮看到新 mtime，不会漏。
-            _service_publish_dirs(st, path)     # 新子目录补发 id（已存在的不换号）
-            added += _service_scan_dir(st, path)[1]
-            sigs[path] = sig
-            if dir_changed:
-                changed = True
-        if full:
-            # full 只用来兜内容-only 修改；签名没变就不回 1.2MB 全量。
-            if _index_sig(st) != sig_before:
-                changed = True
-            st["last_full_refresh"] = now
-        if changed:
-            _bump_index_rev(st)      # 外部改动也要让其他客户端看到
-            return added, changed
-        return added, changed
-
-
-def _service_rebuild_index(st, show_hidden):
-    """切换隐藏文件显示后**从根重建服务索引**（页面随后 reload）。
-
-    只替换可浏览字段，保留 auth/data_dir/upload/trash 等运行时配置；`loaded_dirs`
-    一并清空——隐藏项变化后重新进入目录即可，避免半新半旧的目录状态。
-    """
-    with _STATE_LOCK:
-        roots = [{"path": p,
-                  "name": (st.get("root_names") or {}).get(p, os.path.basename(p)),
-                  "read_only": bool((st.get("root_read_only") or {}).get(p))}
-                 for p in (st.get("roots_real") or [])]
-        fresh = _service_state(roots, show_hidden=bool(show_hidden),
-                               protected_paths=st.get("protected_paths") or [],
-                               usb=bool(st.get("usb")))
-        for key in ("files", "names", "raw_map", "raw_aliases", "roots_real", "roots",
-                    "root_names", "root_read_only", "root_ids", "dir_ids", "dir_paths",
-                    "dirs", "next_dir", "next_key", "by_abspath", "loaded_dirs",
-                    "show_hidden", "epoch", "protected_paths",
-                    "trash_count_cache", "trash_items_cache", "dir_sig",
-                    "last_full_refresh", "file_meta"):
-            st[key] = fresh[key]
-        _bump_index_rev(st)          # 重建索引（隐藏开关）也必须让旧 rev 失效
-        return st
-
-
-def _service_counts(st):
-    """索引/管理页的三个角标一次连接取齐（shares / hosting / edited）。"""
-    data_dir = st.get("data_dir")
-    zero = {"shares": 0, "hosting": 0, "edited": 0}
-    if not data_dir:
-        return zero
-    try:
-        conn = _auth_connect(data_dir)
-        try:
-            now = time.time()
-            shares = conn.execute(
-                "SELECT COUNT(*) FROM shares WHERE revoked_at=0 AND expires_at>?",
-                (now,)).fetchone()[0]
-            hosting = conn.execute("SELECT COUNT(*) FROM hosting").fetchone()[0]
-            edited = conn.execute(
-                "SELECT COUNT(*) FROM (SELECT 1 FROM share_revisions"
-                " GROUP BY share_id, ord)").fetchone()[0]
-            return {"shares": int(shares or 0), "hosting": int(hosting or 0),
-                    "edited": int(edited or 0)}
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return zero
-
 # === peekserver module: preview_daemon.py ===
 # preview_daemon.py — serve 预览的 daemon 生命周期 / 状态文件 / TTL / 清扫
 # 父进程只做启动握手与事后关闭；daemon 子进程承载 HTTP 服务。状态文件契约仍与 ds
@@ -20513,20 +20655,22 @@ try:
         _wait_pid_dead,
         _write_state_at,
     )
-    from .preview import (
-        _HARD_MAX_FILES,
-        _SINGLE_ASSET_MAX,
-        NO_SERVABLE_FILES_MSG,
-        _dedup_files,
-        _navigable_subdirs,
+    from .preview_serve import (
         _PreviewServer,
-        _raw_map_build,
-        _real_roots,
         _resolve_preview_host,
         _resolve_serve_port,
         _ssh_connection_addr,
         _suggested_login_user,
         _tunnel_hint,
+    )
+    from .preview_state import (
+        _HARD_MAX_FILES,
+        _SINGLE_ASSET_MAX,
+        NO_SERVABLE_FILES_MSG,
+        _dedup_files,
+        _navigable_subdirs,
+        _raw_map_build,
+        _real_roots,
     )
 except ImportError:
     pass  # 合并模式：config/core/preview 先拼接，名字已在全局空间
@@ -21262,7 +21406,7 @@ try:
         _fs_restore,
         _fs_transfer_plan,
     )
-    from .preview import (
+    from .preview_state import (
         _editable_file,
         _register_files,
         _renamable_file,
@@ -21765,14 +21909,14 @@ try:
     from .fs import (
         _fs_edit,
     )
-    from .preview import (
+    from .preview_service import _service_counts
+    from .preview_state import (
         _NOSCRIPT_MAX,
-        _ZIP_LOCK,
         _fmt_ttl_left,
         _json_for_script,
         _noscript_note,
-        _service_counts,
     )
+    from .preview_zip import _ZIP_LOCK
     from .settings import (
         _ACCENT_DEFAULT,
         _accent_current,
@@ -24138,12 +24282,14 @@ try:
         _HostingError,
     )
     from .preview import (
-        _NOSCRIPT_MAX,
         _BodyError,
+        _PreviewHandler,
+    )
+    from .preview_service import _service_rebuild_index
+    from .preview_state import (
+        _NOSCRIPT_MAX,
         _json_for_script,
         _noscript_note,
-        _PreviewHandler,
-        _service_rebuild_index,
     )
     from .routes_files import _FileRoutes
     from .routes_plugins import _PluginRoutes
@@ -25138,10 +25284,10 @@ try:
         _plugin_upload_sweeper,
     )
     from .preview import (
-        _bind_error_detail,
         _PreviewHandler,
-        _service_state,
     )
+    from .preview_serve import _bind_error_detail
+    from .preview_service import _service_state
     from .routes_base import (
         _ServiceHandler,
     )
@@ -25515,12 +25661,11 @@ try:
     )
     from .fs import _fs_sources, _fs_write_guard, _FsError
     from .preview import (
-        _bind_error_detail,
-        _client_files_snapshot,
         _PreviewHandler,
-        _service_refresh_files,
-        _service_state,
     )
+    from .preview_serve import _bind_error_detail
+    from .preview_service import _service_refresh_files, _service_state
+    from .preview_state import _client_files_snapshot
     from .routes_base import _ServiceBase
     from .routes_files import _FileRoutes
     from .settings import _ACCENT_DEFAULT, _accent_current

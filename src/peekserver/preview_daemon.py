@@ -18,20 +18,22 @@ try:
         _wait_pid_dead,
         _write_state_at,
     )
-    from .preview import (
-        _HARD_MAX_FILES,
-        _SINGLE_ASSET_MAX,
-        NO_SERVABLE_FILES_MSG,
-        _dedup_files,
-        _navigable_subdirs,
+    from .preview_serve import (
         _PreviewServer,
-        _raw_map_build,
-        _real_roots,
         _resolve_preview_host,
         _resolve_serve_port,
         _ssh_connection_addr,
         _suggested_login_user,
         _tunnel_hint,
+    )
+    from .preview_state import (
+        _HARD_MAX_FILES,
+        _SINGLE_ASSET_MAX,
+        NO_SERVABLE_FILES_MSG,
+        _dedup_files,
+        _navigable_subdirs,
+        _raw_map_build,
+        _real_roots,
     )
 except ImportError:
     pass  # 合并模式：config/core/preview 先拼接，名字已在全局空间

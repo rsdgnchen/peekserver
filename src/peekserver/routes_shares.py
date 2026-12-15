@@ -35,14 +35,14 @@ try:
     from .fs import (
         _fs_edit,
     )
-    from .preview import (
+    from .preview_service import _service_counts
+    from .preview_state import (
         _NOSCRIPT_MAX,
-        _ZIP_LOCK,
         _fmt_ttl_left,
         _json_for_script,
         _noscript_note,
-        _service_counts,
     )
+    from .preview_zip import _ZIP_LOCK
     from .settings import (
         _ACCENT_DEFAULT,
         _accent_current,

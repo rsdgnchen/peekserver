@@ -16,7 +16,7 @@ python3 tools/build_tokens.py
 python3 tools/check_modules.py
 
 # 合并顺序：依赖在前、入口在后；完整列表见下方 ORDER（config → … → cli）。
-ORDER=(config _page template core auth trash upload fs settings service_config shares hosting plugins preview preview_daemon routes_files routes_shares routes_plugins routes_base service_core usb server cli)
+ORDER=(config _page template core auth trash upload fs settings service_config shares hosting plugins preview_state preview_zip preview_service preview preview_serve preview_daemon routes_files routes_shares routes_plugins routes_base service_core usb server cli)
 
 {
     echo '#!/usr/bin/env python3'
