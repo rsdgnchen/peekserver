@@ -4,7 +4,7 @@ function enterHosting(){
   endCmd();
   HOSTING_VIEW=true;TRASH_VIEW=false;SHARES_VIEW=false;EDITED_VIEW=false;
   clearSelection();state.filters.q="";state.filters.type="";state.filters.set="";state.page=1;
-  $("q").value="";loadHosting();
+  $("q").value="";syncSearchClear();loadHosting();
 }
 function loadHosting(){
   if(!SERVICE)return;

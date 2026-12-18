@@ -163,6 +163,31 @@ const puppeteer = require(CORE);
         focus: document.activeElement && document.activeElement.id
       };
     });
+    const CL = () => p.evaluate(() => {
+      const el = document.getElementById('qClear');
+      const h = document.getElementById('cmdHint');
+      const q = document.getElementById('q');
+      const cmd = document.querySelector('.cmd').getBoundingClientRect();
+      const qr = q.getBoundingClientRect();
+      const br = el ? el.getBoundingClientRect() : null;
+      return {
+        exists: !!el,
+        hidden: el ? el.hidden : null,
+        hintHidden: h ? h.hidden : true,
+        q: q.value,
+        expanded: q.getAttribute('aria-expanded'),
+        dropHidden: document.getElementById('sdrop').hidden,
+        focus: document.activeElement && document.activeElement.id,
+        chips: [...document.querySelectorAll('#chips .chip')].map(x => x.textContent.trim()),
+        rows: [...document.querySelectorAll('#content tbody tr td.name a')]
+          .map(x => x.textContent),
+        sel: document.querySelectorAll('#content tbody [data-pick]:checked').length,
+        qRight: Math.round(qr.right),
+        btnLeft: br ? Math.round(br.left) : null,
+        cmdRight: Math.round(cmd.right),
+        overflow: document.documentElement.scrollWidth > window.innerWidth + 1
+      };
+    });
     report.clear0 = await SD();
     await p.keyboard.press('Slash'); await wait(120);
     report.slashFocus = await SD();
@@ -223,12 +248,99 @@ const puppeteer = require(CORE);
     report.refocus = await SD();
     await p.keyboard.press('Tab'); await wait(120);
     report.afterTab = await SD();
+    // 同一个浏览器任务内追加字符并回车，确保按键先于 120ms 防抖回调。
+    const rapid = suffix => p.evaluate(suffix => {
+      const q = document.getElementById('q'), drop = document.getElementById('sdrop');
+      q.focus();
+      const key = (key, isComposing = false) => q.dispatchEvent(new KeyboardEvent(
+        'keydown', {key, isComposing, bubbles: true, cancelable: true}));
+      if (suffix === '-missing') key('ArrowDown');
+      const before = drop.querySelector('.on .sname').textContent;
+      q.value += suffix;
+      q.dispatchEvent(new Event('input', {bubbles: true}));
+      const pending = {hidden: drop.hidden, rows: drop.querySelectorAll('.srow').length,
+        active: q.getAttribute('aria-activedescendant'), expanded: q.getAttribute('aria-expanded')};
+      const ime = key('Enter', true);
+      key('Enter');
+      return {before, pending, ime, empty: drop.querySelector('.sempty')?.textContent,
+        preview: !document.getElementById('pvPane').hidden,
+        title: document.getElementById('lbCap').textContent};
+    }, suffix);
+    report.rapid = await rapid('-note');
+    await wait(180);
+    report.afterRapid = await SD();
     await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     await p.goto(URLV, { waitUntil: 'networkidle0' }); await wait(250);
     await p.type('#q', 'search'); await wait(300);
     report.mobile = await SD();
     report.mobile.overflow = await p.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1);
+    report.rapidEmpty = await rapid('-missing');
+    await p.keyboard.press('Escape');
+    await wait(180);
+    report.afterRapidEsc = await SD();
+    report.rapidNav = await p.evaluate(() => {
+      const q = document.getElementById('q');
+      const typeAndPress = (value, key) => {
+        q.value = value;
+        q.dispatchEvent(new Event('input', {bubbles: true}));
+        q.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+      };
+      typeAndPress('search', 'ArrowDown');
+      const selected = document.querySelector('#sdrop .on .sname')?.textContent;
+      typeAndPress('other', 'Escape');
+      return selected;
+    });
+    await wait(180);
+    report.afterPendingEsc = await SD();
+    /* 搜索清除 ×。先设 type 过滤并勾选，验证清除只清搜索词。*/
+    await p.setViewport({ width: 1440, height: 900 });
+    await p.goto(URLV, { waitUntil: 'networkidle0' }); await wait(250);
+    report.clr0 = await CL();
+    await p.evaluate(() => {
+      const t = document.querySelector('#fType [data-v="txt"]');
+      if (t) t.click();
+    });
+    await wait(150);
+    await p.evaluate(() => {
+      const rows = [...document.querySelectorAll('#content tbody tr')];
+      const row = rows.find(r => {
+        const a = r.querySelector('td.name a');
+        return a && a.textContent === 'other.txt';
+      });
+      const cb = row && row.querySelector('[data-pick]');
+      if (cb) cb.click();
+    });
+    await wait(120);
+    await p.type('#q', 'search'); await wait(300);
+    report.clrTyped = await CL();
+    if (await p.$('#qClear')) {
+      await p.click('#qClear');
+      await wait(250);
+    }
+    report.clrAfter = await CL();
+    await p.evaluate(() => {
+      const q = document.getElementById('q');
+      q.focus(); q.value = 'other';
+      q.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    report.clrPendingShown = await p.evaluate(() => {
+      const b = document.getElementById('qClear');
+      const shown = !!b && !b.hidden;
+      if (b) b.click();
+      return shown;
+    });
+    await wait(250);
+    report.clrPending = await CL();
+    await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await p.goto(URLV, { waitUntil: 'networkidle0' }); await wait(250);
+    await p.type('#q', 'search'); await wait(300);
+    report.clrMobile = await CL();
+    if (await p.$('#qClear')) {
+      await p.click('#qClear');
+      await wait(250);
+    }
+    report.clrMobileAfter = await CL();
     report.errors = errs;
     console.log(JSON.stringify(report));
     await b.close();
@@ -1349,6 +1461,75 @@ class TestPreviewPageBrowser(PreviewServerTestCase):
         self.assertEqual([x["text"] for x in m["rows"]],
                          ["searchdir", "search-note.txt"])
         self.assertFalse(m["overflow"], "390px 视口不得横向溢出")
+
+    def test_browser_search_dropdown_pending_input(self):
+        """旧行立即失效，快速 Enter 按当前搜索词打开；无结果时不得打开旧文件。"""
+        r = self._probe("searchdrop")
+        self.assertEqual(r["errors"], [])
+        with self.subTest(width=1440):
+            hit = r["rapid"]
+            self.assertEqual(hit["before"], "searchdir")
+            self.assertTrue(hit["preview"], hit)
+            self.assertEqual(hit["title"], "search-note.txt")
+            self.assertTrue(r["afterRapid"]["hidden"])
+            self.assertEqual(r["afterRapid"]["q"], "search-note")
+        with self.subTest(width=390):
+            miss = r["rapidEmpty"]
+            self.assertEqual(miss["before"], "search-note.txt")
+            self.assertFalse(miss["preview"], miss)
+            self.assertEqual(miss["empty"], "no matching files")
+            self.assertTrue(r["afterRapidEsc"]["hidden"])
+            self.assertEqual(r["afterRapidEsc"]["q"], "search-missing")
+            self.assertEqual(r["rapidNav"], "search-note.txt")
+            self.assertTrue(r["afterPendingEsc"]["hidden"])
+            self.assertEqual(r["afterPendingEsc"]["q"], "other")
+        for step in ("rapid", "rapidEmpty"):
+            self.assertTrue(r[step]["ime"], "输入法组合期间不得拦截 Enter")
+            self.assertEqual(r[step]["pending"], {"hidden": True, "rows": 0,
+                                                  "active": None, "expanded": "false"})
+
+    def test_browser_search_clear_button(self):
+        """搜索框有内容时显示清除 × 并替换提示；只清 q，保留类型/勾选/焦点。"""
+        r = self._probe("searchdrop")
+        self.assertEqual(r["errors"], [])
+        for key in ("clr0", "clrTyped", "clrAfter", "clrPending",
+                    "clrMobile", "clrMobileAfter"):
+            self.assertTrue(r[key]["exists"], "应存在 #qClear: %s" % key)
+        self.assertTrue(r["clr0"]["hidden"], "空输入不显示清除按钮")
+        self.assertFalse(r["clr0"]["hintHidden"], "空输入显示 ↵ filter 提示")
+        typed = r["clrTyped"]
+        self.assertFalse(typed["hidden"], "有内容时应显示 ×")
+        self.assertTrue(typed["hintHidden"], "有内容时 × 替换提示")
+        self.assertEqual(typed["q"], "search")
+        self.assertTrue(any("type:" in c for c in typed["chips"]), typed)
+        self.assertGreaterEqual(typed["btnLeft"], typed["qRight"],
+                                "× 应在输入右缘之后")
+        self.assertLessEqual(typed["btnLeft"], typed["cmdRight"],
+                             "× 应在命令条内")
+        # 点 ×：只清搜索词；type 过滤与勾选保留；关闭下拉；焦点回到输入框
+        after = r["clrAfter"]
+        self.assertTrue(after["hidden"], "清空后 × 隐藏")
+        self.assertFalse(after["hintHidden"], "清空后恢复提示")
+        self.assertEqual(after["q"], "")
+        self.assertTrue(after["dropHidden"])
+        self.assertEqual(after["focus"], "q")
+        self.assertFalse(any(c.startswith("search:") for c in after["chips"]), after)
+        self.assertTrue(any("type:" in c for c in after["chips"]), after)
+        self.assertEqual(after["sel"], 1, "清除搜索不应清掉勾选")
+        self.assertIn("other.txt", after["rows"])
+        self.assertNotIn("image.png", after["rows"], "type 过滤应保留")
+        # 输入后立即显示并可清除；待处理防抖不得把结果或按钮状态带回
+        self.assertTrue(r["clrPendingShown"], "输入事件后 × 应立即出现")
+        self.assertEqual(r["clrPending"]["q"], "")
+        self.assertTrue(r["clrPending"]["hidden"])
+        # 手机视口无横向溢出，按钮同样可用
+        mob = r["clrMobile"]
+        self.assertFalse(mob["hidden"])
+        self.assertTrue(mob["hintHidden"])
+        self.assertFalse(mob["overflow"], "390px 不得横向溢出")
+        self.assertTrue(r["clrMobileAfter"]["hidden"])
+        self.assertEqual(r["clrMobileAfter"]["q"], "")
+        self.assertEqual(r["clrMobileAfter"]["focus"], "q")
 
     def test_browser_paths_button_follows_selection(self):
         """marks 退役后，选中项出现 `paths`（复制绝对路径）入口。"""

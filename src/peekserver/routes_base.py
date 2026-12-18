@@ -291,6 +291,7 @@ class _ServiceBase(_PreviewHandler):
             "__PLUGINS__": "[]",
             "__SHARE_VIEW__": "1",
             "__USB_VIEW__": "0",
+            "__USB_EJECT__": "",
             "__ADMIN_URL__": '""',
             "__HOST_VIEW__": "1",
             "__SHARE_ALLOW_EDIT__": "0",

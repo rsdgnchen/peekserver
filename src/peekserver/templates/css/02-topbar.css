@@ -87,6 +87,20 @@
 }
 .cmd .k b{ color: var(--color-text); font-weight:400; }
 
+/* 搜索输入有内容时以清除 × 替换 ↵ filter 提示（Harb 同款）*/
+.cmd .qclr{
+  position:relative; flex:none;
+  width:var(--icon-btn); height:var(--icon-btn);
+  display:grid; place-items:center;
+  padding:0; border:0; background:transparent;
+  color:var(--color-text-tertiary);
+  cursor:pointer;
+  transition: color var(--dur-fast);
+}
+.cmd .qclr:hover{ color: var(--color-accent); }
+.cmd .qclr::before{ content:""; position:absolute; inset:calc((var(--hit) - var(--icon-btn)) / -2); }
+.cmd .qclr[hidden], .cmd .k[hidden]{ display:none; }
+
 /* 搜索下拉。锚定在命令条正下方、与条同宽，无全屏遮罩；结果来自当前视图过滤。*/
 .sdrop{
   position:absolute; left:0; right:0; top:100%;

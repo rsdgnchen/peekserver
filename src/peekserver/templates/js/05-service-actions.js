@@ -208,11 +208,10 @@ document.addEventListener("paste",function(e){
   toast("已粘贴 "+files.length+" 个文件");
 });
 function noteRev(j){
-  /* 上传响应带服务端当前 rev；只前进不后退。*/
-  if(!j||j.rev===undefined||j.rev===null)return;
-  var rv=Number(j.rev);
-  if(isNaN(rv))return;
-  if(SERVICE_REV===null||rv>SERVICE_REV)SERVICE_REV=rv;
+  /* 上传仅返回单条 entry，不能用它的 rev 确认整个列表已同步。*/
+  if(!j||!j.entry||typeof j.rev!=="number")return;
+  UP.rev=j.rev;
+  SERVICE_WATCH_SIG=null;
 }
 function upNext(){
   if(UP.idx>=UP.queue.length){

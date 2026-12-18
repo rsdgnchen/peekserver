@@ -5,6 +5,7 @@ window.DS_TOKEN='__TOKEN__';
 window.DS_BASE='__BASE__';
 window.DS_SERVICE=__SERVICE__;
 window.DS_USB_VIEW=__USB_VIEW__;
+window.DS_EJECT="__USB_EJECT__";
 window.DS_ADMIN_URL=__ADMIN_URL__;
 window.DS_UPLOAD=__UPLOAD__;
 window.DS_SHOW_HIDDEN=__SHOW_HIDDEN__;

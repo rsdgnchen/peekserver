@@ -43,7 +43,7 @@ PEEK_PORT = _env_int("PEEK_PORT", "DS_PREVIEW_PORT", default=0)
 # cli.py，合并产物靠"后拼接模块已在全局空间"侥幸可用，包模式则直接 NameError。
 # 放 config.py 是因为它是 build.sh **最先拼接**的模块，包模式与合并产物都能解析到。
 # 同步清单（§0 第 7 条）：本文件 + pyproject.toml + src/peekserver/__init__.py + README。
-_PEEK_VERSION = "0.82.0"
+_PEEK_VERSION = "0.84.0"
 
 
 def _pid_alive(pid):
@@ -639,6 +639,20 @@ svg{ display:block; }
   white-space:nowrap;
 }
 .cmd .k b{ color: var(--color-text); font-weight:400; }
+
+/* 搜索输入有内容时以清除 × 替换 ↵ filter 提示（Harb 同款）*/
+.cmd .qclr{
+  position:relative; flex:none;
+  width:var(--icon-btn); height:var(--icon-btn);
+  display:grid; place-items:center;
+  padding:0; border:0; background:transparent;
+  color:var(--color-text-tertiary);
+  cursor:pointer;
+  transition: color var(--dur-fast);
+}
+.cmd .qclr:hover{ color: var(--color-accent); }
+.cmd .qclr::before{ content:""; position:absolute; inset:calc((var(--hit) - var(--icon-btn)) / -2); }
+.cmd .qclr[hidden], .cmd .k[hidden]{ display:none; }
 
 /* 搜索下拉。锚定在命令条正下方、与条同宽，无全屏遮罩；结果来自当前视图过滤。*/
 .sdrop{
@@ -2188,6 +2202,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
           <span class="caret" data-icon="chevron-right" data-icon-size="12" aria-hidden="true"></span>
         </button>
         <div class="acct" id="acctMenu" role="menu" hidden>
+          <button type="button" class="acct-item" id="acctEject" role="menuitem" hidden>eject</button>
           <button type="button" class="acct-item" id="acctAction" role="menuitem">logout</button>
           <!-- 顶栏确认改菜单内两步-->
           <button type="button" class="acct-item danger" id="acctConfirm" role="menuitem" hidden>confirm logout</button>
@@ -2211,6 +2226,9 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
       <span class="mode" id="cmdMode" hidden></span>
       <input id="q" placeholder="filter files…" autocomplete="off" aria-label="搜索或过滤文件"
              role="combobox" aria-autocomplete="list" aria-controls="sdrop" aria-expanded="false">
+      <!-- 搜索有内容时以清除 × 替换 ↵ filter 提示（Harb 同款）-->
+      <button type="button" class="qclr" id="qClear" aria-label="清空搜索词" title="清空搜索词"
+              data-icon="close" data-icon-size="14" hidden></button>
       <!-- 命令栏 confirm 模式——短确认不再开弹层-->
       <span id="cmdAsk" role="alert" aria-live="assertive" hidden></span>
       <span id="cmdActs" hidden>
@@ -2493,6 +2511,7 @@ window.DS_TOKEN='__TOKEN__';
 window.DS_BASE='__BASE__';
 window.DS_SERVICE=__SERVICE__;
 window.DS_USB_VIEW=__USB_VIEW__;
+window.DS_EJECT="__USB_EJECT__";
 window.DS_ADMIN_URL=__ADMIN_URL__;
 window.DS_UPLOAD=__UPLOAD__;
 window.DS_SHOW_HIDDEN=__SHOW_HIDDEN__;
@@ -3289,12 +3308,21 @@ function runLegacyImport(){
     $("pluginImportOk").disabled=false;
   });
 }
+/* 搜索框有内容时显示清除 × 并替换 ↵ filter 提示；命令/确认态复用 #q，不显示 ×。*/
+function syncSearchClear(){
+  var q=$("q"),b=$("qClear"),h=$("cmdHint");
+  if(!q||!b)return;
+  var cmdMode=!!(CMD||WCMD||CONFIRM),has=!!q.value.length;
+  b.hidden=cmdMode||!has;
+  if(h&&!CONFIRM)h.hidden=!cmdMode&&has;
+}
 function render(){
   /* filters 的 clear 只服务搜索词——类型用 TYPE 的 all 行重置。
      只在 q 非空时出现；放在眼睛左侧，出现/消失时眼睛固定在右端不横跳。*/
   var qEl=$("q");
   if(qEl&&!CMD&&!CONFIRM)qEl.placeholder=TRASH_VIEW?"search trash…":"filter files…";   /**/
   $("clearFilters").hidden=!state.filters.q;
+  syncSearchClear();
   _pvChrome();
   if(PLUGIN_VIEW){renderSidebar();renderPluginView();return;}
   if(TRASH_VIEW){renderSidebar();renderTrash();renderChips();renderCrumb();renderActionBar();syncPickAll();return;}
@@ -4255,11 +4283,10 @@ document.addEventListener("paste",function(e){
   toast("已粘贴 "+files.length+" 个文件");
 });
 function noteRev(j){
-  /* 上传响应带服务端当前 rev；只前进不后退。*/
-  if(!j||j.rev===undefined||j.rev===null)return;
-  var rv=Number(j.rev);
-  if(isNaN(rv))return;
-  if(SERVICE_REV===null||rv>SERVICE_REV)SERVICE_REV=rv;
+  /* 上传仅返回单条 entry，不能用它的 rev 确认整个列表已同步。*/
+  if(!j||!j.entry||typeof j.rev!=="number")return;
+  UP.rev=j.rev;
+  SERVICE_WATCH_SIG=null;
 }
 function upNext(){
   if(UP.idx>=UP.queue.length){
@@ -6158,6 +6185,7 @@ function sdropActivate(i){
 }
 document.addEventListener("mousedown",function(e){
   var t=e.target;
+  if(t&&t.closest&&t.closest("#qClear")){e.preventDefault();return;} /* 点清除不让输入失焦*/
   if(!SDROP.open){
     if(t&&t.id==="q"&&document.activeElement===t){
       setTimeout(function(){if(document.activeElement===$("q"))sdropSync();},0);
@@ -6171,10 +6199,26 @@ document.addEventListener("mousedown",function(e){
 
 /* ---------- 事件（委托，绑定量保持在  的上限内） ----------*/
 var qT=null;
+function clearSearch(keepFocus){
+  clearTimeout(qT);qT=null;
+  state.filters.q="";$("q").value="";state.page=1;sdropClose();
+  syncSearchClear();
+  if(TRASH_VIEW)loadTrash();else render();   /* 只清搜索词*/
+  if(keepFocus){try{$("q").focus();}catch(e){}}
+}
+function applySearch(){
+  clearTimeout(qT);qT=null;
+  if(CMD||WCMD)return;
+  state.filters.q=$("q").value.trim().toLowerCase();state.page=1;
+  if(TRASH_VIEW)loadTrash();else render();       /* trash 搜索走服务端*/
+  sdropSync();
+}
 document.addEventListener("input",function(e){
   var t=e.target;
   if(t&&t.id==="shareTitleIn"){shareTitleFit(t);return;}   /* 标题空位按内容变宽*/
   if(!t||t.id!=="q")return;
+  clearTimeout(qT);qT=null;
+  syncSearchClear();
   if(CMD){
     if(CMD.kind==="page"){
       var d=String(t.value||"").replace(/\D/g,"");
@@ -6186,18 +6230,15 @@ document.addEventListener("input",function(e){
   var raw=t.value;
   if(webCmdAllowed()&&webCmdEligible(raw)){
     if(!WCMD)beginWebCmd();
-    clearTimeout(qT);
+    syncSearchClear();
     sdropSync();                                  /* 命令前缀建议*/
     return;
   }
   if(WCMD){endWebCmd(false);sdropClose();}
-  var v=t.value.trim().toLowerCase();
-  if(!v)sdropClose();
-  clearTimeout(qT);qT=setTimeout(function(){
-    state.filters.q=v;state.page=1;
-    if(TRASH_VIEW)loadTrash();else render();      /* trash 搜索走服务端*/
-    sdropSync();                                  /* 搜索下拉*/
-  },120);});
+  syncSearchClear();
+  sdropClose();                                /* 防抖期间旧行不可点击或激活*/
+  qT=setTimeout(applySearch,120);
+});
 $("viewToggle").addEventListener("click",function(){
   state.view=state.view==="grid"?"list":"grid";
   lsSet(LS.view,state.view);syncView();render();});
@@ -6230,12 +6271,13 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
   if(b.disabled){RESCAN_PENDING={silent:silent,forceFiles:forceFiles,keepPath:keepPath,
     onlyIfChanged:onlyIfChanged,keepPreview:keepPreview};return;}
   b.disabled=true;
-  var pvk=PV_VIEW&&_lbX()?_lbX().k:null;      /* 刷新后仍停在当前文件*/
+  var previewGen=_lbGen,uploadRev=UP.rev;
   /* 服务模式的写接口要 CSRF；旧版漏了这个 header，POST /refresh 收到 403 HTML，
      r.json() 抛错 → 页面报"无法连接预览服务"，只能重启服务（真机反馈）。
      5s 轮询只请求签名；手动/写后强制 full，兜住内容-only 修改。*/
   var rurl=BASE+"/refresh"+(onlyIfChanged?"":"?full=1");
-  if(onlyIfChanged&&SERVICE_REV!==null)rurl+="?since="+encodeURIComponent(SERVICE_REV);
+  /* full 只强制重扫。其他客户端可能已扫过，仍须带本页的快照版本。*/
+  if(SERVICE_REV!==null)rurl+=(onlyIfChanged?"?since=":"&since=")+encodeURIComponent(SERVICE_REV);
   fetch(rurl,{method:"POST",headers:{"X-CSRF-Token":CSRF,"X-State-Epoch":EPOCH}})
   .then(function(r){
     if(r.status===409)return r.json().then(function(j){
@@ -6243,33 +6285,41 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
     if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}).then(function(j){
     b.disabled=false;
     SERVICE_WATCH_WARNED=false;
-    if(j&&j.success&&typeof j.rev==="number"){
-      /* 只丢弃“更旧的空响应”；带全量 files 的响应以服务端为准
-         （USB 重启后 rev 归零，不能因为本地 rev 更大就永远拒绝）。*/
-      if(j.changed===false&&SERVICE_REV!==null&&j.rev<SERVICE_REV){_rescanDrain();return;}
-      SERVICE_REV=j.rev;
+    /* 请求期间可能已打开、切换或开始编辑。编辑中不消费快照和 rev，
+       退出后按原 since 补齐；旧快照也不能判定新打开的文件已被删除。*/
+    if(LBED.on){_rescanDrain();return;}
+    var pvk=PV_VIEW&&_lbX()?_lbX().k:null;
+    if(PV_VIEW&&previewGen!==_lbGen){
+      if(j&&j.files&&!j.files.some(function(x){return x.k===pvk;})){_rescanDrain();return;}
+      keepPath=null;
+      keepPreview=true;
     }
     if(!j||!j.success){
       if(!silent)toast((j&&j.error)||"重新扫描失败");
       _rescanDrain();return;
     }
+    /* 上传期间晚到的旧快照不能撤销刚插入的条目。后续请求仍接受 USB 重启后的低 rev。*/
+    if(uploadRev!==UP.rev&&j.rev<UP.rev){_rescanDrain();return;}
     if(j.changed===false){
+      if(SERVICE_REV!==null&&j.rev<SERVICE_REV){_rescanDrain();return;}
       if(j.trash_count!==undefined){TRASH_COUNT=j.trash_count;TRASH_TOTAL=TRASH_COUNT;}
       _rescanDrain();return;
     }
-    if(j.files||j.dirs){
-      var _wsig=JSON.stringify({f:j.files||[],d:j.dirs||[]});
-      if(onlyIfChanged&&SERVICE_WATCH_SIG===_wsig){_rescanDrain();return;}
-      SERVICE_WATCH_SIG=_wsig;
+    var nextRev=Array.isArray(j.files)&&typeof j.rev==="number"?j.rev:SERVICE_REV;
+    var sig=JSON.stringify({f:j.files||[],d:j.dirs||[]});
+    if(onlyIfChanged&&SERVICE_WATCH_SIG===sig){
+      SERVICE_REV=nextRev;              /* 同一快照，无需重绘*/
+      _rescanDrain();return;
     }
-    var byKey={},out=[];
-    (j.files||[]).forEach(function(x){byKey[x.k]=x;});
+    var filesByKey={},out=[];
+    (j.files||[]).forEach(function(x){filesByKey[x.k]=x;});
     F.forEach(function(x){
-      if(byKey[x.k])out.push(byKey[x.k]);        /* 服务端条目为准（w/tx/s/mt 可能变）*/
+      if(filesByKey[x.k])out.push(filesByKey[x.k]);        /* 服务端条目为准（w/tx/s/mt 可能变）*/
       else if(x._lazy&&!j.dirs)out.push(x);      /* 懒加载条目不在本次索引里时保留旧值*/
     });
     (j.files||[]).forEach(function(x){if(fileIdx(x.k)<0)out.push(x);});
     F=out;
+    SERVICE_REV=nextRev;SERVICE_WATCH_SIG=sig;
     if(j.dirs)DIRS=j.dirs;      /* 服务模式：连同新目录（含 id）一起更新*/
     if(j.trash_count!==undefined){TRASH_COUNT=j.trash_count;TRASH_TOTAL=TRASH_COUNT;}
     LOADED={};                  /* 子目录层同样会变，下次进入时重新拉*/
@@ -6282,19 +6332,17 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
         for(var k=0;k<F.length;k++){if(F[k].p===keepPath){targetKey=F[k].k;break;}}
       }
       if(!targetKey)targetKey=pvk;
-      if(!targetKey||fileIdx(targetKey)<0){closeLb(true);toast("文件已不存在");}
+      var target=targetKey&&byKey(targetKey);
+      if(!target){closeLb(true);toast("文件已不存在");}
       else{
         if(pvk&&pvk!==targetKey&&state.selected[pvk]){
           delete state.selected[pvk];state.selected[targetKey]=1;   /* 选中态跟随*/
         }
         lbSet=filtered();lbIdx=-1;
         for(var i=0;i<lbSet.length;i++){if(lbSet[i].k===targetKey){lbIdx=i;break;}}
-        if(lbIdx<0){
-          var ent=byKey(targetKey);
-          if(ent){lbSet=[ent];lbIdx=0;}   /* 新名不在当前筛选时仍保留预览*/
-        }
-        if(lbIdx<0)closeLb(true);
-        else if(keepPreview)$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
+        /* 新名不匹配筛选时只保留当前预览，不改变列表。*/
+        if(lbIdx<0){lbSet=[target];lbIdx=0;}
+        if(keepPreview)$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
         else showLb();
       }
     }else{
@@ -6360,13 +6408,16 @@ $("ttl").addEventListener("click",function(e){
 });
 var ACCT_OPEN=false,ACCT_CONFIRM=null;
 function acctSet(open){
-  var b=$("acctBtn"),m=$("acctMenu"),a=$("acctAction");
+  var b=$("acctBtn"),m=$("acctMenu");
   if(!b||!m)return;
   ACCT_OPEN=!!open;
   m.hidden=!ACCT_OPEN;
   b.setAttribute("aria-expanded",ACCT_OPEN?"true":"false");
   if(!ACCT_OPEN)acctReset();                 /* 直接收起菜单也结束两步态*/
-  if(ACCT_OPEN&&a&&!a.hidden&&a.focus)a.focus();
+  if(ACCT_OPEN&&!ACCT_CONFIRM){
+    var first=m.querySelector("button:not([hidden]):not(:disabled)");
+    if(first)first.focus();
+  }
 }
 /* 顶栏确认改菜单内两步——先隐藏动作项，显示 confirm/cancel*/
 function acctReset(){
@@ -6382,7 +6433,8 @@ function acctAsk(action,trigger){
   var a=$("acctAction"),c=$("acctConfirm"),x=$("acctCancel");
   if(!a||!c||!x)return;
   ACCT_CONFIRM={action:action,trigger:trigger||$("acctBtn")};
-  c.textContent=action==="logout"?"confirm logout":
+  $("acctEject").hidden=true;
+  c.textContent=action==="eject"?"confirm eject":action==="logout"?"confirm logout":
     (action==="share"?(RECV_VIEW?"confirm end receive":"confirm end share"):"confirm close");
   c.classList.add("danger");c.hidden=false;x.hidden=false;a.hidden=true;
   acctSet(true);
@@ -6392,6 +6444,16 @@ function acctAsk(action,trigger){
 function acctRun(){
   var act=ACCT_CONFIRM?ACCT_CONFIRM.action:null;
   acctReset();acctClose(true);
+  if(act==="eject"){
+    toast("正在弹出，请勿拔出");
+    fetch("/usb/eject",{method:"POST",headers:{"X-USB-Eject":window.DS_EJECT}})
+      .then(function(r){return r.json();}).then(function(j){
+        if(j.denied){window.DS_EJECT="denied";syncAcctAction();}
+        if(j.success)location.replace("/");
+        else toast(j.error||"弹出失败，暂勿拔出");
+      }).catch(function(){toast("未确认弹出，请刷新检查，暂勿拔出");});
+    return;
+  }
   if(act==="logout"){$("logoutForm").submit();return;}
   if(act==="share"){closeShare();return;}
   if(act==="close")closePreviewService();
@@ -6409,8 +6471,14 @@ function syncAcctAction(){
   if(USB_VIEW){
     var ulabel=ADMIN_URL?"login":"";
     a.textContent=ulabel;a.hidden=!ADMIN_URL;a.classList.remove("danger");
-    b.disabled=!ADMIN_URL;b.setAttribute("aria-disabled",ADMIN_URL?"false":"true");
-    b.title=ADMIN_URL?"登录管理后台":"网络 U 盘";
+    var eject=$("acctEject");
+    eject.hidden=!window.DS_EJECT;
+    var denied=window.DS_EJECT==="denied";
+    eject.disabled=denied||window.DS_EJECT==="disabled";
+    eject.title=denied?"UDisks 拒绝卸载，请检查服务账户权限":(eject.disabled?"主机缺少 udisksctl":"");
+    b.disabled=!ADMIN_URL&&eject.hidden;
+    b.setAttribute("aria-disabled",b.disabled?"true":"false");
+    b.title=eject.hidden&&ADMIN_URL?"登录管理后台":"网络 U 盘";
     return;
   }
   var label=HOST_VIEW?"":(SHARE_VIEW?(RECV_VIEW?"end receive":"end share")
@@ -6448,8 +6516,7 @@ if(MQ_ZOOM){
 
 $("clearFilters").addEventListener("click",function(e){
   e.stopPropagation();   /* 别让侧栏委托把 trash 视图重置成文件视图*/
-  state.filters.q="";$("q").value="";state.page=1;sdropClose();
-  if(TRASH_VIEW)loadTrash();else render();   /* 只清搜索词*/
+  clearSearch(false);    /* 只清搜索词*/
 });
 $("q").addEventListener("focus",function(){
   if(PV_VIEW){
@@ -6539,7 +6606,7 @@ $("chips").addEventListener("click",function(e){
   var b=e.target.closest?e.target.closest("[data-chip]"):null;if(!b)return;
   var f=b.getAttribute("data-chip");
   sdropClose();
-  if(f==="q"){state.filters.q="";$("q").value="";}
+  if(f==="q"){state.filters.q="";$("q").value="";syncSearchClear();}
   else state.filters[f]="";
   state.page=1;
   if(TRASH_VIEW)loadTrash();else render();     /**/
@@ -6689,13 +6756,16 @@ document.addEventListener("click",function(e){
   }
   if(SDROP.open&&!(t&&t.id==="q"))sdropClose();
   if(ACCT_OPEN&&(!t||!t.closest||!t.closest("#acctBtn,#acctMenu")))acctClose(false);
+  var qclr=t&&t.closest?t.closest("#qClear"):null;
+  if(qclr){clearSearch(true);return;}          /* 复用既有 click 委托*/
   /* 命令栏确认与顶栏菜单两步都走这一条委托（不新增事件绑定）*/
   if(t&&t.id==="confirmOk"){confirmAccept(true);return;}
   if(t&&t.id==="confirmCancel"){cancelConfirm();return;}
+  if(t&&t.id==="acctEject"&&USB_VIEW&&!t.disabled){if(PV_VIEW&&!_pvCanLeave())return;acctAsk("eject",t);return;}
   if(t&&t.id==="acctConfirm"){acctRun();return;}
   if(t&&t.id==="acctCancel"){
     acctReset();
-    var aa=$("acctAction");if(aa&&aa.focus)aa.focus();
+    var aa=USB_VIEW&&!$("acctEject").hidden?$("acctEject"):$("acctAction");if(aa&&aa.focus)aa.focus();
     return;
   }
   var htb=t&&t.closest?t.closest("#hostingTrafficTok"):null;
@@ -6840,6 +6910,10 @@ document.addEventListener("keydown",function(e){
     if(sc&&!sc.hidden&&!sc.disabled)createShare();
     return;
   }
+  /* 先应用待处理的普通搜索，再沿用下拉的选中、激活和关闭逻辑。*/
+  if(qT!==null&&e.target&&e.target.id==="q"&&!WCMD&&
+     (e.key==="Enter"||e.key==="ArrowDown"||e.key==="ArrowUp"||e.key==="Escape")&&
+     sdropAllowed())applySearch();
   /* 搜索/命令下拉键盘操作；仅当输入框聚焦时导航，Esc 可随时关闭下拉。*/
   if(SDROP.open&&!CMD){
     if(e.key==="Escape"){e.preventDefault();sdropClose();return;}
@@ -7066,6 +7140,7 @@ function cancelConfirm(skipCancel){
   if(hint)hint.hidden=false;
   if(mode){mode.hidden=true;mode.textContent="";}
   _confirmArm(false);
+  syncSearchClear();
   if(!skipCancel&&st.onCancel){try{st.onCancel();}catch(e){}}
   var tr=st.trigger;
   if(tr&&tr.isConnected&&!tr.hidden&&tr.offsetParent!==null&&tr.focus){
@@ -7098,6 +7173,7 @@ function startConfirm(opts){
     savedValue:savedValue,savedPlaceholder:savedPlaceholder,savedInputMode:savedInputMode,
     sig:confirmSig(),armed:Date.now()+220,busy:false};
   _confirmArm(false);
+  syncSearchClear();
   /* 默认焦点 cancel：Enter（未聚焦 confirm）即取消；移动端不弹键盘*/
   try{noBtn.focus();}catch(e){}
 }
@@ -7387,6 +7463,7 @@ function startPageCmd(pages){
   $("q").value=String(state.page);$("q").placeholder="1–"+pages;
   $("q").inputMode="numeric";
   var h=$("cmdHint");if(h)h.innerHTML="<b>↵</b> go";
+  syncSearchClear();
   $("q").focus();$("q").select();
 }
 function startCmd(kind,target){
@@ -7413,6 +7490,7 @@ function startCmd(kind,target){
        savedInputMode:$("q").inputMode||""};
   $("cmdMode").textContent=label;$("cmdMode").hidden=false;
   $("q").value=initial;$("q").placeholder="name";
+  syncSearchClear();
   $("q").focus();$("q").select();
 }
 function endCmd(){
@@ -7422,6 +7500,7 @@ function endCmd(){
   $("q").inputMode=CMD.savedInputMode||"";
   var h=$("cmdHint");if(h)h.innerHTML="<b>↵</b> filter";
   CMD=null;
+  syncSearchClear();
 }
 /* Web 命令态——完整 `peekserver set/unset` 由服务端 /api/command 执行。
    输入以 `/`（主触发）或 peekserver 开头时不再当搜索词；`/` 提交前归一化为
@@ -7437,6 +7516,7 @@ function beginWebCmd(){
   if(WCMD||CMD)return;
   WCMD={saved:state.filters.q,busy:false};
   _webCmdHint("<b>↵</b> run");
+  syncSearchClear();
 }
 function endWebCmd(restore){
   if(!WCMD)return;
@@ -7444,6 +7524,7 @@ function endWebCmd(restore){
   var saved=WCMD.saved;WCMD=null;
   _webCmdHint("<b>↵</b> filter");
   if(restore)$("q").value=saved||"";
+  syncSearchClear();
 }
 function submitWebCmd(){
   if(!WCMD||WCMD.busy)return;
@@ -7559,6 +7640,7 @@ function enterTrash(){
   TRASH_VIEW=true;SHARES_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";state.page=1;
   $("q").value="";
+  syncSearchClear();
   loadTrash();
 }
 function loadTrash(){
@@ -7653,7 +7735,7 @@ function enterHosting(){
   endCmd();
   HOSTING_VIEW=true;TRASH_VIEW=false;SHARES_VIEW=false;EDITED_VIEW=false;
   clearSelection();state.filters.q="";state.filters.type="";state.filters.set="";state.page=1;
-  $("q").value="";loadHosting();
+  $("q").value="";syncSearchClear();loadHosting();
 }
 function loadHosting(){
   if(!SERVICE)return;
@@ -7846,6 +7928,7 @@ function enterShares(){
   SHARES_VIEW=true;TRASH_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";
   $("q").value="";
+  syncSearchClear();
   loadShares();
 }
 function loadShares(){
@@ -7970,6 +8053,7 @@ function enterEdited(){
   EDITED_VIEW=true;SHARES_VIEW=false;TRASH_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";
   $("q").value="";
+  syncSearchClear();
   loadEdited();
 }
 function loadEdited(){
@@ -20242,7 +20326,6 @@ class _PreviewPagesMixin:
         """
         if not st.get("service"):
             _serve_publish_dirs(st)
-        files_map = st["files"]
         #  实时过滤：标记处理后文件可能被 AI 删除——磁盘上已不存在的从索引剔除
         # （刷新即见真实状态；下载/标记路由仍查表，已删文件自然 404，安全面不变）。
         # 每文件只 stat 一次；root/rel/alias 走扫描缓存，避免重复 getsize/getmtime/realpath。
@@ -20253,9 +20336,11 @@ class _PreviewPagesMixin:
         base = _state_base(st)
         #  文件管理器：全集合索引（跨页灯箱导航 + 列表视图 + 过滤用）。
         # ensure_ascii=True：脚本内注入 ASCII 安全（拒绝任何 </script> 注入面）。
-        # 快照在 _STATE_LOCK 内取（写侧注册新文件持同一把 RLock）。
+        # 同锁取文件、目录与 rev。逐文件 stat 或渲染期间的写入由下次 since 补齐。
         with _STATE_LOCK:
-            file_items = list(files_map.items())
+            file_items = list(st["files"].items())
+            dirs_all = [rec for recs in (st.get("dirs") or {}).values() for rec in recs]
+            index_rev = int(st.get("index_rev") or 0)
         for key, path in file_items:
             try:
                 stat_result = os.stat(path)
@@ -20283,10 +20368,6 @@ class _PreviewPagesMixin:
         index_json = _json_for_script(files_all)  # B46：防 </script> 闭合逃逸（XSS）
         #  目录条目：把已发布的目录（含 id 与直接子项数）一次性注入，客户端用它渲染
         # 文件夹行/卡片与左侧目录树；更深层由 `/<token>/ls/<id>` 按需拉取。
-        # 读侧快照（锁内取），避免并发写侧改 st["dirs"] 时迭代报错。
-        with _STATE_LOCK:
-            dirs_all = [rec for recs in list((st.get("dirs") or {}).values())
-                        for rec in list(recs)]
         dirs_json = _json_for_script(dirs_all)  # B46：同上
 
         #  无 JS 兜底：服务端渲染全部文件的预览/下载链接——灯箱/列表/网格都依赖
@@ -20354,13 +20435,13 @@ class _PreviewPagesMixin:
             "__BASE__": url_base,
             "__SERVICE__": service_flag,
             "__USB_VIEW__": "1" if st.get("usb") else "0",
+            "__USB_EJECT__": st.get("usb_eject_token") or "",
             "__ADMIN_URL__": _json_for_script(st.get("usb_admin_url") or ""),
             "__UPLOAD__": "1" if (not st.get("service") and st.get("upload")) else "0",
             "__WATCH_SIG__": (_serve_watch_sig(st)
                               if (not st.get("service") and st.get("upload")) else ""),
             "__EPOCH__": str(st.get("epoch") or ""),
-            "__REV__": (str(int(st.get("index_rev") or 0))
-                        if st.get("service") else "null"),
+            "__REV__": str(index_rev) if st.get("service") else "null",
             "__SHOW_HIDDEN__": "1" if st.get("show_hidden") else "0",
             "__ROOT_NAMES__": root_names_json,
             "__ROOT_IDS__": root_ids_json,
@@ -22549,6 +22630,7 @@ class _ShareRoutes:
             "__PLUGINS__": "[]",
             "__SHARE_VIEW__": "1",
             "__USB_VIEW__": "0",
+            "__USB_EJECT__": "",
             "__ADMIN_URL__": '""',
             "__HOST_VIEW__": "0",
             "__SHARE_ALLOW_EDIT__": "1" if share_editable else "0",
@@ -22607,6 +22689,7 @@ class _ShareRoutes:
             "__PLUGINS__": "[]",
             "__SHARE_VIEW__": "1",
             "__USB_VIEW__": "0",
+            "__USB_EJECT__": "",
             "__ADMIN_URL__": '""',
             "__HOST_VIEW__": "0",
             "__SHARE_ALLOW_EDIT__": "0",
@@ -24926,6 +25009,7 @@ class _ServiceBase(_PreviewHandler):
             "__PLUGINS__": "[]",
             "__SHARE_VIEW__": "1",
             "__USB_VIEW__": "0",
+            "__USB_EJECT__": "",
             "__ADMIN_URL__": '""',
             "__HOST_VIEW__": "1",
             "__SHARE_ALLOW_EDIT__": "0",
@@ -26074,6 +26158,7 @@ import shutil
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import threading
 from urllib.parse import parse_qs as _parse_qs
@@ -26089,7 +26174,7 @@ try:
         _detect_lan_ip,
         _redact_access_log,
     )
-    from .fs import _fs_sources, _fs_write_guard, _FsError
+    from .fs import _FS_JOBS, _FS_JOBS_LOCK, _fs_sources, _fs_write_guard, _FsError
     from .preview import (
         _PreviewHandler,
     )
@@ -26156,6 +26241,7 @@ def _usb_mounts():
             tail = post.split()
             out.append({
                 "path": _usb_unescape(fields[4]),
+                "dev": fields[2], "subroot": fields[3],
                 "opts": fields[5] if len(fields) > 5 else "",
                 "fstype": tail[0] if tail else "",
                 "source": _usb_unescape(tail[1]) if len(tail) > 1 else "",
@@ -26421,6 +26507,11 @@ def _usb_build_state(root, cfg):
         "usb_reserved": 0,
         "usb_quota_lock": threading.Lock(),
     })
+    if cfg.get("allow_eject") and cfg.get("require_mount"):
+        target = _usb_target(root)
+        if target:
+            st["usb_target"] = target
+            st["usb_eject_token"] = secrets.token_urlsafe(24) if shutil.which("udisksctl") else "disabled"
     st["usb_usage"] = lambda: _usb_usage(st.get("usb_root") or "")
     st["usb_after_write"] = lambda: _usb_after_write(st)
     st["pv_secret"] = secrets.token_bytes(32)
@@ -26534,12 +26625,103 @@ def _usb_origin_ok(handler, st):
     return parsed.netloc.lower() == str(handler.headers.get("Host", "")).lower()
 
 
+def _usb_sys_value(path, key):
+    with open(os.path.join(path, key), encoding="ascii") as f:
+        return f.read().strip()
+
+
+def _usb_target(root):
+    """仅接受直接挂载的 Linux USB 可移除块设备。diskseq 区分复用同名节点的新盘。"""
+    try:
+        entry = _usb_mount_point(root)
+        if not entry or entry.get("subroot") != "/" or not _usb_scan_allowed(root):
+            return None
+        part = os.path.realpath(entry["source"])
+        info = os.stat(part)
+        if not stat.S_ISBLK(info.st_mode) or info.st_rdev != os.stat(root).st_dev:
+            return None
+        node = os.path.realpath("/sys/dev/block/%d:%d" %
+                                (os.major(info.st_rdev), os.minor(info.st_rdev)))
+        disk = os.path.dirname(node) if os.path.exists(node + "/partition") else node
+        if not re.search(r"/usb[0-9]+/", disk) or _usb_sys_value(disk, "removable") != "1":
+            return None
+        seq = _usb_sys_value(disk, "diskseq")
+        if seq.isdigit() and part == "/dev/" + os.path.basename(node):
+            return part, "/dev/" + os.path.basename(disk), disk, seq
+    except OSError:
+        pass
+    return None
+
+
+def _usb_disk_idle(target, root):
+    """卸载前只允许本挂载，断电前不允许任何挂载。拒绝设备映射与交换分区。"""
+    _, _, disk, seq = target
+    try:
+        nodes = [disk] + [item.path for item in os.scandir(disk)
+                          if os.path.isfile(item.path + "/partition")]
+        if any(os.listdir(node + "/holders") for node in nodes):
+            return False
+        devices = {_usb_sys_value(node, "dev") for node in nodes}
+        mounts = _usb_mounts()
+        if not mounts or [m["path"] for m in mounts if m["dev"] in devices] != (
+                [root] if root else []):
+            return False
+        with open("/proc/swaps", encoding="utf-8") as swaps:
+            next(swaps, None)
+            for line in swaps:
+                if os.path.realpath(_usb_unescape(line.split()[0])) in {
+                        "/dev/" + os.path.basename(n) for n in nodes}:
+                    return False
+        return _usb_sys_value(disk, "diskseq") == seq
+    except OSError:
+        return False
+
+
+def _usb_udisks(action, device):
+    try:
+        proc = subprocess.run(["udisksctl", action, "--no-user-interaction", "-b", device],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE, timeout=45)
+        if proc.returncode:
+            print("[usb] %s: %s" % (action, proc.stderr.decode("utf-8", "replace").strip()),
+                  file=sys.stderr, flush=True)
+            if b"NotAuthorized" in proc.stderr:
+                return None
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _usb_eject(st):
+    root, target = st["usb_root"], st["usb_target"]
+    if not target or _usb_target(root) != target or not _usb_disk_idle(target, root):
+        return 409, "设备已变化或整盘仍被占用，请检查其他分区"
+    # 正常卸载由内核完成写回；不使用 force/lazy，也不在卸载后访问挂载目录。
+    result = _usb_udisks("unmount", target[0])
+    if result is None:
+        st["usb_eject_token"] = "denied"
+        return 403, "UDisks 拒绝卸载，请检查服务账户权限，暂勿拔出"
+    if not result:
+        return 409, "卸载失败，请检查占用和 UDisks 权限，暂勿拔出"
+    st["present"] = False
+    if not _usb_disk_idle(target, None) or not _usb_udisks("power-off", target[1]):
+        st["usb_power_failed"] = True
+        return 503, "已卸载但未确认断电，暂勿拔出，请在主机检查"
+    st["usb_safe"] = True
+    return 200, ""
+
+
 def _usb_absent_page(st):
     """503 复用 share 的静态终端壳；不新增模板/CSS。"""
     nonce = _csp_nonce()
     data_dir = (st or {}).get("data_dir") or ""
     accent = _accent_current(data_dir) if data_dir else _ACCENT_DEFAULT
     hint = "USB 未插入，插入后自动刷新"
+    safe = (st or {}).get("usb_safe")
+    if safe:
+        hint = "可以安全拔出 U 盘，重新插入后自动刷新"
+    elif (st or {}).get("usb_power_failed"):
+        hint = "未确认断电，暂勿拔出，请在主机检查"
     page = _render_placeholders(_SHARE_UNLOCK_TEMPLATE, {
         "__ACCENT__": accent or _ACCENT_DEFAULT,
         "__MODE__": "share",
@@ -26552,11 +26734,11 @@ def _usb_absent_page(st):
         "__INPUT_NAME__": "code",
         "__INPUT_ATTRS__": 'type="text" disabled',
         "__SUBMIT__": "open",
-        "__ENDED__": "absent",
-        "__FOOTER__": "no device",
+        "__ENDED__": "safe to remove" if safe else "absent",
+        "__FOOTER__": "ejected" if safe else "no device",
         "__HINT__": hint,
         "__WAIT__": "0",
-        "__HINT_CLASS__": " error",
+        "__HINT_CLASS__": "" if safe else " error",
         "__CSP_NONCE__": nonce,
     })
     return page.encode("utf-8"), nonce
@@ -26651,7 +26833,55 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
                          extra={"Cache-Control": "no-store",
                                 "Retry-After": "5" if not present else "0"})
 
+    _gate = threading.Lock()
+    _active = 0
+    _ejecting = False
+
+    def _dispatch_usb(self, handler):
+        cls = type(self)
+        with cls._gate:
+            blocked = cls._ejecting
+            if not blocked:
+                cls._active += 1
+        if blocked:
+            self._send_json({"success": False, "error": "正在弹出"}, status=503)
+            return
+        try:
+            handler()
+        finally:
+            with cls._gate:
+                cls._active -= 1
+
     def do_GET(self):
+        self._dispatch_usb(self._usb_get)
+
+    def do_POST(self):
+        self._dispatch_usb(self._usb_post)
+
+    def _handle_eject(self, st):
+        token = st.get("usb_eject_token")
+        if (not token or token in ("disabled", "denied") or not self.headers.get("Origin")
+                or self.headers.get("X-USB-Eject") != token):
+            self.send_error(403)
+            return
+        cls = type(self)
+        with cls._gate, _FS_JOBS_LOCK:
+            busy = (cls._active != 1 or cls.state is not st or not st.get("present")
+                    or any(not j.get("finished") for j in _FS_JOBS.values()))
+            if not busy:
+                cls._ejecting = True
+        if busy:
+            self._send_json({"success": False, "error": "设备忙，请等待文件操作完成"}, status=409)
+            return
+        try:
+            code, error = _usb_eject(st)
+        finally:
+            with cls._gate:
+                cls._ejecting = False
+        self._send_json({"success": code == 200, "error": error, "denied": code == 403},
+                        status=code)
+
+    def _usb_get(self):
         path = self.path.split("?", 1)[0]
         st = self._usb_state()
         if path == "/healthz":
@@ -26758,7 +26988,7 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
                          "files": files, "dirs": dirs,
                          "trash_count": 0})
 
-    def do_POST(self):
+    def _usb_post(self):
         path = self.path.split("?", 1)[0]
         st = self._usb_state()
         if not st.get("present"):
@@ -26768,6 +26998,9 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
             self.send_error(403)
             return
         self._request_state = st
+        if path == "/usb/eject":
+            self._handle_eject(st)
+            return
         if st.get("usb_read_only") and path in _USB_WRITE_POST:
             self._send_json({"success": False, "error": "U 盘为只读模式"}, status=403)
             return
@@ -26893,7 +27126,7 @@ def _usb_resolve(path, label, allow_plain):
 
 def run_usb(path=None, label=None, host=None, port=None, size=None,
             read_only=False, allow_plain_dir=False, allow_public=False,
-            admin_url="", data_dir=None, name="", poll=_USB_POLL_DEFAULT):
+            admin_url="", data_dir=None, name="", poll=_USB_POLL_DEFAULT, allow_eject=False):
     """前台监督进程：挂载点出现则服务，消失则 503；listener 常驻。"""
     data_dir = _peekserver_data_dir(data_dir)
     size_bytes = _usb_parse_size(size)
@@ -26923,6 +27156,7 @@ def run_usb(path=None, label=None, host=None, port=None, size=None,
         "admin_url": admin_url or "",
         "host": bind_host,
         "require_mount": not allow_plain_dir,
+        "allow_eject": allow_eject,
         "name": name or "",
     }
     state = {
@@ -26956,38 +27190,52 @@ def run_usb(path=None, label=None, host=None, port=None, size=None,
               file=sys.stderr, flush=True)
         if allow_plain_dir:
             print("[usb] --allow-plain-dir：普通目录也可服务", file=sys.stderr, flush=True)
-        while not stop.is_set():
-            root, note = _usb_resolve(path, label, allow_plain_dir)
-            if root:
-                if not serving or (state.get("usb_root") != root):
-                    try:
-                        state = _usb_build_state(root, cfg)
-                        _UsbHandler.state = state
-                    except Exception as exc:
-                        if note != shown:
-                            print("[usb] %s 不可用：%s" % (root, exc),
-                                  file=sys.stderr, flush=True)
-                            shown = note or str(exc)
-                        stop.wait(poll)
-                        continue
-                    serving = True
-                    total, free = _usb_space(root)
-                    print("[usb] serving %s  (cap %.1f GiB, free %.1f GiB)"
-                          % (root, state["usb_capacity"] / float(1024 ** 3),
-                             free / float(1024 ** 3)), file=sys.stderr, flush=True)
-                    if state.get("usb_read_only"):
-                        print("[usb] read-only", file=sys.stderr, flush=True)
-                else:
-                    state["present"] = True
-            else:
-                if serving:
-                    state["present"] = False
+        first = True
+        while first or not stop.wait(poll):
+            first = False
+            with _UsbHandler._gate:
+                if _UsbHandler._ejecting:
+                    continue
+                if state.get("usb_safe") or state.get("usb_power_failed"):
                     serving = False
-                    print("[usb] absent：服务暂停（等待下次插入）", file=sys.stderr, flush=True)
-                if note and note != shown:
-                    print("[usb] %s" % note, file=sys.stderr, flush=True)
-                    shown = note
-            stop.wait(poll)
+                    # 不触碰 autofs，直到这次插入的设备已离线。
+                    _, _, disk, seq = state["usb_target"]
+                    try:
+                        if _usb_sys_value(disk, "diskseq") == seq:
+                            continue
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        continue
+                root, note = _usb_resolve(path, label, allow_plain_dir)
+                if root:
+                    if not serving or (state.get("usb_root") != root):
+                        try:
+                            state = _usb_build_state(root, cfg)
+                            _UsbHandler.state = state
+                        except Exception as exc:
+                            if note != shown:
+                                print("[usb] %s 不可用：%s" % (root, exc),
+                                      file=sys.stderr, flush=True)
+                                shown = note or str(exc)
+                            continue
+                        serving = True
+                        total, free = _usb_space(root)
+                        print("[usb] serving %s  (cap %.1f GiB, free %.1f GiB)"
+                              % (root, state["usb_capacity"] / float(1024 ** 3),
+                                 free / float(1024 ** 3)), file=sys.stderr, flush=True)
+                        if state.get("usb_read_only"):
+                            print("[usb] read-only", file=sys.stderr, flush=True)
+                    else:
+                        state["present"] = True
+                else:
+                    if serving:
+                        state["present"] = False
+                        serving = False
+                        print("[usb] absent：服务暂停（等待下次插入）", file=sys.stderr, flush=True)
+                    if note and note != shown:
+                        print("[usb] %s" % note, file=sys.stderr, flush=True)
+                        shown = note
     finally:
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGINT, old_int)
@@ -27468,6 +27716,7 @@ def _cmd_usb(args):
                 size=args.size, read_only=args.read_only,
                 allow_plain_dir=args.allow_plain_dir,
                 allow_public=args.allow_public, admin_url=args.admin_url,
+                allow_eject=args.allow_eject,
                 data_dir=args.data_dir, name=args.name, poll=args.poll)
     except ValueError as exc:
         print("[ERROR] %s" % exc, file=sys.stderr)
@@ -28163,6 +28412,8 @@ def build_parser():
                     help="允许普通目录（默认必须挂载点）")
     up.add_argument("--allow-public", action="store_true",
                     help="允许绑定公网地址（不推荐）")
+    up.add_argument("--allow-eject", action="store_true",
+                    help="允许匿名 LAN 用户安全弹出可移除 USB 盘（Linux UDisks）")
     up.add_argument("--admin-url", default="", metavar="URL",
                     help="USB 页品牌菜单里的登录入口（如 https://host/）")
     up.add_argument("--name", default="", metavar="NAME", help="页面显示名")

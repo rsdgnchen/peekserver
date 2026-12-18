@@ -42,6 +42,7 @@
           <span class="caret" data-icon="chevron-right" data-icon-size="12" aria-hidden="true"></span>
         </button>
         <div class="acct" id="acctMenu" role="menu" hidden>
+          <button type="button" class="acct-item" id="acctEject" role="menuitem" hidden>eject</button>
           <button type="button" class="acct-item" id="acctAction" role="menuitem">logout</button>
           <!-- 顶栏确认改菜单内两步-->
           <button type="button" class="acct-item danger" id="acctConfirm" role="menuitem" hidden>confirm logout</button>
@@ -65,6 +66,9 @@
       <span class="mode" id="cmdMode" hidden></span>
       <input id="q" placeholder="filter files…" autocomplete="off" aria-label="搜索或过滤文件"
              role="combobox" aria-autocomplete="list" aria-controls="sdrop" aria-expanded="false">
+      <!-- 搜索有内容时以清除 × 替换 ↵ filter 提示（Harb 同款）-->
+      <button type="button" class="qclr" id="qClear" aria-label="清空搜索词" title="清空搜索词"
+              data-icon="close" data-icon-size="14" hidden></button>
       <!-- 命令栏 confirm 模式——短确认不再开弹层-->
       <span id="cmdAsk" role="alert" aria-live="assertive" hidden></span>
       <span id="cmdActs" hidden>

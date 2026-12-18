@@ -289,6 +289,7 @@ function sdropActivate(i){
 }
 document.addEventListener("mousedown",function(e){
   var t=e.target;
+  if(t&&t.closest&&t.closest("#qClear")){e.preventDefault();return;} /* 点清除不让输入失焦*/
   if(!SDROP.open){
     if(t&&t.id==="q"&&document.activeElement===t){
       setTimeout(function(){if(document.activeElement===$("q"))sdropSync();},0);
@@ -302,10 +303,26 @@ document.addEventListener("mousedown",function(e){
 
 /* ---------- 事件（委托，绑定量保持在  的上限内） ----------*/
 var qT=null;
+function clearSearch(keepFocus){
+  clearTimeout(qT);qT=null;
+  state.filters.q="";$("q").value="";state.page=1;sdropClose();
+  syncSearchClear();
+  if(TRASH_VIEW)loadTrash();else render();   /* 只清搜索词*/
+  if(keepFocus){try{$("q").focus();}catch(e){}}
+}
+function applySearch(){
+  clearTimeout(qT);qT=null;
+  if(CMD||WCMD)return;
+  state.filters.q=$("q").value.trim().toLowerCase();state.page=1;
+  if(TRASH_VIEW)loadTrash();else render();       /* trash 搜索走服务端*/
+  sdropSync();
+}
 document.addEventListener("input",function(e){
   var t=e.target;
   if(t&&t.id==="shareTitleIn"){shareTitleFit(t);return;}   /* 标题空位按内容变宽*/
   if(!t||t.id!=="q")return;
+  clearTimeout(qT);qT=null;
+  syncSearchClear();
   if(CMD){
     if(CMD.kind==="page"){
       var d=String(t.value||"").replace(/\D/g,"");
@@ -317,18 +334,15 @@ document.addEventListener("input",function(e){
   var raw=t.value;
   if(webCmdAllowed()&&webCmdEligible(raw)){
     if(!WCMD)beginWebCmd();
-    clearTimeout(qT);
+    syncSearchClear();
     sdropSync();                                  /* 命令前缀建议*/
     return;
   }
   if(WCMD){endWebCmd(false);sdropClose();}
-  var v=t.value.trim().toLowerCase();
-  if(!v)sdropClose();
-  clearTimeout(qT);qT=setTimeout(function(){
-    state.filters.q=v;state.page=1;
-    if(TRASH_VIEW)loadTrash();else render();      /* trash 搜索走服务端*/
-    sdropSync();                                  /* 搜索下拉*/
-  },120);});
+  syncSearchClear();
+  sdropClose();                                /* 防抖期间旧行不可点击或激活*/
+  qT=setTimeout(applySearch,120);
+});
 $("viewToggle").addEventListener("click",function(){
   state.view=state.view==="grid"?"list":"grid";
   lsSet(LS.view,state.view);syncView();render();});
@@ -361,12 +375,13 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
   if(b.disabled){RESCAN_PENDING={silent:silent,forceFiles:forceFiles,keepPath:keepPath,
     onlyIfChanged:onlyIfChanged,keepPreview:keepPreview};return;}
   b.disabled=true;
-  var pvk=PV_VIEW&&_lbX()?_lbX().k:null;      /* 刷新后仍停在当前文件*/
+  var previewGen=_lbGen,uploadRev=UP.rev;
   /* 服务模式的写接口要 CSRF；旧版漏了这个 header，POST /refresh 收到 403 HTML，
      r.json() 抛错 → 页面报"无法连接预览服务"，只能重启服务（真机反馈）。
      5s 轮询只请求签名；手动/写后强制 full，兜住内容-only 修改。*/
   var rurl=BASE+"/refresh"+(onlyIfChanged?"":"?full=1");
-  if(onlyIfChanged&&SERVICE_REV!==null)rurl+="?since="+encodeURIComponent(SERVICE_REV);
+  /* full 只强制重扫。其他客户端可能已扫过，仍须带本页的快照版本。*/
+  if(SERVICE_REV!==null)rurl+=(onlyIfChanged?"?since=":"&since=")+encodeURIComponent(SERVICE_REV);
   fetch(rurl,{method:"POST",headers:{"X-CSRF-Token":CSRF,"X-State-Epoch":EPOCH}})
   .then(function(r){
     if(r.status===409)return r.json().then(function(j){
@@ -374,33 +389,41 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
     if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}).then(function(j){
     b.disabled=false;
     SERVICE_WATCH_WARNED=false;
-    if(j&&j.success&&typeof j.rev==="number"){
-      /* 只丢弃“更旧的空响应”；带全量 files 的响应以服务端为准
-         （USB 重启后 rev 归零，不能因为本地 rev 更大就永远拒绝）。*/
-      if(j.changed===false&&SERVICE_REV!==null&&j.rev<SERVICE_REV){_rescanDrain();return;}
-      SERVICE_REV=j.rev;
+    /* 请求期间可能已打开、切换或开始编辑。编辑中不消费快照和 rev，
+       退出后按原 since 补齐；旧快照也不能判定新打开的文件已被删除。*/
+    if(LBED.on){_rescanDrain();return;}
+    var pvk=PV_VIEW&&_lbX()?_lbX().k:null;
+    if(PV_VIEW&&previewGen!==_lbGen){
+      if(j&&j.files&&!j.files.some(function(x){return x.k===pvk;})){_rescanDrain();return;}
+      keepPath=null;
+      keepPreview=true;
     }
     if(!j||!j.success){
       if(!silent)toast((j&&j.error)||"重新扫描失败");
       _rescanDrain();return;
     }
+    /* 上传期间晚到的旧快照不能撤销刚插入的条目。后续请求仍接受 USB 重启后的低 rev。*/
+    if(uploadRev!==UP.rev&&j.rev<UP.rev){_rescanDrain();return;}
     if(j.changed===false){
+      if(SERVICE_REV!==null&&j.rev<SERVICE_REV){_rescanDrain();return;}
       if(j.trash_count!==undefined){TRASH_COUNT=j.trash_count;TRASH_TOTAL=TRASH_COUNT;}
       _rescanDrain();return;
     }
-    if(j.files||j.dirs){
-      var _wsig=JSON.stringify({f:j.files||[],d:j.dirs||[]});
-      if(onlyIfChanged&&SERVICE_WATCH_SIG===_wsig){_rescanDrain();return;}
-      SERVICE_WATCH_SIG=_wsig;
+    var nextRev=Array.isArray(j.files)&&typeof j.rev==="number"?j.rev:SERVICE_REV;
+    var sig=JSON.stringify({f:j.files||[],d:j.dirs||[]});
+    if(onlyIfChanged&&SERVICE_WATCH_SIG===sig){
+      SERVICE_REV=nextRev;              /* 同一快照，无需重绘*/
+      _rescanDrain();return;
     }
-    var byKey={},out=[];
-    (j.files||[]).forEach(function(x){byKey[x.k]=x;});
+    var filesByKey={},out=[];
+    (j.files||[]).forEach(function(x){filesByKey[x.k]=x;});
     F.forEach(function(x){
-      if(byKey[x.k])out.push(byKey[x.k]);        /* 服务端条目为准（w/tx/s/mt 可能变）*/
+      if(filesByKey[x.k])out.push(filesByKey[x.k]);        /* 服务端条目为准（w/tx/s/mt 可能变）*/
       else if(x._lazy&&!j.dirs)out.push(x);      /* 懒加载条目不在本次索引里时保留旧值*/
     });
     (j.files||[]).forEach(function(x){if(fileIdx(x.k)<0)out.push(x);});
     F=out;
+    SERVICE_REV=nextRev;SERVICE_WATCH_SIG=sig;
     if(j.dirs)DIRS=j.dirs;      /* 服务模式：连同新目录（含 id）一起更新*/
     if(j.trash_count!==undefined){TRASH_COUNT=j.trash_count;TRASH_TOTAL=TRASH_COUNT;}
     LOADED={};                  /* 子目录层同样会变，下次进入时重新拉*/
@@ -413,19 +436,17 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
         for(var k=0;k<F.length;k++){if(F[k].p===keepPath){targetKey=F[k].k;break;}}
       }
       if(!targetKey)targetKey=pvk;
-      if(!targetKey||fileIdx(targetKey)<0){closeLb(true);toast("文件已不存在");}
+      var target=targetKey&&byKey(targetKey);
+      if(!target){closeLb(true);toast("文件已不存在");}
       else{
         if(pvk&&pvk!==targetKey&&state.selected[pvk]){
           delete state.selected[pvk];state.selected[targetKey]=1;   /* 选中态跟随*/
         }
         lbSet=filtered();lbIdx=-1;
         for(var i=0;i<lbSet.length;i++){if(lbSet[i].k===targetKey){lbIdx=i;break;}}
-        if(lbIdx<0){
-          var ent=byKey(targetKey);
-          if(ent){lbSet=[ent];lbIdx=0;}   /* 新名不在当前筛选时仍保留预览*/
-        }
-        if(lbIdx<0)closeLb(true);
-        else if(keepPreview)$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
+        /* 新名不匹配筛选时只保留当前预览，不改变列表。*/
+        if(lbIdx<0){lbSet=[target];lbIdx=0;}
+        if(keepPreview)$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
         else showLb();
       }
     }else{
@@ -491,13 +512,16 @@ $("ttl").addEventListener("click",function(e){
 });
 var ACCT_OPEN=false,ACCT_CONFIRM=null;
 function acctSet(open){
-  var b=$("acctBtn"),m=$("acctMenu"),a=$("acctAction");
+  var b=$("acctBtn"),m=$("acctMenu");
   if(!b||!m)return;
   ACCT_OPEN=!!open;
   m.hidden=!ACCT_OPEN;
   b.setAttribute("aria-expanded",ACCT_OPEN?"true":"false");
   if(!ACCT_OPEN)acctReset();                 /* 直接收起菜单也结束两步态*/
-  if(ACCT_OPEN&&a&&!a.hidden&&a.focus)a.focus();
+  if(ACCT_OPEN&&!ACCT_CONFIRM){
+    var first=m.querySelector("button:not([hidden]):not(:disabled)");
+    if(first)first.focus();
+  }
 }
 /* 顶栏确认改菜单内两步——先隐藏动作项，显示 confirm/cancel*/
 function acctReset(){
@@ -513,7 +537,8 @@ function acctAsk(action,trigger){
   var a=$("acctAction"),c=$("acctConfirm"),x=$("acctCancel");
   if(!a||!c||!x)return;
   ACCT_CONFIRM={action:action,trigger:trigger||$("acctBtn")};
-  c.textContent=action==="logout"?"confirm logout":
+  $("acctEject").hidden=true;
+  c.textContent=action==="eject"?"confirm eject":action==="logout"?"confirm logout":
     (action==="share"?(RECV_VIEW?"confirm end receive":"confirm end share"):"confirm close");
   c.classList.add("danger");c.hidden=false;x.hidden=false;a.hidden=true;
   acctSet(true);
@@ -523,6 +548,16 @@ function acctAsk(action,trigger){
 function acctRun(){
   var act=ACCT_CONFIRM?ACCT_CONFIRM.action:null;
   acctReset();acctClose(true);
+  if(act==="eject"){
+    toast("正在弹出，请勿拔出");
+    fetch("/usb/eject",{method:"POST",headers:{"X-USB-Eject":window.DS_EJECT}})
+      .then(function(r){return r.json();}).then(function(j){
+        if(j.denied){window.DS_EJECT="denied";syncAcctAction();}
+        if(j.success)location.replace("/");
+        else toast(j.error||"弹出失败，暂勿拔出");
+      }).catch(function(){toast("未确认弹出，请刷新检查，暂勿拔出");});
+    return;
+  }
   if(act==="logout"){$("logoutForm").submit();return;}
   if(act==="share"){closeShare();return;}
   if(act==="close")closePreviewService();
@@ -540,8 +575,14 @@ function syncAcctAction(){
   if(USB_VIEW){
     var ulabel=ADMIN_URL?"login":"";
     a.textContent=ulabel;a.hidden=!ADMIN_URL;a.classList.remove("danger");
-    b.disabled=!ADMIN_URL;b.setAttribute("aria-disabled",ADMIN_URL?"false":"true");
-    b.title=ADMIN_URL?"登录管理后台":"网络 U 盘";
+    var eject=$("acctEject");
+    eject.hidden=!window.DS_EJECT;
+    var denied=window.DS_EJECT==="denied";
+    eject.disabled=denied||window.DS_EJECT==="disabled";
+    eject.title=denied?"UDisks 拒绝卸载，请检查服务账户权限":(eject.disabled?"主机缺少 udisksctl":"");
+    b.disabled=!ADMIN_URL&&eject.hidden;
+    b.setAttribute("aria-disabled",b.disabled?"true":"false");
+    b.title=eject.hidden&&ADMIN_URL?"登录管理后台":"网络 U 盘";
     return;
   }
   var label=HOST_VIEW?"":(SHARE_VIEW?(RECV_VIEW?"end receive":"end share")
@@ -579,8 +620,7 @@ if(MQ_ZOOM){
 
 $("clearFilters").addEventListener("click",function(e){
   e.stopPropagation();   /* 别让侧栏委托把 trash 视图重置成文件视图*/
-  state.filters.q="";$("q").value="";state.page=1;sdropClose();
-  if(TRASH_VIEW)loadTrash();else render();   /* 只清搜索词*/
+  clearSearch(false);    /* 只清搜索词*/
 });
 $("q").addEventListener("focus",function(){
   if(PV_VIEW){
@@ -670,7 +710,7 @@ $("chips").addEventListener("click",function(e){
   var b=e.target.closest?e.target.closest("[data-chip]"):null;if(!b)return;
   var f=b.getAttribute("data-chip");
   sdropClose();
-  if(f==="q"){state.filters.q="";$("q").value="";}
+  if(f==="q"){state.filters.q="";$("q").value="";syncSearchClear();}
   else state.filters[f]="";
   state.page=1;
   if(TRASH_VIEW)loadTrash();else render();     /**/
@@ -820,13 +860,16 @@ document.addEventListener("click",function(e){
   }
   if(SDROP.open&&!(t&&t.id==="q"))sdropClose();
   if(ACCT_OPEN&&(!t||!t.closest||!t.closest("#acctBtn,#acctMenu")))acctClose(false);
+  var qclr=t&&t.closest?t.closest("#qClear"):null;
+  if(qclr){clearSearch(true);return;}          /* 复用既有 click 委托*/
   /* 命令栏确认与顶栏菜单两步都走这一条委托（不新增事件绑定）*/
   if(t&&t.id==="confirmOk"){confirmAccept(true);return;}
   if(t&&t.id==="confirmCancel"){cancelConfirm();return;}
+  if(t&&t.id==="acctEject"&&USB_VIEW&&!t.disabled){if(PV_VIEW&&!_pvCanLeave())return;acctAsk("eject",t);return;}
   if(t&&t.id==="acctConfirm"){acctRun();return;}
   if(t&&t.id==="acctCancel"){
     acctReset();
-    var aa=$("acctAction");if(aa&&aa.focus)aa.focus();
+    var aa=USB_VIEW&&!$("acctEject").hidden?$("acctEject"):$("acctAction");if(aa&&aa.focus)aa.focus();
     return;
   }
   var htb=t&&t.closest?t.closest("#hostingTrafficTok"):null;
@@ -971,6 +1014,10 @@ document.addEventListener("keydown",function(e){
     if(sc&&!sc.hidden&&!sc.disabled)createShare();
     return;
   }
+  /* 先应用待处理的普通搜索，再沿用下拉的选中、激活和关闭逻辑。*/
+  if(qT!==null&&e.target&&e.target.id==="q"&&!WCMD&&
+     (e.key==="Enter"||e.key==="ArrowDown"||e.key==="ArrowUp"||e.key==="Escape")&&
+     sdropAllowed())applySearch();
   /* 搜索/命令下拉键盘操作；仅当输入框聚焦时导航，Esc 可随时关闭下拉。*/
   if(SDROP.open&&!CMD){
     if(e.key==="Escape"){e.preventDefault();sdropClose();return;}

@@ -7,6 +7,7 @@ function enterShares(){
   SHARES_VIEW=true;TRASH_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";
   $("q").value="";
+  syncSearchClear();
   loadShares();
 }
 function loadShares(){
@@ -131,6 +132,7 @@ function enterEdited(){
   EDITED_VIEW=true;SHARES_VIEW=false;TRASH_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";
   $("q").value="";
+  syncSearchClear();
   loadEdited();
 }
 function loadEdited(){

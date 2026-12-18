@@ -447,6 +447,7 @@ def _cmd_usb(args):
                 size=args.size, read_only=args.read_only,
                 allow_plain_dir=args.allow_plain_dir,
                 allow_public=args.allow_public, admin_url=args.admin_url,
+                allow_eject=args.allow_eject,
                 data_dir=args.data_dir, name=args.name, poll=args.poll)
     except ValueError as exc:
         print("[ERROR] %s" % exc, file=sys.stderr)
@@ -1142,6 +1143,8 @@ def build_parser():
                     help="允许普通目录（默认必须挂载点）")
     up.add_argument("--allow-public", action="store_true",
                     help="允许绑定公网地址（不推荐）")
+    up.add_argument("--allow-eject", action="store_true",
+                    help="允许匿名 LAN 用户安全弹出可移除 USB 盘（Linux UDisks）")
     up.add_argument("--admin-url", default="", metavar="URL",
                     help="USB 页品牌菜单里的登录入口（如 https://host/）")
     up.add_argument("--name", default="", metavar="NAME", help="页面显示名")

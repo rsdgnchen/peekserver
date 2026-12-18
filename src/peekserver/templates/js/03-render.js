@@ -232,12 +232,21 @@ function runLegacyImport(){
     $("pluginImportOk").disabled=false;
   });
 }
+/* 搜索框有内容时显示清除 × 并替换 ↵ filter 提示；命令/确认态复用 #q，不显示 ×。*/
+function syncSearchClear(){
+  var q=$("q"),b=$("qClear"),h=$("cmdHint");
+  if(!q||!b)return;
+  var cmdMode=!!(CMD||WCMD||CONFIRM),has=!!q.value.length;
+  b.hidden=cmdMode||!has;
+  if(h&&!CONFIRM)h.hidden=!cmdMode&&has;
+}
 function render(){
   /* filters 的 clear 只服务搜索词——类型用 TYPE 的 all 行重置。
      只在 q 非空时出现；放在眼睛左侧，出现/消失时眼睛固定在右端不横跳。*/
   var qEl=$("q");
   if(qEl&&!CMD&&!CONFIRM)qEl.placeholder=TRASH_VIEW?"search trash…":"filter files…";   /**/
   $("clearFilters").hidden=!state.filters.q;
+  syncSearchClear();
   _pvChrome();
   if(PLUGIN_VIEW){renderSidebar();renderPluginView();return;}
   if(TRASH_VIEW){renderSidebar();renderTrash();renderChips();renderCrumb();renderActionBar();syncPickAll();return;}

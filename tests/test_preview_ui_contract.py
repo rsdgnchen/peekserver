@@ -158,6 +158,44 @@ class TestPreviewPageContract(PreviewServerTestCase):
         self.assertEqual(tpl.count('document.addEventListener("mousedown"'), 1)
         self.assertLessEqual(tpl.count("addEventListener"), 68)
 
+    def test_search_clear_button_contract(self):
+        """搜索框有内容时以 × 替换 ↵ filter；只清搜索词，命令态不显示。"""
+        tpl = ds._INDEX_TEMPLATE
+        btn = re.search(r'<button[^>]*id="qClear"[^>]*>', tpl)
+        self.assertIsNotNone(btn, "模板应含 #qClear 清除按钮")
+        tag = btn.group(0)
+        for attr in ('type="button"', 'aria-label="清空搜索词"',
+                     'title="清空搜索词"', 'data-icon="close"'):
+            self.assertIn(attr, tag)
+        self.assertIn(" hidden", tag)
+        self.assertIn("function syncSearchClear(){", tpl)
+        for marker in (
+                'var cmdMode=!!(CMD||WCMD||CONFIRM),has=!!q.value.length;',
+                'b.hidden=cmdMode||!has;',
+                'if(h&&!CONFIRM)h.hidden=!cmdMode&&has;'):
+            self.assertIn(marker, tpl, "清除按钮显隐契约缺少 %r" % marker)
+        for marker in (
+                'function clearSearch(keepFocus){',
+                'clearTimeout(qT);qT=null;',
+                'state.filters.q="";$("q").value="";state.page=1;sdropClose();',
+                'if(TRASH_VIEW)loadTrash();else render();',
+                'if(keepFocus){try{$("q").focus();}catch(e){}}'):
+            self.assertIn(marker, tpl, "清除搜索助手缺少 %r" % marker)
+        for marker in (
+                'if(t&&t.closest&&t.closest("#qClear")){e.preventDefault();return;}',
+                'var qclr=t&&t.closest?t.closest("#qClear"):null;',
+                'if(qclr){clearSearch(true);return;}'):
+            self.assertIn(marker, tpl, "清除按钮交互缺少 %r" % marker)
+        for marker in (
+                '.cmd .qclr{',
+                '.cmd .qclr:hover{ color: var(--color-accent); }',
+                '.cmd .qclr::before{ content:""; position:absolute; '
+                'inset:calc((var(--hit) - var(--icon-btn)) / -2); }',
+                '.cmd .qclr[hidden], .cmd .k[hidden]{ display:none; }'):
+            self.assertIn(marker, tpl, "清除按钮样式缺少 %r" % marker)
+        self.assertEqual(tpl.count("addEventListener"), 68,
+                         " 不新增事件绑定（保持 68）")
+
     def test_command_dropdown_contract(self):
         """命令下拉；前缀匹配、命令优先、fill/run、Tab、blur 延后（peekserver 兼容）。"""
         tpl = ds._INDEX_TEMPLATE
@@ -429,7 +467,7 @@ class TestPreviewPageContract(PreviewServerTestCase):
     def test_template_guards_and_delegation(self):
         """/23/40/52/64/71/72：关键守卫必须在模板里，且事件走委托。"""
         tpl = ds._INDEX_TEMPLATE
-        self.assertIn("},120);", tpl)                    # 搜索防抖 ≤150ms
+        self.assertIn("qT=setTimeout(applySearch,120);", tpl)  # 普通输入保留 120ms 防抖
         self.assertIn("2097152", tpl)                    # 文本行内预览 2MiB 守卫
         self.assertIn("prefers-reduced-motion", tpl)     # 
         self.assertIn('im.loading="lazy"', tpl)          # 
@@ -440,8 +478,8 @@ class TestPreviewPageContract(PreviewServerTestCase):
         self.assertNotIn("onclick=", tpl)                # 无内联事件处理器
         # refresh 必须带 CSRF；轮询只请求签名，手动刷新强制 full
         self.assertIn('var rurl=BASE+"/refresh"+(onlyIfChanged?"":"?full=1")', tpl)
-        # 轮询带 since=索引修订号；响应 rev 更旧时丢弃；上传响应更新 rev
-        self.assertIn('if(onlyIfChanged&&SERVICE_REV!==null)rurl+="?since="'
+        # 轮询与手动/写后刷新都带已同步的 rev；上传单条回执不能确认全量。
+        self.assertIn('if(SERVICE_REV!==null)rurl+=(onlyIfChanged?"?since=":"&since=")'
                       "+encodeURIComponent(SERVICE_REV)", tpl)
         self.assertIn("j.rev<SERVICE_REV", tpl)
         self.assertIn("function noteRev(j)", tpl)

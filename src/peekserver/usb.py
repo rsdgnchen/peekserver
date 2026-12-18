@@ -14,6 +14,7 @@ import shutil
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import threading
 from urllib.parse import parse_qs as _parse_qs
@@ -29,7 +30,7 @@ try:
         _detect_lan_ip,
         _redact_access_log,
     )
-    from .fs import _fs_sources, _fs_write_guard, _FsError
+    from .fs import _FS_JOBS, _FS_JOBS_LOCK, _fs_sources, _fs_write_guard, _FsError
     from .preview import (
         _PreviewHandler,
     )
@@ -96,6 +97,7 @@ def _usb_mounts():
             tail = post.split()
             out.append({
                 "path": _usb_unescape(fields[4]),
+                "dev": fields[2], "subroot": fields[3],
                 "opts": fields[5] if len(fields) > 5 else "",
                 "fstype": tail[0] if tail else "",
                 "source": _usb_unescape(tail[1]) if len(tail) > 1 else "",
@@ -361,6 +363,11 @@ def _usb_build_state(root, cfg):
         "usb_reserved": 0,
         "usb_quota_lock": threading.Lock(),
     })
+    if cfg.get("allow_eject") and cfg.get("require_mount"):
+        target = _usb_target(root)
+        if target:
+            st["usb_target"] = target
+            st["usb_eject_token"] = secrets.token_urlsafe(24) if shutil.which("udisksctl") else "disabled"
     st["usb_usage"] = lambda: _usb_usage(st.get("usb_root") or "")
     st["usb_after_write"] = lambda: _usb_after_write(st)
     st["pv_secret"] = secrets.token_bytes(32)
@@ -474,12 +481,103 @@ def _usb_origin_ok(handler, st):
     return parsed.netloc.lower() == str(handler.headers.get("Host", "")).lower()
 
 
+def _usb_sys_value(path, key):
+    with open(os.path.join(path, key), encoding="ascii") as f:
+        return f.read().strip()
+
+
+def _usb_target(root):
+    """仅接受直接挂载的 Linux USB 可移除块设备。diskseq 区分复用同名节点的新盘。"""
+    try:
+        entry = _usb_mount_point(root)
+        if not entry or entry.get("subroot") != "/" or not _usb_scan_allowed(root):
+            return None
+        part = os.path.realpath(entry["source"])
+        info = os.stat(part)
+        if not stat.S_ISBLK(info.st_mode) or info.st_rdev != os.stat(root).st_dev:
+            return None
+        node = os.path.realpath("/sys/dev/block/%d:%d" %
+                                (os.major(info.st_rdev), os.minor(info.st_rdev)))
+        disk = os.path.dirname(node) if os.path.exists(node + "/partition") else node
+        if not re.search(r"/usb[0-9]+/", disk) or _usb_sys_value(disk, "removable") != "1":
+            return None
+        seq = _usb_sys_value(disk, "diskseq")
+        if seq.isdigit() and part == "/dev/" + os.path.basename(node):
+            return part, "/dev/" + os.path.basename(disk), disk, seq
+    except OSError:
+        pass
+    return None
+
+
+def _usb_disk_idle(target, root):
+    """卸载前只允许本挂载，断电前不允许任何挂载。拒绝设备映射与交换分区。"""
+    _, _, disk, seq = target
+    try:
+        nodes = [disk] + [item.path for item in os.scandir(disk)
+                          if os.path.isfile(item.path + "/partition")]
+        if any(os.listdir(node + "/holders") for node in nodes):
+            return False
+        devices = {_usb_sys_value(node, "dev") for node in nodes}
+        mounts = _usb_mounts()
+        if not mounts or [m["path"] for m in mounts if m["dev"] in devices] != (
+                [root] if root else []):
+            return False
+        with open("/proc/swaps", encoding="utf-8") as swaps:
+            next(swaps, None)
+            for line in swaps:
+                if os.path.realpath(_usb_unescape(line.split()[0])) in {
+                        "/dev/" + os.path.basename(n) for n in nodes}:
+                    return False
+        return _usb_sys_value(disk, "diskseq") == seq
+    except OSError:
+        return False
+
+
+def _usb_udisks(action, device):
+    try:
+        proc = subprocess.run(["udisksctl", action, "--no-user-interaction", "-b", device],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE, timeout=45)
+        if proc.returncode:
+            print("[usb] %s: %s" % (action, proc.stderr.decode("utf-8", "replace").strip()),
+                  file=sys.stderr, flush=True)
+            if b"NotAuthorized" in proc.stderr:
+                return None
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _usb_eject(st):
+    root, target = st["usb_root"], st["usb_target"]
+    if not target or _usb_target(root) != target or not _usb_disk_idle(target, root):
+        return 409, "设备已变化或整盘仍被占用，请检查其他分区"
+    # 正常卸载由内核完成写回；不使用 force/lazy，也不在卸载后访问挂载目录。
+    result = _usb_udisks("unmount", target[0])
+    if result is None:
+        st["usb_eject_token"] = "denied"
+        return 403, "UDisks 拒绝卸载，请检查服务账户权限，暂勿拔出"
+    if not result:
+        return 409, "卸载失败，请检查占用和 UDisks 权限，暂勿拔出"
+    st["present"] = False
+    if not _usb_disk_idle(target, None) or not _usb_udisks("power-off", target[1]):
+        st["usb_power_failed"] = True
+        return 503, "已卸载但未确认断电，暂勿拔出，请在主机检查"
+    st["usb_safe"] = True
+    return 200, ""
+
+
 def _usb_absent_page(st):
     """503 复用 share 的静态终端壳；不新增模板/CSS。"""
     nonce = _csp_nonce()
     data_dir = (st or {}).get("data_dir") or ""
     accent = _accent_current(data_dir) if data_dir else _ACCENT_DEFAULT
     hint = "USB 未插入，插入后自动刷新"
+    safe = (st or {}).get("usb_safe")
+    if safe:
+        hint = "可以安全拔出 U 盘，重新插入后自动刷新"
+    elif (st or {}).get("usb_power_failed"):
+        hint = "未确认断电，暂勿拔出，请在主机检查"
     page = _render_placeholders(_SHARE_UNLOCK_TEMPLATE, {
         "__ACCENT__": accent or _ACCENT_DEFAULT,
         "__MODE__": "share",
@@ -492,11 +590,11 @@ def _usb_absent_page(st):
         "__INPUT_NAME__": "code",
         "__INPUT_ATTRS__": 'type="text" disabled',
         "__SUBMIT__": "open",
-        "__ENDED__": "absent",
-        "__FOOTER__": "no device",
+        "__ENDED__": "safe to remove" if safe else "absent",
+        "__FOOTER__": "ejected" if safe else "no device",
         "__HINT__": hint,
         "__WAIT__": "0",
-        "__HINT_CLASS__": " error",
+        "__HINT_CLASS__": "" if safe else " error",
         "__CSP_NONCE__": nonce,
     })
     return page.encode("utf-8"), nonce
@@ -591,7 +689,55 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
                          extra={"Cache-Control": "no-store",
                                 "Retry-After": "5" if not present else "0"})
 
+    _gate = threading.Lock()
+    _active = 0
+    _ejecting = False
+
+    def _dispatch_usb(self, handler):
+        cls = type(self)
+        with cls._gate:
+            blocked = cls._ejecting
+            if not blocked:
+                cls._active += 1
+        if blocked:
+            self._send_json({"success": False, "error": "正在弹出"}, status=503)
+            return
+        try:
+            handler()
+        finally:
+            with cls._gate:
+                cls._active -= 1
+
     def do_GET(self):
+        self._dispatch_usb(self._usb_get)
+
+    def do_POST(self):
+        self._dispatch_usb(self._usb_post)
+
+    def _handle_eject(self, st):
+        token = st.get("usb_eject_token")
+        if (not token or token in ("disabled", "denied") or not self.headers.get("Origin")
+                or self.headers.get("X-USB-Eject") != token):
+            self.send_error(403)
+            return
+        cls = type(self)
+        with cls._gate, _FS_JOBS_LOCK:
+            busy = (cls._active != 1 or cls.state is not st or not st.get("present")
+                    or any(not j.get("finished") for j in _FS_JOBS.values()))
+            if not busy:
+                cls._ejecting = True
+        if busy:
+            self._send_json({"success": False, "error": "设备忙，请等待文件操作完成"}, status=409)
+            return
+        try:
+            code, error = _usb_eject(st)
+        finally:
+            with cls._gate:
+                cls._ejecting = False
+        self._send_json({"success": code == 200, "error": error, "denied": code == 403},
+                        status=code)
+
+    def _usb_get(self):
         path = self.path.split("?", 1)[0]
         st = self._usb_state()
         if path == "/healthz":
@@ -698,7 +844,7 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
                          "files": files, "dirs": dirs,
                          "trash_count": 0})
 
-    def do_POST(self):
+    def _usb_post(self):
         path = self.path.split("?", 1)[0]
         st = self._usb_state()
         if not st.get("present"):
@@ -708,6 +854,9 @@ class _UsbHandler(_FileRoutes, _ServiceBase):
             self.send_error(403)
             return
         self._request_state = st
+        if path == "/usb/eject":
+            self._handle_eject(st)
+            return
         if st.get("usb_read_only") and path in _USB_WRITE_POST:
             self._send_json({"success": False, "error": "U 盘为只读模式"}, status=403)
             return
@@ -833,7 +982,7 @@ def _usb_resolve(path, label, allow_plain):
 
 def run_usb(path=None, label=None, host=None, port=None, size=None,
             read_only=False, allow_plain_dir=False, allow_public=False,
-            admin_url="", data_dir=None, name="", poll=_USB_POLL_DEFAULT):
+            admin_url="", data_dir=None, name="", poll=_USB_POLL_DEFAULT, allow_eject=False):
     """前台监督进程：挂载点出现则服务，消失则 503；listener 常驻。"""
     data_dir = _peekserver_data_dir(data_dir)
     size_bytes = _usb_parse_size(size)
@@ -863,6 +1012,7 @@ def run_usb(path=None, label=None, host=None, port=None, size=None,
         "admin_url": admin_url or "",
         "host": bind_host,
         "require_mount": not allow_plain_dir,
+        "allow_eject": allow_eject,
         "name": name or "",
     }
     state = {
@@ -896,38 +1046,52 @@ def run_usb(path=None, label=None, host=None, port=None, size=None,
               file=sys.stderr, flush=True)
         if allow_plain_dir:
             print("[usb] --allow-plain-dir：普通目录也可服务", file=sys.stderr, flush=True)
-        while not stop.is_set():
-            root, note = _usb_resolve(path, label, allow_plain_dir)
-            if root:
-                if not serving or (state.get("usb_root") != root):
-                    try:
-                        state = _usb_build_state(root, cfg)
-                        _UsbHandler.state = state
-                    except Exception as exc:
-                        if note != shown:
-                            print("[usb] %s 不可用：%s" % (root, exc),
-                                  file=sys.stderr, flush=True)
-                            shown = note or str(exc)
-                        stop.wait(poll)
-                        continue
-                    serving = True
-                    total, free = _usb_space(root)
-                    print("[usb] serving %s  (cap %.1f GiB, free %.1f GiB)"
-                          % (root, state["usb_capacity"] / float(1024 ** 3),
-                             free / float(1024 ** 3)), file=sys.stderr, flush=True)
-                    if state.get("usb_read_only"):
-                        print("[usb] read-only", file=sys.stderr, flush=True)
-                else:
-                    state["present"] = True
-            else:
-                if serving:
-                    state["present"] = False
+        first = True
+        while first or not stop.wait(poll):
+            first = False
+            with _UsbHandler._gate:
+                if _UsbHandler._ejecting:
+                    continue
+                if state.get("usb_safe") or state.get("usb_power_failed"):
                     serving = False
-                    print("[usb] absent：服务暂停（等待下次插入）", file=sys.stderr, flush=True)
-                if note and note != shown:
-                    print("[usb] %s" % note, file=sys.stderr, flush=True)
-                    shown = note
-            stop.wait(poll)
+                    # 不触碰 autofs，直到这次插入的设备已离线。
+                    _, _, disk, seq = state["usb_target"]
+                    try:
+                        if _usb_sys_value(disk, "diskseq") == seq:
+                            continue
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        continue
+                root, note = _usb_resolve(path, label, allow_plain_dir)
+                if root:
+                    if not serving or (state.get("usb_root") != root):
+                        try:
+                            state = _usb_build_state(root, cfg)
+                            _UsbHandler.state = state
+                        except Exception as exc:
+                            if note != shown:
+                                print("[usb] %s 不可用：%s" % (root, exc),
+                                      file=sys.stderr, flush=True)
+                                shown = note or str(exc)
+                            continue
+                        serving = True
+                        total, free = _usb_space(root)
+                        print("[usb] serving %s  (cap %.1f GiB, free %.1f GiB)"
+                              % (root, state["usb_capacity"] / float(1024 ** 3),
+                                 free / float(1024 ** 3)), file=sys.stderr, flush=True)
+                        if state.get("usb_read_only"):
+                            print("[usb] read-only", file=sys.stderr, flush=True)
+                    else:
+                        state["present"] = True
+                else:
+                    if serving:
+                        state["present"] = False
+                        serving = False
+                        print("[usb] absent：服务暂停（等待下次插入）", file=sys.stderr, flush=True)
+                    if note and note != shown:
+                        print("[usb] %s" % note, file=sys.stderr, flush=True)
+                        shown = note
     finally:
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGINT, old_int)

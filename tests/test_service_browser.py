@@ -788,6 +788,9 @@ const puppeteer = require(CORE);
       active: q.getAttribute('aria-activedescendant'),
       q: q.value,
       hint: (document.getElementById('cmdHint') || {}).textContent.trim(),
+      clearHidden: document.getElementById('qClear')
+        ? document.getElementById('qClear').hidden : null,
+      hintHidden: (document.getElementById('cmdHint') || {}).hidden,
       rows: [...el.querySelectorAll('.srow')].map(x => ({
         kind: x.getAttribute('data-sdrop-kind'),
         value: x.getAttribute('data-sdrop-value'),
@@ -1379,6 +1382,10 @@ const puppeteer = require(CORE);
     modeHidden: document.getElementById('cmdMode').hidden,
     mode: document.getElementById('cmdMode').textContent,
     qHidden: document.getElementById('q').hidden,
+    q: document.getElementById('q').value,
+    clearHidden: document.getElementById('qClear')
+      ? document.getElementById('qClear').hidden : null,
+    hintHidden: (document.getElementById('cmdHint') || {}).hidden,
     actsHidden: document.getElementById('cmdActs').hidden,
     okText: document.getElementById('confirmOk').textContent,
     focus: document.activeElement && document.activeElement.id,
@@ -1404,6 +1411,17 @@ const puppeteer = require(CORE);
   };
   const out = {};
   out.initial = await names();
+  /* 搜索词存在时显示清除 ×；进入 rename CMD / confirm 隐藏，Esc 恢复。*/
+  await p.type('#q', '.txt'); await wait(300);
+  out.searchClear = await state();
+  await pickName('alpha.txt');
+  await wait(150);
+  await p.click('#renameBtn');
+  await wait(150);
+  out.cmdClear = await state();
+  await p.keyboard.press('Escape');
+  await wait(150);
+  out.afterCmdEsc = await state();
   await pickName('alpha.txt');
   await wait(150);
   await p.click('#trashBtn');
@@ -2294,6 +2312,153 @@ window.parent.postMessage({peek:1,kind:'hello'},'*');
         self.assertEqual(r["mob"]["list"], "none")
 
 
+    def test_browser_refresh_tracks_complete_snapshot(self):
+        """A 先扫到变化时，B 的手动刷新及单文件上传都不能跳过未同步的文件。"""
+        _proc, port = self._start("--allow", self.root1, allow=False)
+        cookie = next(c.value for c in self._login(port).jar if c.name == "peekserver_session")
+        js = r"""
+const puppeteer = require(CORE);
+const fs = require('fs');
+(async () => {
+  const browser = await puppeteer.launch({ executablePath: EXE,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  try {
+    const errors = [];
+    const a = await browser.newPage(), b = await browser.newPage();
+    await b.setCookie({name: 'peekserver_session', value: COOKIE, url: BASE});
+    for (const p of [a, b]) {
+      p.on('pageerror', e => errors.push(String(e)));
+      await p.evaluateOnNewDocument(() => {
+        // 由 pageshow 精确触发轮询，避免 5s 定时器提前消费变更。
+        const interval = window.setInterval;
+        window.setInterval = (fn, ms, ...args) => ms === 5000 ? 0 : interval(fn, ms, ...args);
+      });
+      await p.goto(BASE, {waitUntil: 'networkidle0'});
+    }
+    async function refresh(p, poll = false) {
+      const pending = p.waitForResponse(r => new URL(r.url()).pathname === '/refresh',
+                                        {timeout: 5000});
+      await p.evaluate(poll => {
+        if (poll) window.dispatchEvent(new Event('pageshow'));
+        else document.getElementById('refresh').click();
+      }, poll);
+      const res = await pending, j = await res.json();
+      await p.waitForFunction(() => !document.getElementById('refresh').disabled);
+      const list = await p.evaluate(() => [...document.querySelectorAll('#content a[data-open]')]
+        .map(a => a.textContent));
+      return {query: Object.fromEntries(new URL(res.url()).searchParams),
+              changed: j.changed, rev: j.rev, files: !!j.files, list: list.filter(Boolean)};
+    }
+    const start = await b.evaluate(() => window.DS_REV);
+    fs.writeFileSync(ROOTV + '/first.txt', 'first');
+    const first = await refresh(a);
+    const manual = await refresh(b);
+    const idle = await refresh(b, true);
+    await b.reload({waitUntil: 'networkidle0'});
+    fs.writeFileSync(ROOTV + '/second.txt', 'second');
+    // 模拟目录时间戳粒度较粗，上传前后落在同一 tick。
+    const tick = Math.floor(Date.now() / 1000);
+    fs.utimesSync(ROOTV, tick, tick);
+    await refresh(a);
+    await (await b.$('#upFile')).uploadFile(LOCAL);
+    await b.waitForFunction(() => document.getElementById('content').textContent.includes('local.txt'),
+                            {timeout: 5000});
+    fs.utimesSync(ROOTV, tick, tick);
+    const afterUpload = await refresh(a);
+    const poll = await refresh(b, true);
+    const settled = await refresh(b, true);
+    console.log(JSON.stringify({errors, start, first, manual, idle, afterUpload, poll, settled}));
+  } finally { await browser.close(); }
+})();
+"""
+        local = os.path.join(self._tmp.name, "local.txt")
+        with open(local, "w", encoding="utf-8") as fh:
+            fh.write("local")
+        r = _run_probe_js(self, js.replace("COOKIE", json.dumps(cookie))
+                          .replace("BASE", json.dumps("http://127.0.0.1:%d/" % port))
+                          .replace("ROOTV", json.dumps(self.root1)).replace("LOCAL", json.dumps(local)))
+        self.assertEqual(r["errors"], [])
+        self.assertIn("first.txt", r["first"]["list"])
+        with self.subTest(step="manual"):
+            self.assertIn("first.txt", r["manual"]["list"], r["manual"])
+            self.assertEqual(r["manual"]["query"], {"full": "1", "since": str(r["start"])})
+            self.assertEqual(r["idle"]["query"], {"since": str(r["first"]["rev"])})
+        with self.subTest(step="upload"):
+            self.assertCountEqual(r["poll"]["list"], ["first.txt", "second.txt", "local.txt"], r["poll"])
+            self.assertEqual(r["poll"]["query"], {"since": str(r["first"]["rev"])})
+            self.assertEqual(r["settled"]["query"], {"since": str(r["afterUpload"]["rev"])})
+        for k in ("idle", "settled"):
+            self.assertFalse(r[k]["changed"], r[k])
+            self.assertFalse(r[k]["files"], r[k])
+
+
+    def test_browser_preview_rename_outside_filter(self):
+        """改名后新名不匹配搜索，列表保留筛选，预览单独跟随新文件。"""
+        for width in (1440, 390):
+            for suffix in ("a", "b"):
+                name = "old%d-%s.txt" % (width, suffix)
+                with open(os.path.join(self.root1, name), "w", encoding="utf-8") as fh:
+                    fh.write("body-" + suffix)
+        _proc, port = self._start()
+        cookie = next(c.value for c in self._login(port).jar if c.name == "peekserver_session")
+        js = r"""
+const puppeteer = require(CORE);
+(async () => {
+  const browser = await puppeteer.launch({ executablePath: EXE,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  try {
+    const p = await browser.newPage(), errors = [], results = [];
+    p.on('pageerror', e => errors.push(String(e)));
+    await p.setCookie({name: 'peekserver_session', value: COOKIE, url: BASE});
+    for (const width of [1440, 390]) {
+      const query = 'old' + width, newName = 'new' + width + '.txt';
+      await p.setViewport({width, height: 900});
+      await p.goto(BASE, {waitUntil: 'networkidle0'});
+      await p.type('#q', query);
+      await p.waitForFunction(name => [...document.querySelectorAll('#sdrop .sname')]
+        .some(el => el.textContent === name), {timeout: 5000}, query + '-a.txt');
+      await p.evaluate(name => [...document.querySelectorAll('#sdrop .sname')]
+        .find(el => el.textContent === name).click(), query + '-a.txt');
+      await p.waitForSelector('#pvBody pre.txt', {timeout: 5000});
+      await p.click('#lbCap');
+      await p.keyboard.type(newName);
+      const refresh = p.waitForResponse(r => r.url().includes('/refresh?full=1'), {timeout: 5000});
+      await p.keyboard.press('Enter');
+      await refresh;
+      await p.waitForFunction(() => !document.getElementById('refresh').disabled &&
+        document.querySelector('#pvBody pre.txt'), {timeout: 5000});
+      const result = await p.evaluate(() => ({
+        query: document.getElementById('q').value,
+        list: [...document.querySelectorAll('#content td.name a[data-open]')].map(a => a.textContent),
+        title: document.getElementById('lbCap').textContent,
+        download: document.getElementById('lbDl').download,
+        idx: document.getElementById('lbIdx').textContent,
+        body: document.querySelector('#pvBody pre.txt').textContent
+      }));
+      await p.click('#lbCap');
+      result.again = await p.$eval('#q', q => q.value);
+      results.push(result);
+    }
+    console.log(JSON.stringify({errors, results}));
+  } finally { await browser.close(); }
+})();
+"""
+        r = _run_probe_js(self, js.replace("COOKIE", json.dumps(cookie))
+                          .replace("BASE", json.dumps("http://127.0.0.1:%d/" % port)))
+        self.assertEqual(r["errors"], [])
+        for width, result in zip((1440, 390), r["results"]):
+            with self.subTest(width=width):
+                new_name = "new%d.txt" % width
+                self.assertTrue(os.path.isfile(os.path.join(self.root1, new_name)))
+                self.assertEqual(result["query"], "old%d" % width)
+                self.assertEqual(result["list"], ["old%d-b.txt" % width])
+                self.assertEqual(result["title"], new_name, result)
+                self.assertEqual(result["download"], new_name)
+                self.assertEqual(result["idx"], "1 / 1")
+                self.assertIn("body-a", result["body"])
+                self.assertEqual(result["again"], new_name)
+
+
     def test_browser_preview_name_click_rename(self):
         """预览头文件名虚线 + 单击走顶部命令行；全屏不响应。"""
         with open(os.path.join(self.root1, "one.txt"), "w", encoding="utf-8") as fh:
@@ -2615,11 +2780,24 @@ const puppeteer = require(CORE);
         r = _run_probe_js(self, js)
         self.assertEqual(r["errors"], [], "页面不得有 JS 错误")
         self.assertEqual(r["initial"], ["alpha.txt", "beta.txt"], r["initial"])
+        # 搜索有内容时显示清除 ×；CMD / confirm 隐藏，Esc 后恢复
+        sc = r["searchClear"]
+        self.assertFalse(sc["clearHidden"], sc)
+        self.assertTrue(sc["hintHidden"], sc)
+        self.assertEqual(sc["q"], ".txt")
+        self.assertTrue(r["cmdClear"]["clearHidden"], r["cmdClear"])
+        self.assertFalse(r["cmdClear"]["hintHidden"], r["cmdClear"])
+        self.assertEqual(r["cmdClear"]["q"], "alpha.txt")
+        self.assertFalse(r["afterCmdEsc"]["clearHidden"], r["afterCmdEsc"])
+        self.assertTrue(r["afterCmdEsc"]["hintHidden"], r["afterCmdEsc"])
+        self.assertEqual(r["afterCmdEsc"]["q"], ".txt")
         # 命令栏 confirm 态
         self.assertEqual(r["armed"]["mode"], "trash:", r["armed"])
         self.assertFalse(r["armed"]["askHidden"], r["armed"])
         self.assertIn("回收站", r["armed"]["ask"], r["armed"])
         self.assertTrue(r["armed"]["qHidden"], "确认态应隐藏 #q")
+        self.assertTrue(r["armed"]["clearHidden"], r["armed"])
+        self.assertTrue(r["armed"]["hintHidden"], r["armed"])
         self.assertFalse(r["armed"]["actsHidden"], r["armed"])
         self.assertEqual(r["armed"]["okText"], "trash", r["armed"])
         self.assertEqual(r["armed"]["focus"], "confirmCancel", "默认焦点应在 cancel")
@@ -2630,6 +2808,9 @@ const puppeteer = require(CORE);
         self.assertTrue(r["afterEsc"]["askHidden"], r["afterEsc"])
         self.assertTrue(r["afterEsc"]["modeHidden"], r["afterEsc"])
         self.assertFalse(r["afterEsc"]["qHidden"], r["afterEsc"])
+        self.assertFalse(r["afterEsc"]["clearHidden"], r["afterEsc"])
+        self.assertTrue(r["afterEsc"]["hintHidden"], r["afterEsc"])
+        self.assertEqual(r["afterEsc"]["q"], ".txt")
         self.assertIn("alpha.txt", r["afterEsc"]["rows"], r["afterEsc"])
         # 选择变化取消确认
         self.assertTrue(r["afterSelChange"]["askHidden"], r["afterSelChange"])
@@ -3253,6 +3434,9 @@ const puppeteer = require(CORE);
         self.assertEqual(ac["expanded"], "true")
         self.assertEqual(ac["q"], "peekserver ac")
         self.assertIn("run", ac["hint"])
+        # WCMD 复用 #q，不显示清除按钮，保留 run 提示
+        self.assertTrue(ac["clearHidden"], ac)
+        self.assertFalse(ac["hintHidden"], ac)
         self.assertEqual(ac["secs"], ["commands", "files"])
         self.assertEqual([x["kind"] for x in ac["rows"]],
                          ["cmd"] * 6 + ["file"])
@@ -3333,6 +3517,9 @@ const puppeteer = require(CORE);
         self.assertEqual([x["kind"] for x in plain["rows"]], ["file"])
         self.assertEqual(plain["rows"][0]["name"], "accent-notes.txt")
         self.assertTrue(plain["rows"][0]["on"])
+        # 普通搜索有内容时显示清除 × 并替换提示
+        self.assertFalse(plain["clearHidden"], plain)
+        self.assertTrue(plain["hintHidden"], plain)
 
     def test_browser_command_dropdown_slash(self):
         """`/` 主触发命令下拉——/ac 短形式/文件后置、/s `/u` 模板补全提交、

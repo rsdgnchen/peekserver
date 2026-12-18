@@ -690,6 +690,30 @@ class TestServiceRunCore(ServiceRunTestCase):
         self.assertEqual(item["s"], len(new_text))
 
 
+    def test_index_rev_matches_initial_file_list(self):
+        """注入页面时，在文件表取出后模拟另一客户端完成写入。"""
+        st = ds._service_state([{"path": self.root1, "name": "files"}], usb=True)
+        st["data_dir"] = self.data
+        before = st["index_rev"]
+        original = ds._json_for_script
+        late = os.path.join(self.root1, "late.txt")
+
+        def inject_write(value):
+            if not os.path.exists(late):
+                with open(late, "w", encoding="utf-8") as fh:
+                    fh.write("late")
+                ds._register_files(st, [late])
+            return original(value)
+
+        handler = mock.Mock()
+        with mock.patch.object(ds, "_json_for_script", side_effect=inject_write):
+            ds._PreviewPagesMixin._serve_index(handler, st)
+        page = handler._send_bytes.call_args.args[0].decode("utf-8")
+        self.assertGreater(st["index_rev"], before)
+        self.assertIn("window.DS_FILES=[];", page)
+        self.assertEqual(int(re.search(r"window\.DS_REV=(\d+);", page).group(1)), before)
+
+
     def test_service_refresh_since_rev(self):
         """run 面 `/refresh?since=REV` 以修订号判变更，并保持无变化小响应。"""
         with open(os.path.join(self.root1, "seed.txt"), "w", encoding="utf-8") as fh:

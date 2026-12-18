@@ -457,6 +457,20 @@ svg{ display:block; }
 }
 .cmd .k b{ color: var(--color-text); font-weight:400; }
 
+/* 搜索输入有内容时以清除 × 替换 ↵ filter 提示（Harb 同款）*/
+.cmd .qclr{
+  position:relative; flex:none;
+  width:var(--icon-btn); height:var(--icon-btn);
+  display:grid; place-items:center;
+  padding:0; border:0; background:transparent;
+  color:var(--color-text-tertiary);
+  cursor:pointer;
+  transition: color var(--dur-fast);
+}
+.cmd .qclr:hover{ color: var(--color-accent); }
+.cmd .qclr::before{ content:""; position:absolute; inset:calc((var(--hit) - var(--icon-btn)) / -2); }
+.cmd .qclr[hidden], .cmd .k[hidden]{ display:none; }
+
 /* 搜索下拉。锚定在命令条正下方、与条同宽，无全屏遮罩；结果来自当前视图过滤。*/
 .sdrop{
   position:absolute; left:0; right:0; top:100%;
@@ -2005,6 +2019,7 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
           <span class="caret" data-icon="chevron-right" data-icon-size="12" aria-hidden="true"></span>
         </button>
         <div class="acct" id="acctMenu" role="menu" hidden>
+          <button type="button" class="acct-item" id="acctEject" role="menuitem" hidden>eject</button>
           <button type="button" class="acct-item" id="acctAction" role="menuitem">logout</button>
           <!-- 顶栏确认改菜单内两步-->
           <button type="button" class="acct-item danger" id="acctConfirm" role="menuitem" hidden>confirm logout</button>
@@ -2028,6 +2043,9 @@ html.pv-full .mn.util-mode > .pv-resizer{ display:none; }
       <span class="mode" id="cmdMode" hidden></span>
       <input id="q" placeholder="filter files…" autocomplete="off" aria-label="搜索或过滤文件"
              role="combobox" aria-autocomplete="list" aria-controls="sdrop" aria-expanded="false">
+      <!-- 搜索有内容时以清除 × 替换 ↵ filter 提示（Harb 同款）-->
+      <button type="button" class="qclr" id="qClear" aria-label="清空搜索词" title="清空搜索词"
+              data-icon="close" data-icon-size="14" hidden></button>
       <!-- 命令栏 confirm 模式——短确认不再开弹层-->
       <span id="cmdAsk" role="alert" aria-live="assertive" hidden></span>
       <span id="cmdActs" hidden>
@@ -2310,6 +2328,7 @@ window.DS_TOKEN='__TOKEN__';
 window.DS_BASE='__BASE__';
 window.DS_SERVICE=__SERVICE__;
 window.DS_USB_VIEW=__USB_VIEW__;
+window.DS_EJECT="__USB_EJECT__";
 window.DS_ADMIN_URL=__ADMIN_URL__;
 window.DS_UPLOAD=__UPLOAD__;
 window.DS_SHOW_HIDDEN=__SHOW_HIDDEN__;
@@ -3106,12 +3125,21 @@ function runLegacyImport(){
     $("pluginImportOk").disabled=false;
   });
 }
+/* 搜索框有内容时显示清除 × 并替换 ↵ filter 提示；命令/确认态复用 #q，不显示 ×。*/
+function syncSearchClear(){
+  var q=$("q"),b=$("qClear"),h=$("cmdHint");
+  if(!q||!b)return;
+  var cmdMode=!!(CMD||WCMD||CONFIRM),has=!!q.value.length;
+  b.hidden=cmdMode||!has;
+  if(h&&!CONFIRM)h.hidden=!cmdMode&&has;
+}
 function render(){
   /* filters 的 clear 只服务搜索词——类型用 TYPE 的 all 行重置。
      只在 q 非空时出现；放在眼睛左侧，出现/消失时眼睛固定在右端不横跳。*/
   var qEl=$("q");
   if(qEl&&!CMD&&!CONFIRM)qEl.placeholder=TRASH_VIEW?"search trash…":"filter files…";   /**/
   $("clearFilters").hidden=!state.filters.q;
+  syncSearchClear();
   _pvChrome();
   if(PLUGIN_VIEW){renderSidebar();renderPluginView();return;}
   if(TRASH_VIEW){renderSidebar();renderTrash();renderChips();renderCrumb();renderActionBar();syncPickAll();return;}
@@ -4072,11 +4100,10 @@ document.addEventListener("paste",function(e){
   toast("已粘贴 "+files.length+" 个文件");
 });
 function noteRev(j){
-  /* 上传响应带服务端当前 rev；只前进不后退。*/
-  if(!j||j.rev===undefined||j.rev===null)return;
-  var rv=Number(j.rev);
-  if(isNaN(rv))return;
-  if(SERVICE_REV===null||rv>SERVICE_REV)SERVICE_REV=rv;
+  /* 上传仅返回单条 entry，不能用它的 rev 确认整个列表已同步。*/
+  if(!j||!j.entry||typeof j.rev!=="number")return;
+  UP.rev=j.rev;
+  SERVICE_WATCH_SIG=null;
 }
 function upNext(){
   if(UP.idx>=UP.queue.length){
@@ -5975,6 +6002,7 @@ function sdropActivate(i){
 }
 document.addEventListener("mousedown",function(e){
   var t=e.target;
+  if(t&&t.closest&&t.closest("#qClear")){e.preventDefault();return;} /* 点清除不让输入失焦*/
   if(!SDROP.open){
     if(t&&t.id==="q"&&document.activeElement===t){
       setTimeout(function(){if(document.activeElement===$("q"))sdropSync();},0);
@@ -5988,10 +6016,26 @@ document.addEventListener("mousedown",function(e){
 
 /* ---------- 事件（委托，绑定量保持在  的上限内） ----------*/
 var qT=null;
+function clearSearch(keepFocus){
+  clearTimeout(qT);qT=null;
+  state.filters.q="";$("q").value="";state.page=1;sdropClose();
+  syncSearchClear();
+  if(TRASH_VIEW)loadTrash();else render();   /* 只清搜索词*/
+  if(keepFocus){try{$("q").focus();}catch(e){}}
+}
+function applySearch(){
+  clearTimeout(qT);qT=null;
+  if(CMD||WCMD)return;
+  state.filters.q=$("q").value.trim().toLowerCase();state.page=1;
+  if(TRASH_VIEW)loadTrash();else render();       /* trash 搜索走服务端*/
+  sdropSync();
+}
 document.addEventListener("input",function(e){
   var t=e.target;
   if(t&&t.id==="shareTitleIn"){shareTitleFit(t);return;}   /* 标题空位按内容变宽*/
   if(!t||t.id!=="q")return;
+  clearTimeout(qT);qT=null;
+  syncSearchClear();
   if(CMD){
     if(CMD.kind==="page"){
       var d=String(t.value||"").replace(/\D/g,"");
@@ -6003,18 +6047,15 @@ document.addEventListener("input",function(e){
   var raw=t.value;
   if(webCmdAllowed()&&webCmdEligible(raw)){
     if(!WCMD)beginWebCmd();
-    clearTimeout(qT);
+    syncSearchClear();
     sdropSync();                                  /* 命令前缀建议*/
     return;
   }
   if(WCMD){endWebCmd(false);sdropClose();}
-  var v=t.value.trim().toLowerCase();
-  if(!v)sdropClose();
-  clearTimeout(qT);qT=setTimeout(function(){
-    state.filters.q=v;state.page=1;
-    if(TRASH_VIEW)loadTrash();else render();      /* trash 搜索走服务端*/
-    sdropSync();                                  /* 搜索下拉*/
-  },120);});
+  syncSearchClear();
+  sdropClose();                                /* 防抖期间旧行不可点击或激活*/
+  qT=setTimeout(applySearch,120);
+});
 $("viewToggle").addEventListener("click",function(){
   state.view=state.view==="grid"?"list":"grid";
   lsSet(LS.view,state.view);syncView();render();});
@@ -6047,12 +6088,13 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
   if(b.disabled){RESCAN_PENDING={silent:silent,forceFiles:forceFiles,keepPath:keepPath,
     onlyIfChanged:onlyIfChanged,keepPreview:keepPreview};return;}
   b.disabled=true;
-  var pvk=PV_VIEW&&_lbX()?_lbX().k:null;      /* 刷新后仍停在当前文件*/
+  var previewGen=_lbGen,uploadRev=UP.rev;
   /* 服务模式的写接口要 CSRF；旧版漏了这个 header，POST /refresh 收到 403 HTML，
      r.json() 抛错 → 页面报"无法连接预览服务"，只能重启服务（真机反馈）。
      5s 轮询只请求签名；手动/写后强制 full，兜住内容-only 修改。*/
   var rurl=BASE+"/refresh"+(onlyIfChanged?"":"?full=1");
-  if(onlyIfChanged&&SERVICE_REV!==null)rurl+="?since="+encodeURIComponent(SERVICE_REV);
+  /* full 只强制重扫。其他客户端可能已扫过，仍须带本页的快照版本。*/
+  if(SERVICE_REV!==null)rurl+=(onlyIfChanged?"?since=":"&since=")+encodeURIComponent(SERVICE_REV);
   fetch(rurl,{method:"POST",headers:{"X-CSRF-Token":CSRF,"X-State-Epoch":EPOCH}})
   .then(function(r){
     if(r.status===409)return r.json().then(function(j){
@@ -6060,33 +6102,41 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
     if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}).then(function(j){
     b.disabled=false;
     SERVICE_WATCH_WARNED=false;
-    if(j&&j.success&&typeof j.rev==="number"){
-      /* 只丢弃“更旧的空响应”；带全量 files 的响应以服务端为准
-         （USB 重启后 rev 归零，不能因为本地 rev 更大就永远拒绝）。*/
-      if(j.changed===false&&SERVICE_REV!==null&&j.rev<SERVICE_REV){_rescanDrain();return;}
-      SERVICE_REV=j.rev;
+    /* 请求期间可能已打开、切换或开始编辑。编辑中不消费快照和 rev，
+       退出后按原 since 补齐；旧快照也不能判定新打开的文件已被删除。*/
+    if(LBED.on){_rescanDrain();return;}
+    var pvk=PV_VIEW&&_lbX()?_lbX().k:null;
+    if(PV_VIEW&&previewGen!==_lbGen){
+      if(j&&j.files&&!j.files.some(function(x){return x.k===pvk;})){_rescanDrain();return;}
+      keepPath=null;
+      keepPreview=true;
     }
     if(!j||!j.success){
       if(!silent)toast((j&&j.error)||"重新扫描失败");
       _rescanDrain();return;
     }
+    /* 上传期间晚到的旧快照不能撤销刚插入的条目。后续请求仍接受 USB 重启后的低 rev。*/
+    if(uploadRev!==UP.rev&&j.rev<UP.rev){_rescanDrain();return;}
     if(j.changed===false){
+      if(SERVICE_REV!==null&&j.rev<SERVICE_REV){_rescanDrain();return;}
       if(j.trash_count!==undefined){TRASH_COUNT=j.trash_count;TRASH_TOTAL=TRASH_COUNT;}
       _rescanDrain();return;
     }
-    if(j.files||j.dirs){
-      var _wsig=JSON.stringify({f:j.files||[],d:j.dirs||[]});
-      if(onlyIfChanged&&SERVICE_WATCH_SIG===_wsig){_rescanDrain();return;}
-      SERVICE_WATCH_SIG=_wsig;
+    var nextRev=Array.isArray(j.files)&&typeof j.rev==="number"?j.rev:SERVICE_REV;
+    var sig=JSON.stringify({f:j.files||[],d:j.dirs||[]});
+    if(onlyIfChanged&&SERVICE_WATCH_SIG===sig){
+      SERVICE_REV=nextRev;              /* 同一快照，无需重绘*/
+      _rescanDrain();return;
     }
-    var byKey={},out=[];
-    (j.files||[]).forEach(function(x){byKey[x.k]=x;});
+    var filesByKey={},out=[];
+    (j.files||[]).forEach(function(x){filesByKey[x.k]=x;});
     F.forEach(function(x){
-      if(byKey[x.k])out.push(byKey[x.k]);        /* 服务端条目为准（w/tx/s/mt 可能变）*/
+      if(filesByKey[x.k])out.push(filesByKey[x.k]);        /* 服务端条目为准（w/tx/s/mt 可能变）*/
       else if(x._lazy&&!j.dirs)out.push(x);      /* 懒加载条目不在本次索引里时保留旧值*/
     });
     (j.files||[]).forEach(function(x){if(fileIdx(x.k)<0)out.push(x);});
     F=out;
+    SERVICE_REV=nextRev;SERVICE_WATCH_SIG=sig;
     if(j.dirs)DIRS=j.dirs;      /* 服务模式：连同新目录（含 id）一起更新*/
     if(j.trash_count!==undefined){TRASH_COUNT=j.trash_count;TRASH_TOTAL=TRASH_COUNT;}
     LOADED={};                  /* 子目录层同样会变，下次进入时重新拉*/
@@ -6099,19 +6149,17 @@ function rescan(silent,forceFiles,keepPath,onlyIfChanged,keepPreview){
         for(var k=0;k<F.length;k++){if(F[k].p===keepPath){targetKey=F[k].k;break;}}
       }
       if(!targetKey)targetKey=pvk;
-      if(!targetKey||fileIdx(targetKey)<0){closeLb(true);toast("文件已不存在");}
+      var target=targetKey&&byKey(targetKey);
+      if(!target){closeLb(true);toast("文件已不存在");}
       else{
         if(pvk&&pvk!==targetKey&&state.selected[pvk]){
           delete state.selected[pvk];state.selected[targetKey]=1;   /* 选中态跟随*/
         }
         lbSet=filtered();lbIdx=-1;
         for(var i=0;i<lbSet.length;i++){if(lbSet[i].k===targetKey){lbIdx=i;break;}}
-        if(lbIdx<0){
-          var ent=byKey(targetKey);
-          if(ent){lbSet=[ent];lbIdx=0;}   /* 新名不在当前筛选时仍保留预览*/
-        }
-        if(lbIdx<0)closeLb(true);
-        else if(keepPreview)$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
+        /* 新名不匹配筛选时只保留当前预览，不改变列表。*/
+        if(lbIdx<0){lbSet=[target];lbIdx=0;}
+        if(keepPreview)$("lbIdx").textContent=(lbIdx+1)+" / "+lbSet.length;
         else showLb();
       }
     }else{
@@ -6177,13 +6225,16 @@ $("ttl").addEventListener("click",function(e){
 });
 var ACCT_OPEN=false,ACCT_CONFIRM=null;
 function acctSet(open){
-  var b=$("acctBtn"),m=$("acctMenu"),a=$("acctAction");
+  var b=$("acctBtn"),m=$("acctMenu");
   if(!b||!m)return;
   ACCT_OPEN=!!open;
   m.hidden=!ACCT_OPEN;
   b.setAttribute("aria-expanded",ACCT_OPEN?"true":"false");
   if(!ACCT_OPEN)acctReset();                 /* 直接收起菜单也结束两步态*/
-  if(ACCT_OPEN&&a&&!a.hidden&&a.focus)a.focus();
+  if(ACCT_OPEN&&!ACCT_CONFIRM){
+    var first=m.querySelector("button:not([hidden]):not(:disabled)");
+    if(first)first.focus();
+  }
 }
 /* 顶栏确认改菜单内两步——先隐藏动作项，显示 confirm/cancel*/
 function acctReset(){
@@ -6199,7 +6250,8 @@ function acctAsk(action,trigger){
   var a=$("acctAction"),c=$("acctConfirm"),x=$("acctCancel");
   if(!a||!c||!x)return;
   ACCT_CONFIRM={action:action,trigger:trigger||$("acctBtn")};
-  c.textContent=action==="logout"?"confirm logout":
+  $("acctEject").hidden=true;
+  c.textContent=action==="eject"?"confirm eject":action==="logout"?"confirm logout":
     (action==="share"?(RECV_VIEW?"confirm end receive":"confirm end share"):"confirm close");
   c.classList.add("danger");c.hidden=false;x.hidden=false;a.hidden=true;
   acctSet(true);
@@ -6209,6 +6261,16 @@ function acctAsk(action,trigger){
 function acctRun(){
   var act=ACCT_CONFIRM?ACCT_CONFIRM.action:null;
   acctReset();acctClose(true);
+  if(act==="eject"){
+    toast("正在弹出，请勿拔出");
+    fetch("/usb/eject",{method:"POST",headers:{"X-USB-Eject":window.DS_EJECT}})
+      .then(function(r){return r.json();}).then(function(j){
+        if(j.denied){window.DS_EJECT="denied";syncAcctAction();}
+        if(j.success)location.replace("/");
+        else toast(j.error||"弹出失败，暂勿拔出");
+      }).catch(function(){toast("未确认弹出，请刷新检查，暂勿拔出");});
+    return;
+  }
   if(act==="logout"){$("logoutForm").submit();return;}
   if(act==="share"){closeShare();return;}
   if(act==="close")closePreviewService();
@@ -6226,8 +6288,14 @@ function syncAcctAction(){
   if(USB_VIEW){
     var ulabel=ADMIN_URL?"login":"";
     a.textContent=ulabel;a.hidden=!ADMIN_URL;a.classList.remove("danger");
-    b.disabled=!ADMIN_URL;b.setAttribute("aria-disabled",ADMIN_URL?"false":"true");
-    b.title=ADMIN_URL?"登录管理后台":"网络 U 盘";
+    var eject=$("acctEject");
+    eject.hidden=!window.DS_EJECT;
+    var denied=window.DS_EJECT==="denied";
+    eject.disabled=denied||window.DS_EJECT==="disabled";
+    eject.title=denied?"UDisks 拒绝卸载，请检查服务账户权限":(eject.disabled?"主机缺少 udisksctl":"");
+    b.disabled=!ADMIN_URL&&eject.hidden;
+    b.setAttribute("aria-disabled",b.disabled?"true":"false");
+    b.title=eject.hidden&&ADMIN_URL?"登录管理后台":"网络 U 盘";
     return;
   }
   var label=HOST_VIEW?"":(SHARE_VIEW?(RECV_VIEW?"end receive":"end share")
@@ -6265,8 +6333,7 @@ if(MQ_ZOOM){
 
 $("clearFilters").addEventListener("click",function(e){
   e.stopPropagation();   /* 别让侧栏委托把 trash 视图重置成文件视图*/
-  state.filters.q="";$("q").value="";state.page=1;sdropClose();
-  if(TRASH_VIEW)loadTrash();else render();   /* 只清搜索词*/
+  clearSearch(false);    /* 只清搜索词*/
 });
 $("q").addEventListener("focus",function(){
   if(PV_VIEW){
@@ -6356,7 +6423,7 @@ $("chips").addEventListener("click",function(e){
   var b=e.target.closest?e.target.closest("[data-chip]"):null;if(!b)return;
   var f=b.getAttribute("data-chip");
   sdropClose();
-  if(f==="q"){state.filters.q="";$("q").value="";}
+  if(f==="q"){state.filters.q="";$("q").value="";syncSearchClear();}
   else state.filters[f]="";
   state.page=1;
   if(TRASH_VIEW)loadTrash();else render();     /**/
@@ -6506,13 +6573,16 @@ document.addEventListener("click",function(e){
   }
   if(SDROP.open&&!(t&&t.id==="q"))sdropClose();
   if(ACCT_OPEN&&(!t||!t.closest||!t.closest("#acctBtn,#acctMenu")))acctClose(false);
+  var qclr=t&&t.closest?t.closest("#qClear"):null;
+  if(qclr){clearSearch(true);return;}          /* 复用既有 click 委托*/
   /* 命令栏确认与顶栏菜单两步都走这一条委托（不新增事件绑定）*/
   if(t&&t.id==="confirmOk"){confirmAccept(true);return;}
   if(t&&t.id==="confirmCancel"){cancelConfirm();return;}
+  if(t&&t.id==="acctEject"&&USB_VIEW&&!t.disabled){if(PV_VIEW&&!_pvCanLeave())return;acctAsk("eject",t);return;}
   if(t&&t.id==="acctConfirm"){acctRun();return;}
   if(t&&t.id==="acctCancel"){
     acctReset();
-    var aa=$("acctAction");if(aa&&aa.focus)aa.focus();
+    var aa=USB_VIEW&&!$("acctEject").hidden?$("acctEject"):$("acctAction");if(aa&&aa.focus)aa.focus();
     return;
   }
   var htb=t&&t.closest?t.closest("#hostingTrafficTok"):null;
@@ -6657,6 +6727,10 @@ document.addEventListener("keydown",function(e){
     if(sc&&!sc.hidden&&!sc.disabled)createShare();
     return;
   }
+  /* 先应用待处理的普通搜索，再沿用下拉的选中、激活和关闭逻辑。*/
+  if(qT!==null&&e.target&&e.target.id==="q"&&!WCMD&&
+     (e.key==="Enter"||e.key==="ArrowDown"||e.key==="ArrowUp"||e.key==="Escape")&&
+     sdropAllowed())applySearch();
   /* 搜索/命令下拉键盘操作；仅当输入框聚焦时导航，Esc 可随时关闭下拉。*/
   if(SDROP.open&&!CMD){
     if(e.key==="Escape"){e.preventDefault();sdropClose();return;}
@@ -6883,6 +6957,7 @@ function cancelConfirm(skipCancel){
   if(hint)hint.hidden=false;
   if(mode){mode.hidden=true;mode.textContent="";}
   _confirmArm(false);
+  syncSearchClear();
   if(!skipCancel&&st.onCancel){try{st.onCancel();}catch(e){}}
   var tr=st.trigger;
   if(tr&&tr.isConnected&&!tr.hidden&&tr.offsetParent!==null&&tr.focus){
@@ -6915,6 +6990,7 @@ function startConfirm(opts){
     savedValue:savedValue,savedPlaceholder:savedPlaceholder,savedInputMode:savedInputMode,
     sig:confirmSig(),armed:Date.now()+220,busy:false};
   _confirmArm(false);
+  syncSearchClear();
   /* 默认焦点 cancel：Enter（未聚焦 confirm）即取消；移动端不弹键盘*/
   try{noBtn.focus();}catch(e){}
 }
@@ -7204,6 +7280,7 @@ function startPageCmd(pages){
   $("q").value=String(state.page);$("q").placeholder="1–"+pages;
   $("q").inputMode="numeric";
   var h=$("cmdHint");if(h)h.innerHTML="<b>↵</b> go";
+  syncSearchClear();
   $("q").focus();$("q").select();
 }
 function startCmd(kind,target){
@@ -7230,6 +7307,7 @@ function startCmd(kind,target){
        savedInputMode:$("q").inputMode||""};
   $("cmdMode").textContent=label;$("cmdMode").hidden=false;
   $("q").value=initial;$("q").placeholder="name";
+  syncSearchClear();
   $("q").focus();$("q").select();
 }
 function endCmd(){
@@ -7239,6 +7317,7 @@ function endCmd(){
   $("q").inputMode=CMD.savedInputMode||"";
   var h=$("cmdHint");if(h)h.innerHTML="<b>↵</b> filter";
   CMD=null;
+  syncSearchClear();
 }
 /* Web 命令态——完整 `peekserver set/unset` 由服务端 /api/command 执行。
    输入以 `/`（主触发）或 peekserver 开头时不再当搜索词；`/` 提交前归一化为
@@ -7254,6 +7333,7 @@ function beginWebCmd(){
   if(WCMD||CMD)return;
   WCMD={saved:state.filters.q,busy:false};
   _webCmdHint("<b>↵</b> run");
+  syncSearchClear();
 }
 function endWebCmd(restore){
   if(!WCMD)return;
@@ -7261,6 +7341,7 @@ function endWebCmd(restore){
   var saved=WCMD.saved;WCMD=null;
   _webCmdHint("<b>↵</b> filter");
   if(restore)$("q").value=saved||"";
+  syncSearchClear();
 }
 function submitWebCmd(){
   if(!WCMD||WCMD.busy)return;
@@ -7376,6 +7457,7 @@ function enterTrash(){
   TRASH_VIEW=true;SHARES_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";state.page=1;
   $("q").value="";
+  syncSearchClear();
   loadTrash();
 }
 function loadTrash(){
@@ -7470,7 +7552,7 @@ function enterHosting(){
   endCmd();
   HOSTING_VIEW=true;TRASH_VIEW=false;SHARES_VIEW=false;EDITED_VIEW=false;
   clearSelection();state.filters.q="";state.filters.type="";state.filters.set="";state.page=1;
-  $("q").value="";loadHosting();
+  $("q").value="";syncSearchClear();loadHosting();
 }
 function loadHosting(){
   if(!SERVICE)return;
@@ -7663,6 +7745,7 @@ function enterShares(){
   SHARES_VIEW=true;TRASH_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";
   $("q").value="";
+  syncSearchClear();
   loadShares();
 }
 function loadShares(){
@@ -7787,6 +7870,7 @@ function enterEdited(){
   EDITED_VIEW=true;SHARES_VIEW=false;TRASH_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";
   $("q").value="";
+  syncSearchClear();
   loadEdited();
 }
 function loadEdited(){

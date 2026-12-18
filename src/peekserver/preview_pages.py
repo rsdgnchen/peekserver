@@ -59,7 +59,6 @@ class _PreviewPagesMixin:
         """
         if not st.get("service"):
             _serve_publish_dirs(st)
-        files_map = st["files"]
         #  实时过滤：标记处理后文件可能被 AI 删除——磁盘上已不存在的从索引剔除
         # （刷新即见真实状态；下载/标记路由仍查表，已删文件自然 404，安全面不变）。
         # 每文件只 stat 一次；root/rel/alias 走扫描缓存，避免重复 getsize/getmtime/realpath。
@@ -70,9 +69,11 @@ class _PreviewPagesMixin:
         base = _state_base(st)
         #  文件管理器：全集合索引（跨页灯箱导航 + 列表视图 + 过滤用）。
         # ensure_ascii=True：脚本内注入 ASCII 安全（拒绝任何 </script> 注入面）。
-        # 快照在 _STATE_LOCK 内取（写侧注册新文件持同一把 RLock）。
+        # 同锁取文件、目录与 rev。逐文件 stat 或渲染期间的写入由下次 since 补齐。
         with _STATE_LOCK:
-            file_items = list(files_map.items())
+            file_items = list(st["files"].items())
+            dirs_all = [rec for recs in (st.get("dirs") or {}).values() for rec in recs]
+            index_rev = int(st.get("index_rev") or 0)
         for key, path in file_items:
             try:
                 stat_result = os.stat(path)
@@ -100,10 +101,6 @@ class _PreviewPagesMixin:
         index_json = _json_for_script(files_all)  # B46：防 </script> 闭合逃逸（XSS）
         #  目录条目：把已发布的目录（含 id 与直接子项数）一次性注入，客户端用它渲染
         # 文件夹行/卡片与左侧目录树；更深层由 `/<token>/ls/<id>` 按需拉取。
-        # 读侧快照（锁内取），避免并发写侧改 st["dirs"] 时迭代报错。
-        with _STATE_LOCK:
-            dirs_all = [rec for recs in list((st.get("dirs") or {}).values())
-                        for rec in list(recs)]
         dirs_json = _json_for_script(dirs_all)  # B46：同上
 
         #  无 JS 兜底：服务端渲染全部文件的预览/下载链接——灯箱/列表/网格都依赖
@@ -171,13 +168,13 @@ class _PreviewPagesMixin:
             "__BASE__": url_base,
             "__SERVICE__": service_flag,
             "__USB_VIEW__": "1" if st.get("usb") else "0",
+            "__USB_EJECT__": st.get("usb_eject_token") or "",
             "__ADMIN_URL__": _json_for_script(st.get("usb_admin_url") or ""),
             "__UPLOAD__": "1" if (not st.get("service") and st.get("upload")) else "0",
             "__WATCH_SIG__": (_serve_watch_sig(st)
                               if (not st.get("service") and st.get("upload")) else ""),
             "__EPOCH__": str(st.get("epoch") or ""),
-            "__REV__": (str(int(st.get("index_rev") or 0))
-                        if st.get("service") else "null"),
+            "__REV__": str(index_rev) if st.get("service") else "null",
             "__SHOW_HIDDEN__": "1" if st.get("show_hidden") else "0",
             "__ROOT_NAMES__": root_names_json,
             "__ROOT_IDS__": root_ids_json,

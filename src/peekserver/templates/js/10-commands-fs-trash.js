@@ -27,6 +27,7 @@ function cancelConfirm(skipCancel){
   if(hint)hint.hidden=false;
   if(mode){mode.hidden=true;mode.textContent="";}
   _confirmArm(false);
+  syncSearchClear();
   if(!skipCancel&&st.onCancel){try{st.onCancel();}catch(e){}}
   var tr=st.trigger;
   if(tr&&tr.isConnected&&!tr.hidden&&tr.offsetParent!==null&&tr.focus){
@@ -59,6 +60,7 @@ function startConfirm(opts){
     savedValue:savedValue,savedPlaceholder:savedPlaceholder,savedInputMode:savedInputMode,
     sig:confirmSig(),armed:Date.now()+220,busy:false};
   _confirmArm(false);
+  syncSearchClear();
   /* 默认焦点 cancel：Enter（未聚焦 confirm）即取消；移动端不弹键盘*/
   try{noBtn.focus();}catch(e){}
 }
@@ -348,6 +350,7 @@ function startPageCmd(pages){
   $("q").value=String(state.page);$("q").placeholder="1–"+pages;
   $("q").inputMode="numeric";
   var h=$("cmdHint");if(h)h.innerHTML="<b>↵</b> go";
+  syncSearchClear();
   $("q").focus();$("q").select();
 }
 function startCmd(kind,target){
@@ -374,6 +377,7 @@ function startCmd(kind,target){
        savedInputMode:$("q").inputMode||""};
   $("cmdMode").textContent=label;$("cmdMode").hidden=false;
   $("q").value=initial;$("q").placeholder="name";
+  syncSearchClear();
   $("q").focus();$("q").select();
 }
 function endCmd(){
@@ -383,6 +387,7 @@ function endCmd(){
   $("q").inputMode=CMD.savedInputMode||"";
   var h=$("cmdHint");if(h)h.innerHTML="<b>↵</b> filter";
   CMD=null;
+  syncSearchClear();
 }
 /* Web 命令态——完整 `peekserver set/unset` 由服务端 /api/command 执行。
    输入以 `/`（主触发）或 peekserver 开头时不再当搜索词；`/` 提交前归一化为
@@ -398,6 +403,7 @@ function beginWebCmd(){
   if(WCMD||CMD)return;
   WCMD={saved:state.filters.q,busy:false};
   _webCmdHint("<b>↵</b> run");
+  syncSearchClear();
 }
 function endWebCmd(restore){
   if(!WCMD)return;
@@ -405,6 +411,7 @@ function endWebCmd(restore){
   var saved=WCMD.saved;WCMD=null;
   _webCmdHint("<b>↵</b> filter");
   if(restore)$("q").value=saved||"";
+  syncSearchClear();
 }
 function submitWebCmd(){
   if(!WCMD||WCMD.busy)return;
@@ -520,6 +527,7 @@ function enterTrash(){
   TRASH_VIEW=true;SHARES_VIEW=false;EDITED_VIEW=false;HOSTING_VIEW=false;clearSelection();
   state.filters.q="";state.filters.type="";state.filters.set="";state.page=1;
   $("q").value="";
+  syncSearchClear();
   loadTrash();
 }
 function loadTrash(){

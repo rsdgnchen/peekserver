@@ -53,6 +53,95 @@ const puppeteer = require(CORE);
 })();
 """
 
+_JS_USB_REFRESH_RACE = r"""
+const puppeteer = require(CORE);
+const fs = require('fs');
+(async () => {
+  const b = await puppeteer.launch({ executablePath: EXE,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  try {
+    const p = await b.newPage();
+    const errors = [];
+    p.on('pageerror', e => errors.push(String(e)));
+    await p.setViewport({ width: 1440, height: 900 });
+    await p.evaluateOnNewDocument(() => {
+      // 只用 pageshow 触发同一轮询，避免定时器与测试争抢请求。
+      const interval = window.setInterval;
+      window.setInterval = (fn, ms, ...args) =>
+        ms === 5000 ? 0 : interval(fn, ms, ...args);
+    });
+    await p.goto(URLV, { waitUntil: 'networkidle0' });
+    const idle = () => p.waitForFunction(() => !document.getElementById('refresh').disabled);
+    await idle();
+    async function hold(name, manual = false) {
+      fs.writeFileSync(ROOTV + '/' + name, name);
+      await p.evaluate(manual => {
+        const fetch = window.fetch;
+        window.fetch = async (...args) => {
+          if (!String(args[0]).includes('/refresh')) return fetch(...args);
+          window.fetch = fetch;
+          const response = await fetch(...args);
+          await new Promise(resolve => { window.releaseRefresh = resolve; });
+          return response;
+        };
+        if (manual) document.getElementById('refresh').click();
+        else window.dispatchEvent(new Event('pageshow'));
+      }, manual);
+      await p.waitForFunction(() => !!window.releaseRefresh, { timeout: 5000 });
+    }
+    async function release() {
+      await p.evaluate(() => { window.releaseRefresh(); delete window.releaseRefresh; });
+      await idle();
+    }
+    async function open(name) {
+      await p.evaluate(name => [...document.querySelectorAll('#content a[data-open]')]
+        .find(a => a.textContent === name).click(), name);
+      await p.waitForSelector('#pvBody pre.txt', { timeout: 5000 });
+      await p.evaluate(() => { window.previewNode = document.querySelector('#pvBody pre.txt'); });
+    }
+    const snapshot = () => p.evaluate(() => ({
+      open: !document.getElementById('pvPane').hidden,
+      name: document.getElementById('lbCap').textContent,
+      same: window.previewNode.isConnected,
+      list: document.getElementById('content').textContent,
+      draft: document.querySelector('#pvBody .lb-ta')?.value
+    }));
+    await hold('first.txt');
+    await open('a.txt');
+    await release();
+    const opened = await snapshot();
+    if (!opened.open) await open('a.txt');
+    await hold('second.txt', true);
+    await open('b.txt');
+    await release();
+    const switched = await snapshot();
+    await p.evaluate(() => document.getElementById('lbClose').click());
+    await hold('third.txt');
+    await open('a.txt');
+    await p.click('#lbEdit');
+    await p.waitForSelector('#pvBody .lb-ta');
+    await p.evaluate(() => {
+      const ta = document.querySelector('#pvBody .lb-ta');
+      ta.value = 'unsaved';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await release();
+    const edited = await snapshot();
+    if (edited.draft) await p.evaluate(() => document.getElementById('pvDiscard').click());
+    await p.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await idle();
+    const resumed = await snapshot();
+    await open('b.txt');
+    fs.unlinkSync(ROOTV + '/b.txt');
+    await p.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await idle();
+    const deleted = await snapshot();
+    console.log(JSON.stringify({ errors, opened, switched, edited, resumed, deleted }));
+  } finally { await b.close(); }
+})();
+"""
+
+
 class TestUsbMode(unittest.TestCase):
     """网络 U 盘（挂载点门控/匿名文件管理/503）。真起子进程 + 真 HTTP。"""
 
@@ -370,6 +459,27 @@ class TestUsbMode(unittest.TestCase):
         self.assertEqual(r["before"]["scroll"], r["after"]["scroll"],
                          "轮询不应重置预览滚动位置")
 
+    def test_browser_refresh_during_preview_and_edit(self):
+        """延迟真实刷新响应，覆盖请求期间打开、切换和编辑预览。"""
+        with open(os.path.join(self.root, "b.txt"), "w", encoding="utf-8") as fh:
+            fh.write("second file")
+        port, _proc = self._start()
+        js = (_JS_USB_REFRESH_RACE.replace("URLV", json.dumps("http://127.0.0.1:%d/" % port))
+              .replace("ROOTV", json.dumps(self.root)))
+        r = _run_probe_js(self, js)
+        self.assertEqual(r["errors"], [])
+        for step, name, added in (("opened", "a.txt", "first.txt"),
+                                  ("switched", "b.txt", "second.txt")):
+            with self.subTest(step=step):
+                self.assertTrue(r[step]["open"], r[step])
+                self.assertEqual(r[step]["name"], name)
+                self.assertTrue(r[step]["same"], "晚到的响应不应重建新预览")
+                self.assertIn(added, r[step]["list"])
+        self.assertEqual(r["edited"].get("draft"), "unsaved", r["edited"])
+        self.assertNotIn("third.txt", r["edited"]["list"])
+        self.assertIn("third.txt", r["resumed"]["list"])
+        self.assertFalse(r["deleted"]["open"], "当前文件确实删除时仍应关闭预览")
+
     def test_volume_name_defaults_to_label_or_basename(self):
         cfg = {"data_dir": self.data, "require_mount": False, "size": None,
                "read_only": False, "name": "", "host": "127.0.0.1",
@@ -445,3 +555,135 @@ class TestUsbMode(unittest.TestCase):
             self.assertEqual(fh.read(), b"overwritten")
         self.assertFalse(os.path.exists(os.path.join(self.root, ".trash")),
                          "USB overwrite 不应创建 .trash")
+
+    def test_eject_plain_dir_denied(self):
+        port, _ = self._start(["--allow-eject"])
+        self.assertIn('DS_EJECT=""', self._request(port, "/")[1])
+        self.assertEqual(self._request(port, "/usb/eject", "POST", b"")[0], 403)
+
+    def test_eject_device_checks(self):
+        with mock.patch.object(ds.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 1, stderr=b"UDisks2.Error.NotAuthorized")
+            self.assertIsNone(ds._usb_udisks("unmount", "/dev/sdz1"))
+            self.assertEqual(run.call_args[0][0], [
+                "udisksctl", "unmount", "--no-user-interaction", "-b", "/dev/sdz1"])
+        target = ("/dev/sdz1", "/dev/sdz", "/sys/fake", "15")
+        st = {"usb_root": self.root, "usb_target": target, "present": True}
+        with mock.patch.object(ds, "_usb_target", return_value=None) as detect, \
+                mock.patch.object(ds, "_usb_disk_idle", return_value=False) as idle, \
+                mock.patch.object(ds, "_usb_udisks") as call:
+            self.assertEqual(ds._usb_eject(st)[0], 409)
+            detect.return_value = target
+            self.assertEqual(ds._usb_eject(st)[0], 409)
+            call.assert_not_called()
+            idle.return_value = True
+            call.return_value = None
+            self.assertEqual(ds._usb_eject(st)[0], 403)
+            self.assertEqual(st["usb_eject_token"], "denied")
+            call.return_value = False
+            self.assertNotEqual(ds._usb_eject(st)[0], 200)
+            self.assertTrue(st["present"])
+            call.side_effect = [True, False]
+            self.assertNotEqual(ds._usb_eject(st)[0], 200)
+            self.assertFalse(st["present"])
+            self.assertNotIn("usb_safe", st)
+            self.assertEqual(call.call_args_list[-2:], [
+                mock.call("unmount", "/dev/sdz1"), mock.call("power-off", "/dev/sdz")])
+
+    def _eject_server(self):
+        st = ds._usb_build_state(self.root, {"data_dir": self.data, "host": "127.0.0.1"})
+        st.update(usb_eject_token="this-insertion", usb_target=("part", "disk", "sys", "1"))
+
+        class Handler(ds._UsbHandler):
+            state = st
+
+        server = ds._BoundedThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return server.server_port, Handler
+
+    def test_eject_guard(self):
+        port, handler = self._eject_server()
+        headers = {"Origin": "http://127.0.0.1:%d" % port, "X-USB-Eject": "this-insertion"}
+
+        def post(h):
+            return self._request(port, "/usb/eject", "POST", b"", h)[0]
+
+        with mock.patch.object(ds, "_usb_eject") as eject:
+            self.assertEqual(post(dict(headers, Origin="null")), 403)
+            self.assertEqual(post({"X-USB-Eject": "this-insertion"}), 403)
+            self.assertEqual(post(dict(headers, **{"X-USB-Eject": "previous"})), 403)
+            with mock.patch.object(handler, "_active", 1):
+                self.assertEqual(post(headers), 409)
+            with mock.patch.dict(ds._FS_JOBS, {"copy": {"finished": None}}):
+                self.assertEqual(post(headers), 409)
+            eject.assert_not_called()
+
+    def test_eject_browser(self):
+        port, handler = self._eject_server()
+        js = r"""
+const puppeteer=require(CORE);
+(async()=>{
+  const b=await puppeteer.launch({executablePath:EXE,args:['--no-sandbox','--disable-dev-shm-usage']});
+  try {
+    const p=await b.newPage();
+    p.setDefaultTimeout(6000);
+    const result=[];
+    for(const width of [1440,390]){
+      await p.setViewport({width,height:850});
+      await p.goto(URLV);
+      await p.click('#acctBtn');
+      result.push(await p.$eval('#acctEject',e=>e.innerText));
+      await p.click('#acctEject');
+      result.push(await p.evaluate(()=>document.activeElement.id));
+      await p.click('#acctCancel');
+      result.push(await p.$eval('#acctEject',e=>!e.hidden));
+    }
+    await p.click('#acctEject');
+    await Promise.all([p.waitForNavigation(),p.click('#acctConfirm')]);
+    result.push(await p.evaluate(()=>document.body.innerText.includes('safe to remove')));
+    console.log(JSON.stringify(result));
+  } finally {await b.close();}
+})().catch(e=>{console.error(e);process.exit(1);});
+""".replace("URLV", json.dumps("http://127.0.0.1:%d/" % port))
+        with mock.patch.object(ds, "_usb_target", return_value=handler.state["usb_target"]), \
+                mock.patch.object(ds, "_usb_disk_idle", return_value=True), \
+                mock.patch.object(ds, "_usb_udisks", return_value=True) as call:
+            self.assertEqual(_run_probe_js(self, js), ["eject", "acctCancel", True] * 2 + [True])
+            self.assertEqual(call.call_count, 2)
+            self.assertEqual(self._request(port, "/healthz")[0], 503)
+
+    def test_eject_partition_and_diskseq(self):
+        # 构造 USB sysfs 拓扑，不触碰主机设备。
+        node = "/sys/devices/usb2/2-1/block/sdz/sdz1"
+        rdev = os.makedev(8, 17)
+        info = mock.Mock(st_mode=0o060000, st_rdev=rdev, st_dev=rdev)
+        entry = {"source": "/dev/sdz1", "subroot": "/"}
+        with mock.patch.object(ds, "_usb_mount_point", return_value=entry), \
+                mock.patch.object(ds.os, "stat", return_value=info), \
+                mock.patch.object(ds.os.path, "realpath",
+                                  side_effect=lambda p: node if p.startswith("/sys/") else p), \
+                mock.patch.object(ds, "_usb_sys_value", side_effect=["1", "21", "0"]):
+            self.assertEqual(ds._usb_target(self.root),
+                             ("/dev/sdz1", "/dev/sdz", os.path.dirname(node), "21"))
+            self.assertIsNone(ds._usb_target(self.root))
+            self.assertIsNone(ds._usb_target("/boot"))
+        disk = os.path.join(self._tmp.name, "disk")
+        for suffix, dev in [("", "8:16"), ("/p1", "8:17"), ("/p2", "8:18")]:
+            os.makedirs(disk + suffix + "/holders")
+            with open(disk + suffix + "/dev", "w") as f:
+                f.write(dev)
+            if suffix:
+                open(disk + suffix + "/partition", "w").close()
+        with open(disk + "/diskseq", "w") as f:
+            f.write("21")
+        target = ("part", "disk", disk, "21")
+        mounts = [{"dev": "0:5", "path": "/"}, {"dev": "8:17", "path": self.root}]
+        with mock.patch.object(ds, "_usb_mounts", return_value=mounts):
+            self.assertTrue(ds._usb_disk_idle(target, self.root))
+            mounts.append({"dev": "8:18", "path": "/other"})
+            self.assertFalse(ds._usb_disk_idle(target, self.root))
+            del mounts[1:]
+            self.assertTrue(ds._usb_disk_idle(target, None))
+            self.assertFalse(ds._usb_disk_idle(("part", "disk", disk, "22"), None))
